@@ -15,11 +15,94 @@
     <main class="app" id="app">
       <!-- Основная левая колонка -->
       <section class="main-col">
-        <!-- Бесшовная Reels-лента из 4 циклических карточек -->
-        <div class="reels-viewport" id="reelsViewport" aria-label="Лента треков">
-          <div class="reels-deck" id="reelsDeck"></div>
-          <div class="swipe-hint" id="swipeHint">↑ Свайп вверх — следующий трек</div>
+        <!-- Прокручиваемая лента треков с автоподгрузкой -->
+        <div class="feed-viewport" id="feedViewport" aria-label="Лента треков">
+          <div class="feed-scroller" id="feedScroller">
+            <div class="feed-list" id="feedList">
+              <!-- Карточки треков добавляются динамически из app.js -->
+              <div class="feed-loader" id="feedLoader" aria-live="polite">
+                <div class="loader-bars" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <span class="loader-text" id="feedLoaderText">Подгрузка треков...</span>
+                <button type="button" class="ghost-btn loader-reset-btn" id="btnFeedResetPlaylist" hidden>Все треки</button>
+              </div>
+            </div>
+          </div>
+          <div class="swipe-hint" id="swipeHint">↕ Листайте ленту треков</div>
         </div>
+
+        <!-- НЕПОДВИЖНАЯ панель управления плеером (всегда остаётся на месте при прокрутке) -->
+        <section class="controls-dock" aria-label="Управление воспроизведением">
+          <div class="player-controls-panel">
+            <!-- Шкала прослушивания -->
+            <div class="progress-block">
+              <div class="time-current" id="timeCurrent">1:07</div>
+              <div class="progress-row">
+                <span class="time-edge" id="timeStart">0:00</span>
+                <div
+                  class="progress-track"
+                  id="progressTrack"
+                  role="slider"
+                  aria-label="Прогресс трека"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="73"
+                  tabindex="0"
+                >
+                  <div class="progress-fill" id="progressFill"></div>
+                  <div class="progress-thumb" id="progressThumb"></div>
+                </div>
+                <span class="time-edge" id="timeDuration">1:32</span>
+              </div>
+            </div>
+
+            <!-- Кнопки Repeat / Prev-Play-Next / Shuffle -->
+            <div class="transport-row">
+              <button class="icon-toggle-btn" id="btnRepeat" type="button" aria-label="Зациклить трек" aria-pressed="false">
+                <svg class="svg-repeat" viewBox="0 0 42 30" fill="none">
+                  <path d="M34 6H11a3 3 0 0 0-3 3v8" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M3.5 13.5 8 18.5l4.5-5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M8 24h23a3 3 0 0 0 3-3v-8" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M29.5 16.5 34 11.5l4.5 5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+
+              <div class="transport-pill">
+                <button class="step-btn step-prev" id="btnPrev" type="button" aria-label="Предыдущий трек">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M15.5 5.5 9 12l6.5 6.5" stroke="#222b00" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+
+                <button class="play-pause-btn" id="btnPlayPause" type="button" aria-label="Воспроизвести или пауза">
+                  <svg class="icon-pause" viewBox="0 0 36 36" fill="none">
+                    <rect x="9.5" y="7.5" width="6" height="21" rx="3" fill="#24221c" />
+                    <rect x="20.5" y="7.5" width="6" height="21" rx="3" fill="#24221c" />
+                  </svg>
+                  <svg class="icon-play" viewBox="0 0 36 36" fill="none">
+                    <path d="M14 8.5 28.5 18 14 27.5V8.5Z" fill="#24221c" stroke="#24221c" stroke-width="2" stroke-linejoin="round" />
+                  </svg>
+                </button>
+
+                <button class="step-btn step-next" id="btnNext" type="button" aria-label="Следующий трек">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M8.5 5.5 15 12l-6.5 6.5" stroke="#222b00" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </div>
+
+              <button class="icon-toggle-btn" id="btnShuffle" type="button" aria-label="Случайный порядок" aria-pressed="false">
+                <svg class="svg-shuffle" viewBox="0 0 42 36" fill="none">
+                  <path d="M4 9h9l12 18h12" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M32 22.5 37.5 27 32 31.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 27h9l12-18h12" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M32 4.5 37.5 9 32 13.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
 
         <!-- Нижний блок: кнопка «добавить в плейлист» + лента плейлистов -->
         <section class="playlists-dock" id="playlistsDock" aria-label="Плейлисты">
@@ -88,7 +171,7 @@
         </div>
       </aside>
 
-      <!-- Всплывающее уведомление (для эквалайзера/настроек/загрузки) -->
+      <!-- Всплывающее уведомление -->
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
       <!-- Модальное окно: Открытый плейлист -->
@@ -172,17 +255,22 @@
           </label>
 
           <label class="setting-row">
-            <span>Автозапуск при свайпе трека</span>
+            <span>Автозапуск трека при прокрутке ленты</span>
             <input type="checkbox" id="toggleAutoPlay" checked />
           </label>
 
           <label class="setting-row">
-            <span>Показывать подсказку свайпа</span>
+            <span>Мягкая доводка карточки после прокрутки</span>
+            <input type="checkbox" id="toggleSoftSnap" checked />
+          </label>
+
+          <label class="setting-row">
+            <span>Показывать подсказку ленты</span>
             <input type="checkbox" id="toggleSwipeHint" checked />
           </label>
 
           <div class="setting-meta">
-            <span>Music Gnom • Reels UI</span>
+            <span>Music Gnom • Feed Player</span>
             <button type="button" class="ghost-btn" id="btnResetPlaylistFilter">Все треки</button>
           </div>
         </div>
@@ -190,9 +278,9 @@
     </main>
   </div>
 
-  <!-- Шаблон одной карточки трека для 4-слотовой циклической ленты Reels -->
-  <template id="reelCardTemplate">
-    <article class="reel-card">
+  <!-- Шаблон карточки трека в прокручиваемой ленте (только обложка и название) -->
+  <template id="feedCardTemplate">
+    <article class="feed-card" tabindex="0">
       <div class="track-cover">
         <div class="cover-art"></div>
         <div class="cover-note-placeholder" aria-hidden="true">
@@ -202,73 +290,8 @@
             <circle cx="53.5" cy="72" r="9.5" fill="#252f00" stroke="#5c7202" stroke-width="3.2" />
           </svg>
         </div>
+        <div class="cover-badge" hidden></div>
         <div class="cover-caption"></div>
-      </div>
-
-      <div class="player-controls-panel" data-no-swipe="true">
-        <div class="progress-block">
-          <div class="time-current">0:00</div>
-          <div class="progress-row">
-            <span class="time-edge time-start">0:00</span>
-            <div
-              class="progress-track"
-              role="slider"
-              aria-label="Прогресс трека"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-              tabindex="0"
-            >
-              <div class="progress-fill"></div>
-              <div class="progress-thumb"></div>
-            </div>
-            <span class="time-edge time-duration">1:32</span>
-          </div>
-        </div>
-
-        <div class="transport-row">
-          <button class="icon-toggle-btn btn-repeat" type="button" aria-label="Зациклить трек" aria-pressed="false">
-            <svg class="svg-repeat" viewBox="0 0 42 30" fill="none">
-              <path d="M34 6H11a3 3 0 0 0-3 3v8" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M3.5 13.5 8 18.5l4.5-5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M8 24h23a3 3 0 0 0 3-3v-8" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M29.5 16.5 34 11.5l4.5 5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-
-          <div class="transport-pill">
-            <button class="step-btn step-prev" type="button" aria-label="Предыдущий трек">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M15.5 5.5 9 12l6.5 6.5" stroke="#222b00" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-
-            <button class="play-pause-btn" type="button" aria-label="Воспроизвести или пауза">
-              <svg class="icon-pause" viewBox="0 0 36 36" fill="none">
-                <rect x="9.5" y="7.5" width="6" height="21" rx="3" fill="#24221c" />
-                <rect x="20.5" y="7.5" width="6" height="21" rx="3" fill="#24221c" />
-              </svg>
-              <svg class="icon-play" viewBox="0 0 36 36" fill="none">
-                <path d="M14 8.5 28.5 18 14 27.5V8.5Z" fill="#24221c" stroke="#24221c" stroke-width="2" stroke-linejoin="round" />
-              </svg>
-            </button>
-
-            <button class="step-btn step-next" type="button" aria-label="Следующий трек">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M8.5 5.5 15 12l-6.5 6.5" stroke="#222b00" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </button>
-          </div>
-
-          <button class="icon-toggle-btn btn-shuffle" type="button" aria-label="Случайный порядок" aria-pressed="false">
-            <svg class="svg-shuffle" viewBox="0 0 42 36" fill="none">
-              <path d="M4 9h9l12 18h12" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M32 22.5 37.5 27 32 31.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M4 27h9l12-18h12" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M32 4.5 37.5 9 32 13.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
-        </div>
       </div>
     </article>
   </template>

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Mobile Player UI (Zero-Flicker Reels + Interactive Playlists)
+   Music Gnom — Mobile Player UI (Scrollable Lazy-Load Feed + Fixed Controls)
    ========================================================================== */
 
 :root {
@@ -25,14 +25,18 @@
   --text-light: #f3f5e8;
   --text-dark: #1b2104;
 
-  /* Адаптивные размеры секций — синхронизированы между левой и правой колонкой */
-  --gap-main: clamp(6px, 1.2dvh, 10px);
-  --top-row-h: clamp(78px, 13dvh, 114px);
-  --dock-h: clamp(114px, 16.5dvh, 140px);
+  /* Адаптивные размеры секций */
+  --gap-main: clamp(6px, 1.1dvh, 10px);
+  --top-row-h: clamp(76px, 12.5dvh, 110px);
+  --dock-h: clamp(110px, 16dvh, 136px);
   --side-w: clamp(42px, 11.5vw, 48px);
   --radius-card: clamp(20px, 3dvh, 28px);
   --radius-cover: clamp(16px, 2.5dvh, 24px);
   --radius-side: clamp(14px, 2dvh, 18px);
+
+  /* Пересчитывается JS под реальную высоту viewport (есть надёжный CSS-фоллбэк) */
+  --feed-card-h: 320px;
+  --feed-top-pad: calc(var(--top-row-h) + var(--gap-main));
 }
 
 * {
@@ -89,7 +93,7 @@ body {
 }
 
 /* ==========================================================================
-   Left Column: Seamless Cyclic Reels Deck + Playlist Dock
+   Left Column: Continuous Track Feed + Stationary Controls + Playlist Dock
    ========================================================================== */
 
 .main-col {
@@ -101,61 +105,80 @@ body {
   height: 100%;
 }
 
-.reels-viewport {
+/* Окно прокручиваемой ленты треков */
+.feed-viewport {
   position: relative;
   flex: 1 1 0%;
   min-height: 0;
-  overflow: hidden;
   border-radius: var(--radius-card);
-  touch-action: none;
-  cursor: grab;
+  overflow: hidden;
   contain: layout paint;
 }
 
-.reels-viewport.is-dragging {
+.feed-scroller {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-width: none;
+  cursor: grab;
+}
+
+.feed-scroller::-webkit-scrollbar {
+  display: none;
+}
+
+.feed-scroller.is-dragging {
   cursor: grabbing;
 }
 
-.reels-deck {
-  position: relative;
-  width: 100%;
-  height: 100%;
+.feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-main);
+  padding-top: var(--feed-top-pad);
+  padding-bottom: 10px;
 }
 
-.reel-card {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: calc(100% - var(--top-row-h) - var(--gap-main));
+/* Одна карточка трека в ленте — без кнопок (кнопки закреплены внизу) */
+.feed-card {
+  flex: 0 0 auto;
+  height: var(--feed-card-h);
   background: var(--card-bg);
   border-radius: var(--radius-card);
-  padding: clamp(10px, 1.5dvh, 14px);
-  padding-bottom: clamp(12px, 1.8dvh, 16px);
+  padding: clamp(10px, 1.4dvh, 13px);
+  padding-bottom: clamp(12px, 1.7dvh, 15px);
   box-shadow: inset 0 -6px 0 var(--card-bevel);
   display: flex;
   flex-direction: column;
-  gap: clamp(8px, 1.3dvh, 12px);
   overflow: hidden;
-  will-change: transform;
-  backface-visibility: hidden;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
 }
 
-.reel-card.is-peek {
-  cursor: pointer;
+.feed-card:not(.is-active) {
+  opacity: 0.9;
+}
+
+.feed-card.is-active {
+  opacity: 1;
 }
 
 .track-cover {
   position: relative;
-  z-index: 2;
   flex: 1 1 0%;
   min-height: 0;
   border-radius: var(--radius-cover);
   border: 4px solid var(--panel-mid);
   background: var(--cover-dark);
   overflow: hidden;
-  will-change: transform;
-  backface-visibility: hidden;
+}
+
+.feed-card.is-active .track-cover {
+  border-color: var(--panel-mid);
 }
 
 .cover-art {
@@ -199,9 +222,28 @@ body {
   opacity: 0 !important;
 }
 
+.cover-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(25, 29, 3, 0.78);
+  color: var(--accent-neon);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+}
+
+.cover-badge[hidden] {
+  display: none;
+}
+
 .swipe-hint {
   position: absolute;
-  top: calc(var(--top-row-h) + var(--gap-main) + 22px);
+  top: calc(var(--top-row-h) + var(--gap-main) + 18px);
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 10px;
@@ -221,7 +263,7 @@ body {
   opacity: 0;
 }
 
-/* Стабильная панель названия трека БЕЗ backdrop-filter -> 0 миганий при нажатии кнопок и свайпах */
+/* Стабильная панель названия трека БЕЗ backdrop-filter -> 0 миганий */
 .cover-caption {
   position: absolute;
   left: 0;
@@ -239,24 +281,86 @@ body {
   text-overflow: ellipsis;
 }
 
-/* Панель управления внутри карточки */
+/* Индикатор подгрузки новых треков внизу ленты */
+.feed-loader {
+  flex: 0 0 auto;
+  min-height: 54px;
+  padding: 10px 14px;
+  border-radius: 20px;
+  background: rgba(102, 128, 0, 0.22);
+  border: 1px dashed rgba(127, 159, 2, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #cdd89c;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.loader-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+}
+
+.loader-bars span {
+  width: 3.5px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--accent-neon);
+  animation: feedBarPulse 0.85s ease-in-out infinite;
+}
+
+.loader-bars span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.loader-bars span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+.feed-loader.is-end .loader-bars {
+  display: none;
+}
+
+@keyframes feedBarPulse {
+  0%, 100% { height: 5px; opacity: 0.55; }
+  50% { height: 15px; opacity: 1; }
+}
+
+.loader-reset-btn {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+.loader-reset-btn[hidden] {
+  display: none;
+}
+
+/* ==========================================================================
+   Stationary Player Controls Dock (НИКОГДА не двигается при прокрутке ленты)
+   ========================================================================== */
+
+.controls-dock {
+  flex: 0 0 auto;
+  background: var(--card-bg);
+  border-radius: var(--radius-card);
+  padding: clamp(7px, 1dvh, 10px) clamp(8px, 1.2dvh, 11px) clamp(10px, 1.4dvh, 13px);
+  box-shadow: inset 0 -6px 0 var(--card-bevel);
+}
+
 .player-controls-panel {
   position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
   container-type: inline-size;
   background: var(--panel-green);
-  border-radius: clamp(16px, 2.4dvh, 22px);
-  padding: clamp(7px, 1.1dvh, 10px) clamp(8px, 3cqw, 12px) clamp(9px, 1.5dvh, 13px);
+  border-radius: clamp(16px, 2.3dvh, 21px);
+  padding: clamp(7px, 1dvh, 9px) clamp(8px, 3cqw, 12px) clamp(8px, 1.3dvh, 12px);
   box-shadow: inset 0 -4px 0 rgba(68, 85, 0, 0.55);
   display: flex;
   flex-direction: column;
-  gap: clamp(6px, 1.1dvh, 10px);
-  will-change: opacity;
-}
-
-.reel-card.is-peek .player-controls-panel {
-  pointer-events: none;
+  gap: clamp(6px, 1dvh, 9px);
 }
 
 .progress-block {
@@ -267,7 +371,7 @@ body {
 
 .time-current {
   text-align: center;
-  font-size: clamp(11.5px, 1.6dvh, 13px);
+  font-size: clamp(11.5px, 1.55dvh, 13px);
   font-weight: 700;
   color: var(--text-dark);
   line-height: 1.1;
@@ -281,7 +385,7 @@ body {
 }
 
 .time-edge {
-  font-size: clamp(10.5px, 1.4dvh, 11.5px);
+  font-size: clamp(10.5px, 1.35dvh, 11.5px);
   font-weight: 600;
   color: var(--text-dark);
   min-width: 28px;
@@ -352,7 +456,6 @@ body {
   transform: scale(0.9);
 }
 
-/* Чистая смена цвета на #bbea02 как в исходных SVG, без CSS filter (не вызывает мигание слоёв) */
 .icon-toggle-btn.is-active {
   color: var(--accent-neon);
 }
@@ -370,7 +473,7 @@ body {
   isolation: isolate;
   flex: 0 0 auto;
   width: clamp(136px, 56cqw, 168px);
-  height: clamp(54px, 8.2dvh, 70px);
+  height: clamp(52px, 7.8dvh, 66px);
   border-radius: 999px;
   background: var(--pill-dark);
   padding: 4px;
@@ -419,8 +522,8 @@ body {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: clamp(60px, 9.2dvh, 76px);
-  height: clamp(60px, 9.2dvh, 76px);
+  width: clamp(58px, 8.8dvh, 72px);
+  height: clamp(58px, 8.8dvh, 72px);
   max-width: 28cqw;
   max-height: 28cqw;
   border-radius: 50%;
@@ -492,7 +595,7 @@ body {
   background: var(--card-bevel);
   color: var(--text-light);
   font-family: inherit;
-  font-size: clamp(11.5px, 1.6dvh, 13px);
+  font-size: clamp(11.5px, 1.55dvh, 13px);
   font-weight: 500;
   letter-spacing: 0.08em;
   text-align: center;
@@ -507,7 +610,6 @@ body {
   transform: scale(0.98);
 }
 
-/* Режим выбора плейлиста для добавления/удаления */
 .playlists-pill.is-add-mode {
   background: var(--accent-neon);
   color: #191d03;
@@ -515,7 +617,6 @@ body {
   letter-spacing: 0.04em;
 }
 
-/* Статус «добавлено в плейлист» прямо на кнопке */
 .playlists-pill.is-status-added {
   background: #222b00;
   color: var(--accent-neon);
@@ -524,7 +625,6 @@ body {
   box-shadow: inset 0 0 0 1.5px var(--accent-neon);
 }
 
-/* Статус «убрано из плейлиста» прямо на кнопке */
 .playlists-pill.is-status-removed {
   background: #2c2414;
   color: #f4d37e;
@@ -552,7 +652,7 @@ body {
   position: relative;
   flex: 0 0 clamp(62px, 17vw, 74px);
   height: 100%;
-  max-height: 90px;
+  max-height: 88px;
   border-radius: 14px;
   background: var(--playlist-lip);
   box-shadow: inset 0 -4px 0 #262f04;
@@ -571,12 +671,10 @@ body {
   transform: scale(0.95);
 }
 
-/* Подсветка активного открытого плейлиста (из которого сейчас играют треки) */
 .playlist-item.is-selected {
   box-shadow: 0 0 0 2.5px var(--text-light), inset 0 -4px 0 #262f04;
 }
 
-/* В режиме добавления подсвечиваем плейлисты с текущим треком неоном */
 .playlists-dock.is-add-mode .playlist-item {
   animation: pulseAddCard 1.4s ease-in-out infinite;
 }
@@ -607,7 +705,7 @@ body {
   position: relative;
   flex: 1 1 0%;
   width: 100%;
-  max-width: 58px;
+  max-width: 56px;
   aspect-ratio: 1 / 1;
   min-height: 0;
   border-radius: 12px;
@@ -624,7 +722,6 @@ body {
   transition: opacity 0.25s ease;
 }
 
-/* Значок на карточке плейлиста: в режиме добавления показывает + или ✓ */
 .playlist-badge {
   position: absolute;
   top: 3px;
@@ -640,14 +737,12 @@ body {
   z-index: 2;
 }
 
-/* В обычном режиме: маленькая галочка, если текущий трек в этом плейлисте */
 .playlist-item.has-track .playlist-badge {
   display: flex;
   background: var(--accent-neon);
   color: #1a2102;
 }
 
-/* В режиме добавления: показываем + на тех, куда ещё не добавлен, и ✓ на тех, где уже есть */
 .playlists-dock.is-add-mode .playlist-badge {
   display: flex;
   background: rgba(25, 29, 3, 0.88);
@@ -661,7 +756,6 @@ body {
   border: none;
 }
 
-/* Индикатор «сейчас играет из этого плейлиста» */
 .playlist-playing-dot {
   position: absolute;
   left: 4px;
@@ -807,7 +901,7 @@ body {
 }
 
 /* ==========================================================================
-   Toast & Modals (including Opened Playlist View)
+   Toast & Modals
    ========================================================================== */
 
 .toast {
@@ -887,7 +981,6 @@ body {
   flex-shrink: 0;
 }
 
-/* Открытый плейлист */
 .playlist-sheet-title-wrap {
   display: flex;
   align-items: center;

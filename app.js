@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Seamless 60fps Reels Carousel + Openable Playlists + Web Audio
+   Music Gnom — Continuous Lazy-Loading Track Feed + Stationary Controls
    ========================================================================== */
 
 (() => {
@@ -25,7 +25,7 @@
     return `url('data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg.trim())}')`;
   }
 
-  // --- Данные треков (стартовый порядок как на макете: сверху «Нам Конец», активный «Полина») ---
+  // --- Базовый каталог треков ---
   const tracks = [
     {
       id: 't2',
@@ -99,40 +99,103 @@
       art: makeArt('#6a994e', '#386641', '#1b2b1d', '#a7c957', '🕶️'),
       src: null,
     },
+    {
+      id: 't9',
+      title: 'ПОЛМАТЕРИ - Ярче солнца',
+      duration: 121,
+      bpm: 142,
+      scale: [246.94, 293.66, 329.63, 369.99, 440.0],
+      art: makeArt('#ff7b54', '#b83b5e', '#3a1c35', '#ffd56b', '☀️'),
+      src: null,
+    },
+    {
+      id: 't10',
+      title: 'Gnom Wave - Полночь',
+      duration: 184,
+      bpm: 108,
+      scale: [146.83, 196.0, 220.0, 261.63, 293.66],
+      art: makeArt('#5f5aa2', '#353266', '#161529', '#b8c0ff', '🌙'),
+      src: null,
+    },
+    {
+      id: 't11',
+      title: 'Lo-Fi Gnom - Дождь за окном',
+      duration: 175,
+      bpm: 88,
+      scale: [174.61, 207.65, 261.63, 293.66, 349.23],
+      art: makeArt('#4ea8de', '#26547c', '#132638', '#ade8f4', '🌧️'),
+      src: null,
+    },
+    {
+      id: 't12',
+      title: 'ПОЛМАТЕРИ - Гараж',
+      duration: 116,
+      bpm: 146,
+      scale: [220.0, 246.94, 293.66, 329.63, 392.0],
+      art: makeArt('#bc4749', '#6a2c2c', '#261414', '#f2e8cf', '🥁'),
+      src: null,
+    },
+  ];
+
+  // Генератор бесконечной волны рекомендаций при прокрутке ленты вниз
+  const WAVE_TEMPLATES = [
+    { artist: 'Gnom Mix', title: 'Оливковый драйв', bpm: 126, c: ['#80a100', '#3f5200', '#181f03', '#d4ff33'], glyph: '🎛️' },
+    { artist: 'ПОЛМАТЕРИ', title: 'Репетиция #2', bpm: 140, c: ['#d65a8f', '#6b274b', '#261321', '#ffb3d9'], glyph: '🎸' },
+    { artist: 'Skee-Lo', title: 'Old School Flow', bpm: 96, c: ['#5c7a89', '#2b3d47', '#121a1f', '#a8dadc'], glyph: '📻' },
+    { artist: 'Night Synth', title: 'Неоновый пульс', bpm: 118, c: ['#52796f', '#2f3e46', '#161d21', '#84a98c'], glyph: '🎹' },
+    { artist: 'Bass Gnom', title: 'Глубокий бас', bpm: 132, c: ['#b56576', '#6d597a', '#241f30', '#eaac8b'], glyph: '🔊' },
   ];
 
   const playlists = [
     { id: 'p1', name: 'Skee-Lo', art: makeArt('#7b8d99', '#39444d', '#161a1d', '#cbd5e1', '🎤'), trackIds: ['t3', 't6'] },
-    { id: 'p2', name: 'Полма..', art: makeArt('#c7d3db', '#6a7a87', '#242c33', '#ffffff', '🎸'), trackIds: ['t1', 't2'] },
+    { id: 'p2', name: 'Полма..', art: makeArt('#c7d3db', '#6a7a87', '#242c33', '#ffffff', '🎸'), trackIds: ['t1', 't2', 't9', 't12'] },
     { id: 'p3', name: 'Морге..', art: makeArt('#e0a67e', '#734836', '#261816', '#ffd6a5', '🔥'), trackIds: ['t4', 't7'] },
     { id: 'p4', name: 'Янг..', art: makeArt('#dcdcdc', '#6e6e6e', '#1c1c1c', '#ffffff', '🕶️'), trackIds: ['t5', 't8'] },
   ];
 
   // --- Состояние приложения ---
   const state = {
-    activeIndex: 1, // «ПОЛМАТЕРИ - Полина»
-    nextIndexOverride: null,
+    feedTracks: [],           // Треки, которые сейчас загружены в видимую ленту
+    catalogCursor: 0,         // Сколько треков из базового каталога уже подгружено в ленту
+    waveNumber: 1,            // Номер волны рекомендаций
+    isLoadingMore: false,
+    activeIndex: 1,           // Индекс активного трека в state.feedTracks («ПОЛМАТЕРИ - Полина»)
     isPlaying: false,
-    currentTime: 67, // 1:07 стартовая позиция как на макете
+    currentTime: 67,          // 1:07 стартовая позиция как на макете
     volume: 100,
     repeat: false,
     shuffle: false,
     noCovers: false,
-    autoPlayOnSwipe: true,
+    autoPlayOnScroll: true,
+    softSnap: true,
     showSwipeHint: true,
-    selectedPlaylistId: null, // Из какого плейлиста сейчас играют треки (null = все треки)
-    openedPlaylistId: null,   // Какой плейлист сейчас открыт в окне просмотра
-    addMode: false,           // Режим добавления/удаления трека по кнопке «добавить в плейлист»
+    selectedPlaylistId: null, // null = общая бесконечная лента; id = открытый плейлист
+    openedPlaylistId: null,
+    addMode: false,
     eqBands: [0, 0, 0, 0, 0],
   };
 
   // --- DOM элементы ---
   const el = {
     app: document.getElementById('app'),
-    reelsViewport: document.getElementById('reelsViewport'),
-    reelsDeck: document.getElementById('reelsDeck'),
-    reelCardTemplate: document.getElementById('reelCardTemplate'),
+    feedViewport: document.getElementById('feedViewport'),
+    feedScroller: document.getElementById('feedScroller'),
+    feedList: document.getElementById('feedList'),
+    feedLoader: document.getElementById('feedLoader'),
+    feedLoaderText: document.getElementById('feedLoaderText'),
+    btnFeedResetPlaylist: document.getElementById('btnFeedResetPlaylist'),
+    feedCardTemplate: document.getElementById('feedCardTemplate'),
     swipeHint: document.getElementById('swipeHint'),
+    timeCurrent: document.getElementById('timeCurrent'),
+    timeDuration: document.getElementById('timeDuration'),
+    progressTrack: document.getElementById('progressTrack'),
+    progressFill: document.getElementById('progressFill'),
+    progressThumb: document.getElementById('progressThumb'),
+    btnRepeat: document.getElementById('btnRepeat'),
+    btnPrev: document.getElementById('btnPrev'),
+    btnPlayPause: document.getElementById('btnPlayPause'),
+    btnNext: document.getElementById('btnNext'),
+    btnShuffle: document.getElementById('btnShuffle'),
     playlistsDock: document.getElementById('playlistsDock'),
     playlistsStrip: document.getElementById('playlistsStrip'),
     btnAddToPlaylist: document.getElementById('btnAddToPlaylist'),
@@ -160,6 +223,7 @@
     audioFileInput: document.getElementById('audioFileInput'),
     toggleNoCovers: document.getElementById('toggleNoCovers'),
     toggleAutoPlay: document.getElementById('toggleAutoPlay'),
+    toggleSoftSnap: document.getElementById('toggleSoftSnap'),
     toggleSwipeHint: document.getElementById('toggleSwipeHint'),
     btnResetPlaylistFilter: document.getElementById('btnResetPlaylistFilter'),
     toast: document.getElementById('toast'),
@@ -189,39 +253,10 @@
     toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), 1800);
   }
 
-  // Статус на самой кнопке «добавить в плейлист»
-  let pillStatusTimer = null;
-  function resetPlaylistPill() {
-    clearTimeout(pillStatusTimer);
-    pillStatusTimer = null;
-    el.btnAddToPlaylist.classList.remove('is-status-added', 'is-status-removed');
-    el.btnAddToPlaylist.classList.toggle('is-add-mode', state.addMode);
-    el.btnAddToPlaylist.setAttribute('aria-pressed', String(state.addMode));
-    el.playlistsDock.classList.toggle('is-add-mode', state.addMode);
-    el.btnAddToPlaylist.textContent = state.addMode
-      ? 'выберите плейлист'
-      : 'добавить в плейлист';
+  function fadeSwipeHint() {
+    if (el.swipeHint) el.swipeHint.classList.add('is-faded');
   }
-
-  function showPlaylistButtonStatus(type, playlistName) {
-    clearTimeout(pillStatusTimer);
-    state.addMode = false;
-    el.playlistsDock.classList.remove('is-add-mode');
-    el.btnAddToPlaylist.classList.remove('is-add-mode', 'is-status-added', 'is-status-removed');
-    el.btnAddToPlaylist.setAttribute('aria-pressed', 'false');
-
-    if (type === 'added') {
-      el.btnAddToPlaylist.textContent = `добавлено в «${playlistName}»`;
-      el.btnAddToPlaylist.classList.add('is-status-added');
-    } else {
-      el.btnAddToPlaylist.textContent = `убрано из «${playlistName}»`;
-      el.btnAddToPlaylist.classList.add('is-status-removed');
-    }
-
-    pillStatusTimer = setTimeout(() => {
-      resetPlaylistPill();
-    }, 2200);
-  }
+  setTimeout(fadeSwipeHint, 3500);
 
   function getPlaylistTracks(pl) {
     if (!pl) return [];
@@ -230,47 +265,11 @@
       .filter(Boolean);
   }
 
-  function getActiveTrackList() {
-    if (!state.selectedPlaylistId) return tracks;
-    const pl = playlists.find((p) => p.id === state.selectedPlaylistId);
-    const filtered = getPlaylistTracks(pl);
-    return filtered.length ? filtered : tracks;
-  }
-
-  function wrapIndex(idx, len) {
-    if (len <= 0) return 0;
-    return ((idx % len) + len) % len;
-  }
-
-  function pickNextIndex() {
-    const list = getActiveTrackList();
-    if (list.length <= 1) return 0;
-    if (state.shuffle) {
-      let cand = state.activeIndex;
-      while (cand === state.activeIndex) {
-        cand = Math.floor(Math.random() * list.length);
-      }
-      return cand;
-    }
-    return wrapIndex(state.activeIndex + 1, list.length);
-  }
-
-  function ensureNextIndex() {
-    const list = getActiveTrackList();
-    if (
-      state.nextIndexOverride === null ||
-      state.nextIndexOverride >= list.length ||
-      (list.length > 1 && state.nextIndexOverride === state.activeIndex)
-    ) {
-      state.nextIndexOverride = pickNextIndex();
-    }
-    return state.nextIndexOverride;
-  }
-
   function getCurrentTrack() {
-    const list = getActiveTrackList();
-    state.activeIndex = wrapIndex(state.activeIndex, list.length);
-    return list[state.activeIndex];
+    if (!state.feedTracks.length) return tracks[0];
+    const safeIdx = Math.max(0, Math.min(state.feedTracks.length - 1, state.activeIndex));
+    state.activeIndex = safeIdx;
+    return state.feedTracks[safeIdx];
   }
 
   // ==========================================================================
@@ -328,9 +327,10 @@
   }
 
   function playSynthPulse(track) {
-    if (!audioCtx || !eqNodes.length) return;
+    if (!audioCtx || !eqNodes.length || !track) return;
     const now = audioCtx.currentTime;
-    const noteFreq = track.scale[synthStep % track.scale.length];
+    const scale = track.scale || [220, 261.63, 329.63, 392.0];
+    const noteFreq = scale[synthStep % scale.length];
 
     if (synthStep % 2 === 0) {
       const kickOsc = audioCtx.createOscillator();
@@ -398,7 +398,7 @@
       state.currentTime = 0;
       startAudioPlayback();
     } else {
-      snapTo(1, 0, true);
+      goToNextTrack(true);
     }
   });
 
@@ -414,473 +414,414 @@
         if (state.repeat) {
           state.currentTime = 0;
         } else {
-          snapTo(1, 0, true);
+          goToNextTrack(true);
           return;
         }
       }
     }
-    syncActiveCardProgress();
+    renderStationaryProgress();
   }, 250);
 
   // ==========================================================================
-  // 4-Slot Cyclic Reels Deck (Zero-Jump DOM Rotation + rAF Physics)
+  // Continuous Scrollable Feed with Dynamic Track Loading
   // ==========================================================================
-  const SLOT_OFFSETS = [-2, -1, 0, 1];
-  const cards = [];
-
-  function createCardInstance() {
-    const frag = el.reelCardTemplate.content.cloneNode(true);
-    const root = frag.querySelector('.reel-card');
-    const inst = {
-      root,
-      cover: root.querySelector('.track-cover'),
-      art: root.querySelector('.cover-art'),
-      caption: root.querySelector('.cover-caption'),
-      controls: root.querySelector('.player-controls-panel'),
-      timeCurrent: root.querySelector('.time-current'),
-      timeDuration: root.querySelector('.time-duration'),
-      progressTrack: root.querySelector('.progress-track'),
-      progressFill: root.querySelector('.progress-fill'),
-      progressThumb: root.querySelector('.progress-thumb'),
-      btnRepeat: root.querySelector('.btn-repeat'),
-      btnPrev: root.querySelector('.step-prev'),
-      btnPlayPause: root.querySelector('.play-pause-btn'),
-      btnNext: root.querySelector('.step-next'),
-      btnShuffle: root.querySelector('.btn-shuffle'),
-      trackIndex: 0,
-      renderedTrackId: null,
-    };
-
-    inst.btnPlayPause.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (cards[2] !== inst) return;
-      togglePlayPause();
-    });
-
-    inst.btnPrev.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (cards[2] !== inst) return;
-      snapTo(-1, 0, false);
-    });
-
-    inst.btnNext.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (cards[2] !== inst) return;
-      snapTo(1, 0, false);
-    });
-
-    inst.btnRepeat.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (cards[2] !== inst) return;
-      state.repeat = !state.repeat;
-      syncAllCardsControlStates();
-    });
-
-    inst.btnShuffle.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (cards[2] !== inst) return;
-      state.shuffle = !state.shuffle;
-      state.nextIndexOverride = pickNextIndex();
-      populateCard(cards[3], state.nextIndexOverride, false);
-      syncAllCardsControlStates();
-    });
-
-    let seeking = false;
-    function seekFromPointer(clientX) {
-      const rect = inst.progressTrack.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
-      const track = getCurrentTrack();
-      state.currentTime = ratio * (track.duration || 1);
-      if (track.src) {
-        htmlAudio.currentTime = state.currentTime;
-      }
-      syncActiveCardProgress();
-    }
-
-    inst.progressTrack.addEventListener('pointerdown', (e) => {
-      if (cards[2] !== inst) return;
-      e.stopPropagation();
-      seeking = true;
-      inst.progressTrack.setPointerCapture(e.pointerId);
-      seekFromPointer(e.clientX);
-    });
-    inst.progressTrack.addEventListener('pointermove', (e) => {
-      if (seeking) seekFromPointer(e.clientX);
-    });
-    inst.progressTrack.addEventListener('pointerup', () => {
-      seeking = false;
-    });
-    inst.progressTrack.addEventListener('pointercancel', () => {
-      seeking = false;
-    });
-
-    el.reelsDeck.appendChild(root);
-    return inst;
-  }
-
-  for (let i = 0; i < 4; i++) {
-    cards.push(createCardInstance());
-  }
-
-  function populateCard(inst, trackIndex, isCurrent) {
-    const list = getActiveTrackList();
-    const safeIdx = wrapIndex(trackIndex, list.length);
-    const track = list[safeIdx];
-    inst.trackIndex = safeIdx;
-
-    // Не перезаписываем обложку и текст без нужды, чтобы исключить лишние перерисовки
-    if (inst.renderedTrackId !== track.id) {
-      inst.renderedTrackId = track.id;
-      inst.art.style.backgroundImage = track.art;
-      inst.caption.textContent = track.title;
-    }
-
-    const curTime = isCurrent ? state.currentTime : 0;
-    const duration = Math.max(1, track.duration || 1);
-    const pct = Math.min(100, Math.max(0, (curTime / duration) * 100));
-
-    inst.timeCurrent.textContent = formatTime(curTime);
-    inst.timeDuration.textContent = formatTime(duration);
-    inst.progressFill.style.width = `${pct}%`;
-    inst.progressThumb.style.left = `${pct}%`;
-    inst.progressTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
-
-    const showPlaying = isCurrent ? state.isPlaying : state.isPlaying || state.autoPlayOnSwipe;
-    inst.btnPlayPause.classList.toggle('is-playing', showPlaying);
-    inst.btnRepeat.classList.toggle('is-active', state.repeat);
-    inst.btnRepeat.setAttribute('aria-pressed', String(state.repeat));
-    inst.btnShuffle.classList.toggle('is-active', state.shuffle);
-    inst.btnShuffle.setAttribute('aria-pressed', String(state.shuffle));
-  }
-
-  function syncActiveCardProgress() {
-    const inst = cards[2];
-    const track = getCurrentTrack();
-    const duration = Math.max(1, track.duration || 1);
-    const pct = Math.min(100, Math.max(0, (state.currentTime / duration) * 100));
-    inst.timeCurrent.textContent = formatTime(state.currentTime);
-    inst.timeDuration.textContent = formatTime(duration);
-    inst.progressFill.style.width = `${pct}%`;
-    inst.progressThumb.style.left = `${pct}%`;
-    inst.progressTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
-  }
-
-  function syncAllCardsControlStates() {
-    cards.forEach((inst, idx) => {
-      const isCurr = idx === 2;
-      const showPlaying = isCurr ? state.isPlaying : state.isPlaying || state.autoPlayOnSwipe;
-      inst.btnPlayPause.classList.toggle('is-playing', showPlaying);
-      inst.btnRepeat.classList.toggle('is-active', state.repeat);
-      inst.btnRepeat.setAttribute('aria-pressed', String(state.repeat));
-      inst.btnShuffle.classList.toggle('is-active', state.shuffle);
-      inst.btnShuffle.setAttribute('aria-pressed', String(state.shuffle));
-    });
-  }
-
-  function refreshAllCardsData() {
-    const list = getActiveTrackList();
-    const len = list.length;
-    state.activeIndex = wrapIndex(state.activeIndex, len);
-    const nextIdx = ensureNextIndex();
-    const prevIdx = wrapIndex(state.activeIndex - 1, len);
-    const prev2Idx = wrapIndex(state.activeIndex - 2, len);
-
-    populateCard(cards[0], prev2Idx, false);
-    populateCard(cards[1], prevIdx, false);
-    populateCard(cards[2], state.activeIndex, true);
-    populateCard(cards[3], nextIdx, false);
-
-    updateSlotClasses();
-    renderPlaylists();
-  }
-
-  function updateSlotClasses() {
-    cards.forEach((inst, idx) => {
-      inst.root.classList.toggle('is-peek', idx <= 1);
-      inst.root.setAttribute('aria-hidden', idx === 2 || idx === 1 ? 'false' : 'true');
-    });
-  }
-
-  // --- Кэширование геометрии ленты ---
-  const layout = {
-    baseY: 110,
-    stride: 460,
-    coverShift: 130,
+  const feedLayout = {
+    cardH: 320,
+    gap: 8,
+    stride: 328,
+    topPad: 100,
   };
 
-  function measureLayout() {
-    const vpH = el.reelsViewport.clientHeight;
-    const cardH = cards[2].root.offsetHeight;
-    if (vpH <= 0 || cardH <= 0) return;
+  let feedCardElements = [];
+  let programmaticScrollUntil = 0;
+  let settleTimer = null;
+  let isTouchDown = false;
+  let isMouseDragging = false;
+  let mouseMoved = 0;
+
+  function measureFeedLayout(preserveActiveAlignment = false) {
+    const vpH = el.feedViewport.clientHeight;
+    if (vpH <= 0) return;
 
     const appStyle = getComputedStyle(el.app);
     const gap = parseFloat(appStyle.gap) || 8;
-    const topRowH = Math.max(0, vpH - cardH - gap);
+    const toolsEl = document.querySelector('.tools-capsule');
+    const topRowH = toolsEl ? toolsEl.offsetHeight : 92;
 
-    layout.baseY = topRowH + gap;
-    layout.stride = cardH + gap;
+    const topPad = topRowH + gap;
+    const cardH = Math.max(170, vpH - topPad);
 
-    const cardStyle = getComputedStyle(cards[2].root);
-    const innerGap = parseFloat(cardStyle.rowGap || cardStyle.gap) || 10;
-    const controlsH = cards[2].controls.offsetHeight || 120;
-    layout.coverShift = controlsH + innerGap;
+    feedLayout.cardH = cardH;
+    feedLayout.gap = gap;
+    feedLayout.stride = cardH + gap;
+    feedLayout.topPad = topPad;
 
-    applyDeckTransforms(deck.progress);
-  }
+    el.feedViewport.style.setProperty('--feed-card-h', `${cardH}px`);
+    el.feedViewport.style.setProperty('--feed-top-pad', `${topPad}px`);
 
-  const deck = {
-    progress: 0,
-    dragging: false,
-    animating: false,
-    rafId: null,
-    animStartProgress: 0,
-    animTarget: 0,
-    animStartTime: 0,
-    animDuration: 300,
-    animForcePlay: false,
-  };
-
-  function applyDeckTransforms(p) {
-    deck.progress = p;
-    for (let i = 0; i < 4; i++) {
-      const inst = cards[i];
-      const slotPos = SLOT_OFFSETS[i] - p;
-      const y = layout.baseY + slotPos * layout.stride;
-
-      const peekness = Math.min(1, Math.max(0, -slotPos));
-      const coverY = peekness * layout.coverShift;
-      const controlsOpacity = Math.max(0, 1 - peekness * 1.65);
-
-      inst.root.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0)`;
-      inst.cover.style.transform = `translate3d(0, ${coverY.toFixed(2)}px, 0)`;
-      inst.controls.style.opacity = controlsOpacity.toFixed(3);
+    if (preserveActiveAlignment && !isTouchDown && !isMouseDragging) {
+      el.feedScroller.scrollTop = state.activeIndex * feedLayout.stride;
     }
   }
 
-  function cancelDeckAnimation() {
-    if (deck.rafId !== null) {
-      cancelAnimationFrame(deck.rafId);
-      deck.rafId = null;
+  function createFeedCardNode(track, index) {
+    const frag = el.feedCardTemplate.content.cloneNode(true);
+    const card = frag.querySelector('.feed-card');
+    const art = card.querySelector('.cover-art');
+    const badge = card.querySelector('.cover-badge');
+    const caption = card.querySelector('.cover-caption');
+
+    card.dataset.index = String(index);
+    art.style.backgroundImage = track.art;
+    caption.textContent = track.title;
+
+    if (track.badge) {
+      badge.textContent = track.badge;
+      badge.hidden = false;
     }
-    deck.animating = false;
+
+    card.addEventListener('click', () => {
+      // Игнорируем клик, если пользователь только что тянул ленту мышью
+      if (mouseMoved > 6) return;
+      const idx = Number(card.dataset.index);
+      if (idx !== state.activeIndex) {
+        scrollToTrackIndex(idx, true);
+      }
+    });
+
+    return card;
   }
 
-  function commitRotation(direction, forcePlay) {
-    const list = getActiveTrackList();
-    const len = list.length;
+  function appendTracksToFeedDOM(newTracks) {
+    const fragment = document.createDocumentFragment();
+    newTracks.forEach((track) => {
+      const idx = state.feedTracks.length;
+      state.feedTracks.push(track);
+      const node = createFeedCardNode(track, idx);
+      feedCardElements.push(node);
+      fragment.appendChild(node);
+    });
+    el.feedList.insertBefore(fragment, el.feedLoader);
+    updateActiveCardHighlight(state.activeIndex);
+  }
 
-    if (direction > 0) {
-      const recycled = cards.shift();
-      cards.push(recycled);
+  function generateNextWaveBatch(count = 5) {
+    const batch = [];
+    for (let i = 0; i < count; i++) {
+      const tpl = WAVE_TEMPLATES[i % WAVE_TEMPLATES.length];
+      const waveIdx = state.waveNumber;
+      const baseFreq = 150 + ((waveIdx * 17 + i * 29) % 90);
+      const newTrack = {
+        id: `wave_${waveIdx}_${i}_${Date.now().toString(36)}`,
+        title: `${tpl.artist} - ${tpl.title} (Волна ${waveIdx})`,
+        duration: 115 + ((waveIdx * 19 + i * 23) % 95),
+        bpm: tpl.bpm + ((waveIdx % 3) - 1) * 4,
+        scale: [baseFreq, baseFreq * 1.189, baseFreq * 1.335, baseFreq * 1.498, baseFreq * 1.782],
+        art: makeArt(tpl.c[0], tpl.c[1], tpl.c[2], tpl.c[3], tpl.glyph),
+        badge: `Волна #${waveIdx}`,
+        src: null,
+      };
+      // Добавляем и в общий массив tracks, чтобы такой трек можно было сохранить в плейлист!
+      tracks.push(newTrack);
+      batch.push(newTrack);
+    }
+    state.waveNumber += 1;
+    return batch;
+  }
 
-      state.activeIndex = cards[2].trackIndex;
-      state.nextIndexOverride = pickNextIndex();
+  function updateFeedLoaderUI() {
+    if (state.selectedPlaylistId) {
+      const pl = playlists.find((p) => p.id === state.selectedPlaylistId);
+      el.feedLoader.classList.add('is-end');
+      el.feedLoaderText.textContent = pl ? `Плейлист «${pl.name}»` : 'Конец плейлиста';
+      el.btnFeedResetPlaylist.hidden = false;
+    } else {
+      el.feedLoader.classList.remove('is-end');
+      el.feedLoaderText.textContent = state.isLoadingMore
+        ? 'Подгружаем новые треки...'
+        : 'Листайте ниже — подгрузятся ещё треки';
+      el.btnFeedResetPlaylist.hidden = true;
+    }
+  }
+
+  function loadMoreFeedTracks(immediate = false) {
+    if (state.selectedPlaylistId || state.isLoadingMore) return;
+    state.isLoadingMore = true;
+    updateFeedLoaderUI();
+
+    const doAppend = () => {
+      let batch = [];
+      if (state.catalogCursor < tracks.length) {
+        batch = tracks.slice(state.catalogCursor, state.catalogCursor + 5);
+        state.catalogCursor += batch.length;
+      } else {
+        batch = generateNextWaveBatch(5);
+        state.catalogCursor = tracks.length;
+      }
+      appendTracksToFeedDOM(batch);
+      state.isLoadingMore = false;
+      updateFeedLoaderUI();
+    };
+
+    if (immediate) {
+      doAppend();
+    } else {
+      setTimeout(doAppend, 280);
+    }
+  }
+
+  function rebuildFeed({ playlistId = null, startIndex = 0, preserveTime = false } = {}) {
+    state.selectedPlaylistId = playlistId;
+    state.isLoadingMore = false;
+
+    // Удаляем старые карточки, оставляя #feedLoader
+    feedCardElements.forEach((node) => node.remove());
+    feedCardElements = [];
+    state.feedTracks = [];
+
+    if (playlistId) {
+      const pl = playlists.find((p) => p.id === playlistId);
+      const plTracks = getPlaylistTracks(pl);
+      if (plTracks.length) {
+        appendTracksToFeedDOM(plTracks);
+        state.activeIndex = Math.max(0, Math.min(plTracks.length - 1, startIndex));
+      } else {
+        state.selectedPlaylistId = null;
+      }
+    }
+
+    if (!state.selectedPlaylistId) {
+      const initialCount = Math.min(tracks.length, Math.max(6, startIndex + 4));
+      state.catalogCursor = initialCount;
+      appendTracksToFeedDOM(tracks.slice(0, initialCount));
+      state.activeIndex = Math.max(0, Math.min(state.feedTracks.length - 1, startIndex));
+    }
+
+    if (!preserveTime) {
       state.currentTime = 0;
-
-      populateCard(cards[3], state.nextIndexOverride, false);
-    } else if (direction < 0) {
-      const recycled = cards.pop();
-      cards.unshift(recycled);
-
-      state.activeIndex = cards[2].trackIndex;
-      state.nextIndexOverride = cards[3].trackIndex;
-      state.currentTime = 0;
-
-      populateCard(cards[0], wrapIndex(state.activeIndex - 2, len), false);
     }
 
-    updateSlotClasses();
-    deck.progress = 0;
-    applyDeckTransforms(0);
+    updateFeedLoaderUI();
+    measureFeedLayout(false);
 
-    if (forcePlay || state.autoPlayOnSwipe || state.isPlaying) {
-      state.isPlaying = true;
-      startAudioPlayback();
-    }
-    syncAllCardsControlStates();
-    syncActiveCardProgress();
+    // Ставим скролл сразу на нужную карточку без рывка
+    programmaticScrollUntil = performance.now() + 250;
+    el.feedScroller.scrollTop = state.activeIndex * feedLayout.stride;
+
+    updateActiveCardHighlight(state.activeIndex);
+    renderStationaryControls();
     renderPlaylists();
   }
 
-  function easeOutQuint(t) {
-    return 1 - Math.pow(1 - t, 5);
+  function updateActiveCardHighlight(activeIdx) {
+    for (let i = 0; i < feedCardElements.length; i++) {
+      feedCardElements[i].classList.toggle('is-active', i === activeIdx);
+    }
   }
 
-  function snapTo(target, velocityProgressPerMs = 0, forcePlay = false) {
-    cancelDeckAnimation();
+  function commitActiveTrackIndex(newIndex, shouldStartPlayback = false) {
+    const safeIdx = Math.max(0, Math.min(state.feedTracks.length - 1, newIndex));
+    const changed = safeIdx !== state.activeIndex;
+    state.activeIndex = safeIdx;
+    updateActiveCardHighlight(safeIdx);
+
+    if (changed) {
+      state.currentTime = 0;
+      if (shouldStartPlayback || state.autoPlayOnScroll || state.isPlaying) {
+        state.isPlaying = true;
+        startAudioPlayback();
+      }
+      renderStationaryControls();
+      renderPlaylists();
+    } else if (shouldStartPlayback && !state.isPlaying) {
+      state.isPlaying = true;
+      startAudioPlayback();
+      renderStationaryControls();
+    }
+  }
+
+  function scrollToTrackIndex(targetIndex, shouldPlay = false) {
     fadeSwipeHint();
+    if (!state.selectedPlaylistId && targetIndex >= state.feedTracks.length - 2) {
+      loadMoreFeedTracks(true);
+    }
 
-    const startP = deck.progress;
-    const distance = Math.abs(target - startP);
-    if (distance < 0.002) {
-      if (target !== 0) {
-        commitRotation(target > 0 ? 1 : -1, forcePlay);
-      } else {
-        applyDeckTransforms(0);
+    const safeIdx = Math.max(0, Math.min(state.feedTracks.length - 1, targetIndex));
+    commitActiveTrackIndex(safeIdx, shouldPlay);
+
+    programmaticScrollUntil = performance.now() + 550;
+    el.feedScroller.scrollTo({
+      top: safeIdx * feedLayout.stride,
+      behavior: 'smooth',
+    });
+  }
+
+  function goToNextTrack(forcePlay = false) {
+    if (!state.feedTracks.length) return;
+    if (state.shuffle) {
+      if (!state.selectedPlaylistId && state.feedTracks.length < 6) {
+        loadMoreFeedTracks(true);
       }
+      if (state.feedTracks.length <= 1) {
+        state.currentTime = 0;
+        if (forcePlay || state.isPlaying) startAudioPlayback();
+        renderStationaryProgress();
+        return;
+      }
+      let nextIdx = state.activeIndex;
+      while (nextIdx === state.activeIndex) {
+        nextIdx = Math.floor(Math.random() * state.feedTracks.length);
+      }
+      scrollToTrackIndex(nextIdx, forcePlay || state.autoPlayOnScroll);
       return;
     }
 
-    const speedBoost = Math.min(130, Math.abs(velocityProgressPerMs) * 180);
-    const duration = Math.max(150, Math.min(340, 210 + distance * 130 - speedBoost));
-
-    deck.animating = true;
-    deck.animStartProgress = startP;
-    deck.animTarget = target;
-    deck.animStartTime = performance.now();
-    deck.animDuration = duration;
-    deck.animForcePlay = forcePlay;
-
-    function tick(now) {
-      const elapsed = now - deck.animStartTime;
-      const t = Math.min(1, elapsed / deck.animDuration);
-      const eased = easeOutQuint(t);
-      const currentP = deck.animStartProgress + (deck.animTarget - deck.animStartProgress) * eased;
-
-      applyDeckTransforms(currentP);
-
-      if (t < 1) {
-        deck.rafId = requestAnimationFrame(tick);
-      } else {
-        deck.rafId = null;
-        deck.animating = false;
-        if (deck.animTarget !== 0) {
-          commitRotation(deck.animTarget > 0 ? 1 : -1, deck.animForcePlay);
-        } else {
-          applyDeckTransforms(0);
-        }
-      }
-    }
-
-    deck.rafId = requestAnimationFrame(tick);
-  }
-
-  function fadeSwipeHint() {
-    if (el.swipeHint) el.swipeHint.classList.add('is-faded');
-  }
-  setTimeout(fadeSwipeHint, 3500);
-
-  // --- Обработка жестов пальцем и мышью ---
-  let pointerId = null;
-  let startY = 0;
-  let startProgress = 0;
-  let lastY = 0;
-  let lastTime = 0;
-  let velocityY = 0;
-  let maxMove = 0;
-  let downTargetCard = null;
-
-  function isInteractiveControl(target) {
-    return Boolean(target.closest('[data-no-swipe="true"], button, input'));
-  }
-
-  el.reelsViewport.addEventListener('pointerdown', (e) => {
-    if (isInteractiveControl(e.target)) return;
-    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
-
-    if (deck.animating) {
-      if (Math.abs(deck.progress) > 0.85 && deck.animTarget !== 0) {
-        const dir = deck.animTarget > 0 ? 1 : -1;
-        const fp = deck.animForcePlay;
-        cancelDeckAnimation();
-        commitRotation(dir, fp);
-      } else {
-        cancelDeckAnimation();
-      }
-    }
-
-    deck.dragging = true;
-    pointerId = e.pointerId;
-    startY = e.clientY;
-    lastY = e.clientY;
-    lastTime = performance.now();
-    velocityY = 0;
-    maxMove = 0;
-    startProgress = deck.progress;
-    downTargetCard = e.target.closest('.reel-card');
-
-    el.reelsViewport.classList.add('is-dragging');
-    el.reelsViewport.setPointerCapture(e.pointerId);
-  });
-
-  el.reelsViewport.addEventListener('pointermove', (e) => {
-    if (!deck.dragging || e.pointerId !== pointerId) return;
-    const now = performance.now();
-    const dt = Math.max(1, now - lastTime);
-    const dy = e.clientY - lastY;
-
-    const instantVel = dy / dt;
-    velocityY = velocityY * 0.45 + instantVel * 0.55;
-
-    lastY = e.clientY;
-    lastTime = now;
-
-    const totalDy = e.clientY - startY;
-    maxMove = Math.max(maxMove, Math.abs(totalDy));
-
-    const rawProgress = startProgress - totalDy / Math.max(1, layout.stride);
-    const clamped = Math.max(-1.08, Math.min(1.08, rawProgress));
-    applyDeckTransforms(clamped);
-  });
-
-  function finishDrag(e) {
-    if (!deck.dragging || (e && e.pointerId !== pointerId)) return;
-    deck.dragging = false;
-    el.reelsViewport.classList.remove('is-dragging');
-    if (e && el.reelsViewport.hasPointerCapture(e.pointerId)) {
-      el.reelsViewport.releasePointerCapture(e.pointerId);
-    }
-
-    if (maxMove < 8 && downTargetCard === cards[1].root && Math.abs(deck.progress) < 0.08) {
-      snapTo(-1, 0, false);
+    if (state.selectedPlaylistId && state.activeIndex >= state.feedTracks.length - 1) {
+      scrollToTrackIndex(0, forcePlay || state.autoPlayOnScroll);
       return;
     }
 
-    const velP = -velocityY / Math.max(1, layout.stride);
-    const p = deck.progress;
+    scrollToTrackIndex(state.activeIndex + 1, forcePlay || state.autoPlayOnScroll);
+  }
 
-    const isFlickUp = velocityY < -0.38 && p > 0.04;
-    const isFlickDown = velocityY > 0.38 && p < -0.04;
-
-    if (p > 0.22 || isFlickUp) {
-      snapTo(1, velP, false);
-    } else if (p < -0.22 || isFlickDown) {
-      snapTo(-1, velP, false);
+  function goToPrevTrack() {
+    if (!state.feedTracks.length) return;
+    if (state.activeIndex > 0) {
+      scrollToTrackIndex(state.activeIndex - 1, state.autoPlayOnScroll);
+    } else if (state.selectedPlaylistId && state.feedTracks.length > 1) {
+      scrollToTrackIndex(state.feedTracks.length - 1, state.autoPlayOnScroll);
     } else {
-      snapTo(0, velP, false);
+      state.currentTime = 0;
+      if (state.isPlaying) startAudioPlayback();
+      renderStationaryProgress();
     }
   }
 
-  el.reelsViewport.addEventListener('pointerup', finishDrag);
-  el.reelsViewport.addEventListener('pointercancel', finishDrag);
+  // --- Отслеживание прокрутки ленты, подгрузка новых треков и мягкая доводка ---
+  function checkNearBottomAndLoad() {
+    if (state.selectedPlaylistId || state.isLoadingMore) return;
+    const { scrollTop, clientHeight, scrollHeight } = el.feedScroller;
+    if (scrollHeight - (scrollTop + clientHeight) < feedLayout.stride * 1.25) {
+      loadMoreFeedTracks(false);
+    }
+  }
 
-  let wheelLock = 0;
-  el.reelsViewport.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      const now = Date.now();
-      if (now - wheelLock < 360 || Math.abs(e.deltaY) < 16) return;
-      wheelLock = now;
-      if (deck.animating && deck.animTarget !== 0) {
-        const dir = deck.animTarget > 0 ? 1 : -1;
-        const fp = deck.animForcePlay;
-        cancelDeckAnimation();
-        commitRotation(dir, fp);
+  function handleScrollSettled() {
+    if (isTouchDown || isMouseDragging) return;
+    if (performance.now() < programmaticScrollUntil) return;
+
+    const stride = Math.max(1, feedLayout.stride);
+    const maxIdx = Math.max(0, state.feedTracks.length - 1);
+    const nearestIdx = Math.max(0, Math.min(maxIdx, Math.round(el.feedScroller.scrollTop / stride)));
+
+    commitActiveTrackIndex(nearestIdx, false);
+
+    // Мягкая доводка карточки в идеальное положение (можно выключить в настройках)
+    if (state.softSnap) {
+      const targetTop = nearestIdx * stride;
+      if (Math.abs(el.feedScroller.scrollTop - targetTop) > 3) {
+        programmaticScrollUntil = performance.now() + 360;
+        el.feedScroller.scrollTo({ top: targetTop, behavior: 'smooth' });
       }
-      snapTo(e.deltaY > 0 ? 1 : -1, 0, false);
+    }
+  }
+
+  el.feedScroller.addEventListener(
+    'scroll',
+    () => {
+      fadeSwipeHint();
+      checkNearBottomAndLoad();
+
+      // Подсвечиваем карточку в реальном времени во время прокрутки
+      const stride = Math.max(1, feedLayout.stride);
+      const maxIdx = Math.max(0, state.feedTracks.length - 1);
+      const visualIdx = Math.max(0, Math.min(maxIdx, Math.round(el.feedScroller.scrollTop / stride)));
+      updateActiveCardHighlight(visualIdx);
+
+      // Если пользователь скроллит свободно (не программный переход), обновляем активный трек после паузы
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(handleScrollSettled, 150);
     },
-    { passive: false }
+    { passive: true }
   );
 
+  // Дополнительно используем IntersectionObserver для гарантированной подгрузки при доскролле
+  if (typeof IntersectionObserver !== 'undefined') {
+    const loaderObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          loadMoreFeedTracks(false);
+        }
+      },
+      { root: el.feedScroller, rootMargin: '240px 0px' }
+    );
+    loaderObserver.observe(el.feedLoader);
+  }
+
+  // На мобильном отслеживаем удержание пальца, чтобы не доводить скролл пока палец на экране
+  el.feedScroller.addEventListener(
+    'touchstart',
+    () => {
+      isTouchDown = true;
+      clearTimeout(settleTimer);
+    },
+    { passive: true }
+  );
+
+  function onTouchEnd() {
+    isTouchDown = false;
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(handleScrollSettled, 180);
+  }
+  el.feedScroller.addEventListener('touchend', onTouchEnd, { passive: true });
+  el.feedScroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+  // На ПК поддерживаем перетаскивание ленты мышью (в дополнение к колёсику мыши)
+  let mouseStartY = 0;
+  let mouseStartScrollTop = 0;
+  el.feedScroller.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    isMouseDragging = true;
+    mouseMoved = 0;
+    mouseStartY = e.clientY;
+    mouseStartScrollTop = el.feedScroller.scrollTop;
+    clearTimeout(settleTimer);
+    el.feedScroller.classList.add('is-dragging');
+    el.feedScroller.setPointerCapture(e.pointerId);
+  });
+
+  el.feedScroller.addEventListener('pointermove', (e) => {
+    if (!isMouseDragging || e.pointerType !== 'mouse') return;
+    const dy = e.clientY - mouseStartY;
+    mouseMoved = Math.max(mouseMoved, Math.abs(dy));
+    el.feedScroller.scrollTop = mouseStartScrollTop - dy;
+  });
+
+  function finishMouseDrag(e) {
+    if (!isMouseDragging) return;
+    isMouseDragging = false;
+    el.feedScroller.classList.remove('is-dragging');
+    if (e && el.feedScroller.hasPointerCapture(e.pointerId)) {
+      el.feedScroller.releasePointerCapture(e.pointerId);
+    }
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(handleScrollSettled, 120);
+    setTimeout(() => {
+      mouseMoved = 0;
+    }, 50);
+  }
+  el.feedScroller.addEventListener('pointerup', finishMouseDrag);
+  el.feedScroller.addEventListener('pointercancel', finishMouseDrag);
+
+  // Клавиши ↑ / ↓ / Space
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') return;
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      snapTo(-1, 0, false);
+      goToPrevTrack();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      snapTo(1, 0, false);
+      goToNextTrack(false);
     } else if (e.code === 'Space') {
       e.preventDefault();
       togglePlayPause();
@@ -888,8 +829,28 @@
   });
 
   // ==========================================================================
-  // Playback, Openable Playlists, Add-Mode Button & Volume
+  // Stationary Controls Rendering & Handlers
   // ==========================================================================
+  function renderStationaryProgress() {
+    const track = getCurrentTrack();
+    const duration = Math.max(1, track.duration || 1);
+    const pct = Math.min(100, Math.max(0, (state.currentTime / duration) * 100));
+    el.timeCurrent.textContent = formatTime(state.currentTime);
+    el.timeDuration.textContent = formatTime(duration);
+    el.progressFill.style.width = `${pct}%`;
+    el.progressThumb.style.left = `${pct}%`;
+    el.progressTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
+  }
+
+  function renderStationaryControls() {
+    el.btnPlayPause.classList.toggle('is-playing', state.isPlaying);
+    el.btnRepeat.classList.toggle('is-active', state.repeat);
+    el.btnRepeat.setAttribute('aria-pressed', String(state.repeat));
+    el.btnShuffle.classList.toggle('is-active', state.shuffle);
+    el.btnShuffle.setAttribute('aria-pressed', String(state.shuffle));
+    renderStationaryProgress();
+  }
+
   function togglePlayPause() {
     state.isPlaying = !state.isPlaying;
     if (state.isPlaying) {
@@ -897,10 +858,88 @@
     } else {
       pauseAudioPlayback();
     }
-    syncAllCardsControlStates();
+    renderStationaryControls();
   }
 
-  // Кнопка «добавить в плейлист» включает/выключает режим добавления трека
+  el.btnPlayPause.addEventListener('click', togglePlayPause);
+  el.btnPrev.addEventListener('click', goToPrevTrack);
+  el.btnNext.addEventListener('click', () => goToNextTrack(false));
+
+  el.btnRepeat.addEventListener('click', () => {
+    state.repeat = !state.repeat;
+    renderStationaryControls();
+  });
+
+  el.btnShuffle.addEventListener('click', () => {
+    state.shuffle = !state.shuffle;
+    renderStationaryControls();
+  });
+
+  // Перемотка полосы прогресса
+  let seeking = false;
+  function seekFromPointer(clientX) {
+    const rect = el.progressTrack.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+    const track = getCurrentTrack();
+    state.currentTime = ratio * (track.duration || 1);
+    if (track.src) {
+      htmlAudio.currentTime = state.currentTime;
+    }
+    renderStationaryProgress();
+  }
+
+  el.progressTrack.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    seeking = true;
+    el.progressTrack.setPointerCapture(e.pointerId);
+    seekFromPointer(e.clientX);
+  });
+  el.progressTrack.addEventListener('pointermove', (e) => {
+    if (seeking) seekFromPointer(e.clientX);
+  });
+  el.progressTrack.addEventListener('pointerup', () => {
+    seeking = false;
+  });
+  el.progressTrack.addEventListener('pointercancel', () => {
+    seeking = false;
+  });
+
+  // ==========================================================================
+  // Interactive «добавить в плейлист» Button & Openable Playlists
+  // ==========================================================================
+  let pillStatusTimer = null;
+  function resetPlaylistPill() {
+    clearTimeout(pillStatusTimer);
+    pillStatusTimer = null;
+    el.btnAddToPlaylist.classList.remove('is-status-added', 'is-status-removed');
+    el.btnAddToPlaylist.classList.toggle('is-add-mode', state.addMode);
+    el.btnAddToPlaylist.setAttribute('aria-pressed', String(state.addMode));
+    el.playlistsDock.classList.toggle('is-add-mode', state.addMode);
+    el.btnAddToPlaylist.textContent = state.addMode
+      ? 'выберите плейлист'
+      : 'добавить в плейлист';
+  }
+
+  function showPlaylistButtonStatus(type, playlistName) {
+    clearTimeout(pillStatusTimer);
+    state.addMode = false;
+    el.playlistsDock.classList.remove('is-add-mode');
+    el.btnAddToPlaylist.classList.remove('is-add-mode', 'is-status-added', 'is-status-removed');
+    el.btnAddToPlaylist.setAttribute('aria-pressed', 'false');
+
+    if (type === 'added') {
+      el.btnAddToPlaylist.textContent = `добавлено в «${playlistName}»`;
+      el.btnAddToPlaylist.classList.add('is-status-added');
+    } else {
+      el.btnAddToPlaylist.textContent = `убрано из «${playlistName}»`;
+      el.btnAddToPlaylist.classList.add('is-status-removed');
+    }
+
+    pillStatusTimer = setTimeout(() => {
+      resetPlaylistPill();
+    }, 2200);
+  }
+
   el.btnAddToPlaylist.addEventListener('click', () => {
     state.addMode = !state.addMode;
     resetPlaylistPill();
@@ -912,28 +951,15 @@
     const list = getPlaylistTracks(pl);
     if (!list.length) return;
 
-    state.selectedPlaylistId = playlistId;
-    state.activeIndex = wrapIndex(trackIndexInPlaylist, list.length);
-    state.nextIndexOverride = null;
-    state.currentTime = 0;
     state.isPlaying = true;
-
-    cancelDeckAnimation();
-    refreshAllCardsData();
-    applyDeckTransforms(0);
+    rebuildFeed({ playlistId, startIndex: trackIndexInPlaylist, preserveTime: false });
     startAudioPlayback();
+    renderStationaryControls();
     closeAllModals();
   }
 
   function exitPlaylistMode() {
-    state.selectedPlaylistId = null;
-    state.activeIndex = 1;
-    state.nextIndexOverride = null;
-    state.currentTime = 0;
-
-    cancelDeckAnimation();
-    refreshAllCardsData();
-    applyDeckTransforms(0);
+    rebuildFeed({ playlistId: null, startIndex: 1, preserveTime: false });
     if (state.isPlaying) startAudioPlayback();
   }
 
@@ -1006,7 +1032,12 @@
   el.btnExitPlaylistMode.addEventListener('click', () => {
     exitPlaylistMode();
     closeAllModals();
-    showToast('Показаны все треки');
+    showToast('Показана общая лента');
+  });
+
+  el.btnFeedResetPlaylist.addEventListener('click', () => {
+    exitPlaylistMode();
+    showToast('Показана общая лента');
   });
 
   function renderPlaylists() {
@@ -1044,26 +1075,20 @@
       btn.append(nameEl, thumbEl);
 
       btn.addEventListener('click', () => {
-        // Если включён режим добавления (по кнопке «добавить в плейлист») — добавляем или убираем трек
         if (state.addMode) {
           const idx = pl.trackIds.indexOf(current.id);
           if (idx >= 0) {
             pl.trackIds.splice(idx, 1);
             showPlaylistButtonStatus('removed', pl.name);
 
-            // Если удалили трек из активного открытого плейлиста — обновим ленту
             if (state.selectedPlaylistId === pl.id) {
               const remaining = getPlaylistTracks(pl);
               if (remaining.length === 0) {
-                state.selectedPlaylistId = null;
-                state.activeIndex = 0;
+                rebuildFeed({ playlistId: null, startIndex: 0, preserveTime: false });
               } else {
-                state.activeIndex = wrapIndex(state.activeIndex, remaining.length);
+                const nextIdx = Math.min(state.activeIndex, remaining.length - 1);
+                rebuildFeed({ playlistId: pl.id, startIndex: nextIdx, preserveTime: false });
               }
-              state.nextIndexOverride = null;
-              cancelDeckAnimation();
-              refreshAllCardsData();
-              applyDeckTransforms(0);
               return;
             }
           } else {
@@ -1074,7 +1099,6 @@
           return;
         }
 
-        // В обычном режиме клик по плейлисту открывает его для прослушивания треков
         openPlaylistModal(pl);
       });
 
@@ -1082,7 +1106,9 @@
     });
   }
 
-  // --- Громкость ---
+  // ==========================================================================
+  // Vertical Volume Slider
+  // ==========================================================================
   const VOL_THUMB_RADIUS = 13;
   function renderVolume() {
     el.volumeValue.textContent = String(state.volume);
@@ -1230,26 +1256,22 @@
         bpm: 120,
         scale: [220, 261.63, 329.63, 392.0],
         art: makeArt('#88aa00', '#445500', '#1f2604', '#d9ff4d', '💿'),
+        badge: 'Файл',
         src: url,
       };
       tempAudio.addEventListener('loadedmetadata', () => {
         if (!Number.isNaN(tempAudio.duration)) {
           newTrack.duration = tempAudio.duration;
-          syncActiveCardProgress();
+          renderStationaryProgress();
         }
       });
       tracks.unshift(newTrack);
     });
 
-    state.selectedPlaylistId = null;
-    state.activeIndex = 0;
-    state.nextIndexOverride = null;
-    state.currentTime = 0;
     state.isPlaying = true;
-    cancelDeckAnimation();
-    refreshAllCardsData();
-    applyDeckTransforms(0);
+    rebuildFeed({ playlistId: null, startIndex: 0, preserveTime: false });
     startAudioPlayback();
+    renderStationaryControls();
     closeAllModals();
     showToast(`Загружено треков: ${files.length}`);
     el.audioFileInput.value = '';
@@ -1261,8 +1283,11 @@
   });
 
   el.toggleAutoPlay.addEventListener('change', () => {
-    state.autoPlayOnSwipe = el.toggleAutoPlay.checked;
-    syncAllCardsControlStates();
+    state.autoPlayOnScroll = el.toggleAutoPlay.checked;
+  });
+
+  el.toggleSoftSnap.addEventListener('change', () => {
+    state.softSnap = el.toggleSoftSnap.checked;
   });
 
   el.toggleSwipeHint.addEventListener('change', () => {
@@ -1276,18 +1301,17 @@
   el.btnResetPlaylistFilter.addEventListener('click', () => {
     exitPlaylistMode();
     closeAllModals();
-    showToast('Показаны все треки');
+    showToast('Показана общая лента');
   });
 
-  // --- Инициализация и пересчёт размеров ---
+  // --- Инициализация ---
   buildEqUI();
   renderVolume();
-  refreshAllCardsData();
-  measureLayout();
+  rebuildFeed({ playlistId: null, startIndex: 1, preserveTime: true });
 
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => measureLayout());
-    ro.observe(el.reelsViewport);
+    const ro = new ResizeObserver(() => measureFeedLayout(true));
+    ro.observe(el.feedViewport);
   }
-  window.addEventListener('resize', measureLayout);
+  window.addEventListener('resize', () => measureFeedLayout(true));
 })();
