@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Mobile Player UI (Fixed Responsive Layout for Mobile & Desktop)
+   Music Gnom — Mobile Player UI (Seamless 60fps Cyclic Reels Deck)
    ========================================================================== */
 
 :root {
@@ -50,7 +50,6 @@ body {
   color: var(--text-light);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   overflow: hidden;
-  /* Отключаем pull-to-refresh на телефоне, чтобы не ломать свайпы Reels */
   overscroll-behavior: none;
 }
 
@@ -77,7 +76,6 @@ body {
   overflow: hidden;
 }
 
-/* На широких экранах (ПК / планшет) держим строгие мобильные пропорции */
 @media (min-width: 480px) {
   .app {
     width: min(94vw, 404px);
@@ -90,7 +88,7 @@ body {
 }
 
 /* ==========================================================================
-   Left Column: Reels Track Feed + Playlist Dock
+   Left Column: Seamless Cyclic Reels Deck + Playlist Dock
    ========================================================================== */
 
 .main-col {
@@ -110,72 +108,26 @@ body {
   border-radius: var(--radius-card);
   touch-action: none;
   cursor: grab;
+  contain: layout paint;
 }
 
 .reels-viewport.is-dragging {
   cursor: grabbing;
 }
 
-.reels-stack {
+.reels-deck {
   position: relative;
   width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-main);
-  will-change: transform;
 }
 
-.reels-stack.is-snapping {
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Верхняя выглядывающая карточка — совпадает по высоте с tools-capsule */
-.peek-card {
-  flex: 0 0 var(--top-row-h);
-  min-height: 0;
-  background: var(--card-bg);
-  border-radius: var(--radius-card);
-  padding: 0 12px 10px;
-  box-shadow: inset 0 -5px 0 var(--card-bevel);
-  display: flex;
-  align-items: stretch;
-  overflow: hidden;
-  cursor: pointer;
-}
-
-.peek-cover {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 16px 16px 18px 18px;
-  border: 3px solid var(--panel-mid);
-  border-top: none;
-  background: var(--cover-dark);
-  overflow: hidden;
-}
-
-.peek-caption {
+/* Каждая карточка в циклической Reels-ленте имеет ровно высоту активного слота */
+.reel-card {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  padding: 7px 10px;
-  background: var(--cover-caption);
-  color: var(--text-light);
-  font-size: clamp(12px, 1.7dvh, 13.5px);
-  font-weight: 500;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  backdrop-filter: blur(2px);
-}
-
-/* Основная активная карточка плеера — НИКОГДА не вылезает за viewport */
-.player-card {
-  flex: 1 1 0%;
-  min-height: 0;
+  top: 0;
+  height: calc(100% - var(--top-row-h) - var(--gap-main));
   background: var(--card-bg);
   border-radius: var(--radius-card);
   padding: clamp(10px, 1.5dvh, 14px);
@@ -185,18 +137,25 @@ body {
   flex-direction: column;
   gap: clamp(8px, 1.3dvh, 12px);
   overflow: hidden;
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
-/* Ключевой фикс: min-height: 0 позволяет обложке сжиматься на низких экранах,
-   чтобы кнопки управления ниже всегда были видны целиком */
+.reel-card.is-peek {
+  cursor: pointer;
+}
+
 .track-cover {
   position: relative;
+  z-index: 2;
   flex: 1 1 0%;
   min-height: 0;
   border-radius: var(--radius-cover);
   border: 4px solid var(--panel-mid);
   background: var(--cover-dark);
   overflow: hidden;
+  will-change: transform;
+  backface-visibility: hidden;
 }
 
 .cover-art {
@@ -240,7 +199,7 @@ body {
 
 .swipe-hint {
   position: absolute;
-  top: 10px;
+  top: calc(var(--top-row-h) + var(--gap-main) + 22px);
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 10px;
@@ -251,6 +210,7 @@ body {
   letter-spacing: 0.02em;
   white-space: nowrap;
   pointer-events: none;
+  z-index: 10;
   transition: opacity 0.35s ease;
 }
 
@@ -276,32 +236,10 @@ body {
   backdrop-filter: blur(2px);
 }
 
-/* Скрытые соседние карточки для плавного Reels-свайпа вверх и вниз */
-.prev-preview-card,
-.next-preview-card {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: calc(100% - var(--top-row-h) - var(--gap-main));
-  background: var(--card-bg);
-  border-radius: var(--radius-card);
-  padding: 12px;
-  box-shadow: inset 0 -6px 0 var(--card-bevel);
-  display: flex;
-  flex-direction: column;
-  pointer-events: none;
-}
-
-.prev-preview-card {
-  bottom: calc(100% + var(--gap-main));
-}
-
-.next-preview-card {
-  top: calc(100% + var(--gap-main));
-}
-
-/* Панель управления внутри карточки — использует container queries для идеального масштаба */
+/* Панель управления внутри карточки */
 .player-controls-panel {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   container-type: inline-size;
   background: var(--panel-green);
@@ -311,6 +249,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: clamp(6px, 1.1dvh, 10px);
+  will-change: opacity;
+}
+
+.reel-card.is-peek .player-controls-panel {
+  pointer-events: none;
 }
 
 .progress-block {
@@ -325,6 +268,7 @@ body {
   font-weight: 700;
   color: var(--text-dark);
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-row {
@@ -377,7 +321,7 @@ body {
   pointer-events: none;
 }
 
-/* Кнопки Repeat / Prev-Play-Next / Shuffle — всегда влезают целиком с воздухом */
+/* Кнопки Repeat / Prev-Play-Next / Shuffle */
 .transport-row {
   display: flex;
   align-items: center;
@@ -754,7 +698,6 @@ body {
   margin-left: 1px;
 }
 
-/* Кружок громкости аккуратно ограничен внутри дорожки (13px от краёв) */
 .volume-thumb {
   position: absolute;
   left: 50%;
