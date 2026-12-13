@@ -18,7 +18,22 @@
         <!-- Reels-лента треков (верхняя превью-карточка + активный плеер) -->
         <div class="reels-viewport" id="reelsViewport" aria-label="Лента треков">
           <div class="reels-stack" id="reelsStack">
-            <!-- Предыдущая / выглядывающая карточка сверху -->
+            <!-- Скрытая верхняя карточка (видна при свайпе вниз) -->
+            <article class="prev-preview-card" id="prevPreviewCard" aria-hidden="true">
+              <div class="track-cover">
+                <div class="cover-art" id="prevPreviewArt"></div>
+                <div class="cover-note-placeholder">
+                  <svg viewBox="0 0 120 120" fill="none">
+                    <circle cx="60" cy="60" r="46" stroke="#5c7202" stroke-width="4.5" />
+                    <path d="M64 31v40.5a11.5 11.5 0 1 1-4.5-9.1V31l20 4.8v6.2l-15.5-3.6z" fill="#5c7202" />
+                    <circle cx="53.5" cy="72" r="9.5" fill="#252f00" stroke="#5c7202" stroke-width="3.2" />
+                  </svg>
+                </div>
+                <div class="cover-caption" id="prevPreviewTitle">Предыдущий трек</div>
+              </div>
+            </article>
+
+            <!-- Выглядывающая верхняя карточка (как в макете) -->
             <article class="peek-card" id="peekCard" role="button" tabindex="0" aria-label="Предыдущий трек">
               <div class="peek-cover" id="peekCover">
                 <div class="cover-art" id="peekArt"></div>
@@ -46,7 +61,7 @@
               <div class="player-controls-panel" data-no-swipe="true">
                 <!-- Шкала прослушивания -->
                 <div class="progress-block">
-                  <div class="time-current" id="timeCurrent">0:00</div>
+                  <div class="time-current" id="timeCurrent">1:07</div>
                   <div class="progress-row">
                     <span class="time-edge" id="timeStart">0:00</span>
                     <div
@@ -56,7 +71,7 @@
                       aria-label="Прогресс трека"
                       aria-valuemin="0"
                       aria-valuemax="100"
-                      aria-valuenow="0"
+                      aria-valuenow="73"
                       tabindex="0"
                     >
                       <div class="progress-fill" id="progressFill"></div>
@@ -98,7 +113,7 @@
                         <rect x="20.5" y="7.5" width="6" height="21" rx="3" fill="#24221c" />
                       </svg>
                       <svg class="icon-play" viewBox="0 0 36 36" fill="none">
-                        <path d="M13 8.5 27.5 18 13 27.5V8.5Z" fill="#24221c" stroke="#24221c" stroke-width="2" stroke-linejoin="round" />
+                        <path d="M14 8.5 28.5 18 14 27.5V8.5Z" fill="#24221c" stroke="#24221c" stroke-width="2" stroke-linejoin="round" />
                       </svg>
                     </button>
 

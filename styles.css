@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Mobile Player UI (Palette extracted directly from Inkscape SVGs)
+   Music Gnom — Mobile Player UI (Fixed Responsive Layout for Mobile & Desktop)
    ========================================================================== */
 
 :root {
@@ -15,7 +15,7 @@
   --icon-muted: #262f04;
   --accent-neon: #bbea02;
   --cover-dark: #252f00;
-  --cover-caption: rgba(34, 43, 0, 0.78);
+  --cover-caption: rgba(34, 43, 0, 0.8);
   --playlist-lip: #3c4807;
   --vol-track: #24221c;
   --vol-tick: #918a6f;
@@ -23,9 +23,15 @@
   --progress-fill: #d7be52;
   --text-light: #f3f5e8;
   --text-dark: #1b2104;
-  --radius-card: 28px;
-  --radius-cover: 24px;
-  --radius-side: 18px;
+
+  /* Адаптивные размеры секций — синхронизированы между левой и правой колонкой */
+  --gap-main: clamp(6px, 1.2dvh, 10px);
+  --top-row-h: clamp(78px, 13dvh, 114px);
+  --dock-h: clamp(114px, 16.5dvh, 140px);
+  --side-w: clamp(42px, 11.5vw, 48px);
+  --radius-card: clamp(20px, 3dvh, 28px);
+  --radius-cover: clamp(16px, 2.5dvh, 24px);
+  --radius-side: clamp(14px, 2dvh, 18px);
 }
 
 * {
@@ -44,32 +50,41 @@ body {
   color: var(--text-light);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
   overflow: hidden;
+  /* Отключаем pull-to-refresh на телефоне, чтобы не ломать свайпы Reels */
+  overscroll-behavior: none;
 }
 
 .device-shell {
   width: 100%;
+  height: 100vh;
   height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
   background: radial-gradient(circle at 50% 20%, #2f2d24 0%, #161511 75%);
+  overflow: hidden;
 }
 
 .app {
   position: relative;
-  width: min(100vw, 412px);
-  height: min(100dvh, 880px);
+  width: 100%;
+  height: 100%;
   background: var(--bg-app);
   display: grid;
-  grid-template-columns: 1fr 48px;
-  gap: 10px;
-  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) 12px;
+  grid-template-columns: minmax(0, 1fr) var(--side-w);
+  gap: var(--gap-main);
+  padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)) 10px;
   overflow: hidden;
 }
 
+/* На широких экранах (ПК / планшет) держим строгие мобильные пропорции */
 @media (min-width: 480px) {
   .app {
-    border-radius: 36px;
+    width: min(94vw, 404px);
+    height: min(94vh, 840px);
+    height: min(94dvh, 840px);
+    padding: 12px;
+    border-radius: 34px;
     box-shadow: 0 28px 70px rgba(0, 0, 0, 0.65), 0 0 0 2px #36342a;
   }
 }
@@ -81,14 +96,15 @@ body {
 .main-col {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--gap-main);
   min-width: 0;
   min-height: 0;
+  height: 100%;
 }
 
 .reels-viewport {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
   overflow: hidden;
   border-radius: var(--radius-card);
@@ -106,23 +122,24 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--gap-main);
   will-change: transform;
 }
 
 .reels-stack.is-snapping {
-  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Верхняя выглядывающая карточка */
+/* Верхняя выглядывающая карточка — совпадает по высоте с tools-capsule */
 .peek-card {
-  flex: 0 0 112px;
+  flex: 0 0 var(--top-row-h);
+  min-height: 0;
   background: var(--card-bg);
   border-radius: var(--radius-card);
-  padding: 0 14px 12px;
+  padding: 0 12px 10px;
   box-shadow: inset 0 -5px 0 var(--card-bevel);
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
   overflow: hidden;
   cursor: pointer;
 }
@@ -130,8 +147,8 @@ body {
 .peek-cover {
   position: relative;
   width: 100%;
-  height: 104px;
-  border-radius: 0 0 20px 20px;
+  height: 100%;
+  border-radius: 16px 16px 18px 18px;
   border: 3px solid var(--panel-mid);
   border-top: none;
   background: var(--cover-dark);
@@ -143,10 +160,10 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 9px 12px;
+  padding: 7px 10px;
   background: var(--cover-caption);
   color: var(--text-light);
-  font-size: 13.5px;
+  font-size: clamp(12px, 1.7dvh, 13.5px);
   font-weight: 500;
   text-align: center;
   white-space: nowrap;
@@ -155,23 +172,27 @@ body {
   backdrop-filter: blur(2px);
 }
 
-/* Основная активная карточка плеера */
+/* Основная активная карточка плеера — НИКОГДА не вылезает за viewport */
 .player-card {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
   background: var(--card-bg);
   border-radius: var(--radius-card);
-  padding: 14px 14px 14px;
-  box-shadow: inset 0 -7px 0 var(--card-bevel);
+  padding: clamp(10px, 1.5dvh, 14px);
+  padding-bottom: clamp(12px, 1.8dvh, 16px);
+  box-shadow: inset 0 -6px 0 var(--card-bevel);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: clamp(8px, 1.3dvh, 12px);
+  overflow: hidden;
 }
 
+/* Ключевой фикс: min-height: 0 позволяет обложке сжиматься на низких экранах,
+   чтобы кнопки управления ниже всегда были видны целиком */
 .track-cover {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 180px;
+  flex: 1 1 0%;
+  min-height: 0;
   border-radius: var(--radius-cover);
   border: 4px solid var(--panel-mid);
   background: var(--cover-dark);
@@ -188,7 +209,7 @@ body {
 
 .cover-note-placeholder {
   position: absolute;
-  inset: 0 0 36px 0;
+  inset: 0 0 34px 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -198,9 +219,10 @@ body {
 }
 
 .cover-note-placeholder svg {
-  width: 68%;
-  max-width: 190px;
-  height: auto;
+  height: 70%;
+  max-height: 185px;
+  max-width: 70%;
+  width: auto;
 }
 
 /* Режим без обложек (как в мокап2.pdf) */
@@ -223,16 +245,17 @@ body {
   transform: translateX(-50%);
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(25, 29, 3, 0.68);
+  background: rgba(25, 29, 3, 0.72);
   color: #dbe89e;
   font-size: 11px;
   letter-spacing: 0.02em;
   white-space: nowrap;
   pointer-events: none;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.35s ease;
 }
 
-.app.hide-hint .swipe-hint {
+.app.hide-hint .swipe-hint,
+.swipe-hint.is-faded {
   opacity: 0;
 }
 
@@ -241,10 +264,10 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 11px 14px;
+  padding: clamp(7px, 1.2dvh, 11px) 12px;
   background: var(--cover-caption);
   color: var(--text-light);
-  font-size: 14.5px;
+  font-size: clamp(13px, 1.8dvh, 14.5px);
   font-weight: 500;
   text-align: center;
   white-space: nowrap;
@@ -253,60 +276,70 @@ body {
   backdrop-filter: blur(2px);
 }
 
-/* Нижняя карточка-превью для плавного Reels-свайпа вверх */
+/* Скрытые соседние карточки для плавного Reels-свайпа вверх и вниз */
+.prev-preview-card,
 .next-preview-card {
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(100% + 10px);
-  height: calc(100% - 122px);
+  height: calc(100% - var(--top-row-h) - var(--gap-main));
   background: var(--card-bg);
   border-radius: var(--radius-card);
-  padding: 14px;
-  box-shadow: inset 0 -7px 0 var(--card-bevel);
+  padding: 12px;
+  box-shadow: inset 0 -6px 0 var(--card-bevel);
   display: flex;
   flex-direction: column;
   pointer-events: none;
 }
 
-/* Панель управления внутри карточки */
+.prev-preview-card {
+  bottom: calc(100% + var(--gap-main));
+}
+
+.next-preview-card {
+  top: calc(100% + var(--gap-main));
+}
+
+/* Панель управления внутри карточки — использует container queries для идеального масштаба */
 .player-controls-panel {
   flex: 0 0 auto;
+  container-type: inline-size;
   background: var(--panel-green);
-  border-radius: 22px;
-  padding: 10px 12px 14px;
+  border-radius: clamp(16px, 2.4dvh, 22px);
+  padding: clamp(7px, 1.1dvh, 10px) clamp(8px, 3cqw, 12px) clamp(9px, 1.5dvh, 13px);
   box-shadow: inset 0 -4px 0 rgba(68, 85, 0, 0.55);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: clamp(6px, 1.1dvh, 10px);
 }
 
 .progress-block {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .time-current {
   text-align: center;
-  font-size: 13px;
+  font-size: clamp(11.5px, 1.6dvh, 13px);
   font-weight: 700;
   color: var(--text-dark);
-  line-height: 1;
+  line-height: 1.1;
 }
 
 .progress-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .time-edge {
-  font-size: 11.5px;
+  font-size: clamp(10.5px, 1.4dvh, 11.5px);
   font-weight: 600;
   color: var(--text-dark);
-  min-width: 30px;
+  min-width: 28px;
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .progress-track {
@@ -344,18 +377,20 @@ body {
   pointer-events: none;
 }
 
-/* Кнопки Repeat / Prev-Play-Next / Shuffle */
+/* Кнопки Repeat / Prev-Play-Next / Shuffle — всегда влезают целиком с воздухом */
 .transport-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
+  padding: 2px 0;
 }
 
 .icon-toggle-btn {
-  width: 40px;
-  height: 40px;
-  padding: 4px;
+  flex: 0 0 auto;
+  width: clamp(32px, 13cqw, 40px);
+  height: clamp(32px, 13cqw, 40px);
+  padding: 3px;
   border: none;
   background: transparent;
   color: var(--icon-muted);
@@ -376,29 +411,31 @@ body {
 }
 
 .icon-toggle-btn svg {
-  width: 32px;
-  height: 28px;
+  width: 100%;
+  height: 100%;
+  max-width: 30px;
+  max-height: 26px;
 }
 
 .transport-pill {
   position: relative;
   flex: 0 0 auto;
-  width: 176px;
-  height: 76px;
+  width: clamp(136px, 56cqw, 168px);
+  height: clamp(54px, 8.2dvh, 70px);
   border-radius: 999px;
   background: var(--pill-dark);
-  padding: 5px;
+  padding: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
 .step-btn {
-  width: 78px;
-  height: 66px;
+  width: 47%;
+  height: 100%;
   border: none;
   background: var(--btn-step);
-  border-radius: 34px;
+  border-radius: 999px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -407,12 +444,12 @@ body {
 
 .step-prev {
   justify-content: flex-start;
-  padding-left: 10px;
+  padding-left: clamp(6px, 2.5cqw, 10px);
 }
 
 .step-next {
   justify-content: flex-end;
-  padding-right: 10px;
+  padding-right: clamp(6px, 2.5cqw, 10px);
 }
 
 .step-btn:active {
@@ -421,8 +458,8 @@ body {
 }
 
 .step-btn svg {
-  width: 24px;
-  height: 24px;
+  width: clamp(18px, 6.5cqw, 22px);
+  height: clamp(18px, 6.5cqw, 22px);
 }
 
 .play-pause-btn {
@@ -430,10 +467,12 @@ body {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 82px;
-  height: 82px;
+  width: clamp(60px, 9.2dvh, 76px);
+  height: clamp(60px, 9.2dvh, 76px);
+  max-width: 28cqw;
+  max-height: 28cqw;
   border-radius: 50%;
-  border: 5px solid var(--bg-app);
+  border: 4px solid var(--bg-app);
   background: var(--btn-pause);
   display: flex;
   align-items: center;
@@ -448,8 +487,8 @@ body {
 }
 
 .play-pause-btn svg {
-  width: 40px;
-  height: 40px;
+  width: 54%;
+  height: 54%;
 }
 
 .play-pause-btn .icon-pause {
@@ -469,31 +508,33 @@ body {
    ========================================================================== */
 
 .playlists-dock {
-  flex: 0 0 144px;
+  flex: 0 0 var(--dock-h);
+  min-height: 0;
   background: var(--panel-green);
   border-radius: var(--radius-card);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  border-top: 8px solid var(--panel-mid);
-  border-bottom: 10px solid var(--panel-mid);
+  border-top: 6px solid var(--panel-mid);
+  border-bottom: 8px solid var(--panel-mid);
 }
 
 .playlists-header {
+  flex: 0 0 auto;
   background: var(--panel-mid);
-  padding: 2px 14px 8px;
+  padding: 2px 12px 6px;
   display: flex;
   justify-content: center;
 }
 
 .playlists-pill {
   width: 100%;
-  padding: 4px 12px;
+  padding: 3px 10px;
   border-radius: 999px;
   background: var(--card-bevel);
   color: var(--text-light);
-  font-size: 13.5px;
-  letter-spacing: 0.12em;
+  font-size: clamp(11.5px, 1.6dvh, 13px);
+  letter-spacing: 0.11em;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
@@ -501,11 +542,12 @@ body {
 }
 
 .playlists-strip {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px 8px;
+  gap: 8px;
+  padding: 4px 10px 6px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -516,16 +558,18 @@ body {
 
 .playlist-item {
   position: relative;
-  flex: 0 0 74px;
-  height: 92px;
-  border-radius: 16px;
+  flex: 0 0 clamp(62px, 17vw, 74px);
+  height: 100%;
+  max-height: 90px;
+  border-radius: 14px;
   background: var(--playlist-lip);
-  box-shadow: inset 0 -5px 0 #262f04;
-  padding: 4px 5px 7px;
+  box-shadow: inset 0 -4px 0 #262f04;
+  padding: 3px 4px 6px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
+  gap: 3px;
   cursor: pointer;
   border: none;
   transition: transform 0.14s ease, outline 0.14s ease;
@@ -541,27 +585,31 @@ body {
 }
 
 .playlist-item.is-selected {
-  box-shadow: 0 0 0 2px var(--text-light), inset 0 -5px 0 #262f04;
+  box-shadow: 0 0 0 2px var(--text-light), inset 0 -4px 0 #262f04;
 }
 
 .playlist-name {
   width: 100%;
   color: var(--text-light);
-  font-size: 11px;
+  font-size: clamp(10px, 1.35dvh, 11px);
   font-weight: 500;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: 1.15;
 }
 
 .playlist-thumb {
   position: relative;
-  width: 60px;
-  height: 60px;
-  border-radius: 14px;
+  flex: 1 1 0%;
+  width: 100%;
+  max-width: 58px;
+  aspect-ratio: 1 / 1;
+  min-height: 0;
+  border-radius: 12px;
   background: var(--panel-green);
-  border: 3px solid #222b00;
+  border: 2.5px solid #222b00;
   overflow: hidden;
 }
 
@@ -575,18 +623,19 @@ body {
 
 .playlist-check {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 16px;
-  height: 16px;
+  top: 3px;
+  right: 3px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   background: var(--accent-neon);
   color: #1a2102;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
   display: none;
   align-items: center;
   justify-content: center;
+  z-index: 2;
 }
 
 .playlist-item.has-track .playlist-check {
@@ -600,16 +649,18 @@ body {
 .side-col {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--gap-main);
   min-height: 0;
+  height: 100%;
 }
 
 .tools-capsule {
-  flex: 0 0 112px;
+  flex: 0 0 var(--top-row-h);
+  min-height: 0;
   background: var(--panel-green);
   border-radius: var(--radius-side);
   box-shadow: inset -3px -4px 0 var(--panel-mid);
-  padding: 8px 4px;
+  padding: clamp(5px, 0.9dvh, 8px) 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -617,8 +668,8 @@ body {
 }
 
 .tool-btn {
-  width: 34px;
-  height: 28px;
+  width: 32px;
+  height: clamp(22px, 3.2dvh, 28px);
   border: none;
   background: transparent;
   padding: 2px;
@@ -634,17 +685,17 @@ body {
 }
 
 .tool-btn svg {
-  width: 24px;
-  height: 24px;
+  width: clamp(19px, 2.8dvh, 24px);
+  height: clamp(19px, 2.8dvh, 24px);
 }
 
 .volume-capsule {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
   background: var(--panel-green);
   border-radius: var(--radius-side);
   box-shadow: inset -3px -5px 0 var(--panel-mid);
-  padding: 8px 6px 12px;
+  padding: 8px 5px 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -652,9 +703,9 @@ body {
 }
 
 .volume-readout {
-  width: 32px;
-  height: 48px;
-  border-radius: 12px;
+  width: 30px;
+  height: clamp(40px, 5.8dvh, 48px);
+  border-radius: 11px;
   background: var(--vol-track);
   display: flex;
   align-items: center;
@@ -666,7 +717,7 @@ body {
   display: inline-block;
   transform: rotate(-90deg);
   color: var(--text-light);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
@@ -674,9 +725,9 @@ body {
 
 .volume-track-wrap {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   width: 100%;
-  min-height: 160px;
+  min-height: 100px;
   display: flex;
   justify-content: center;
   touch-action: none;
@@ -685,28 +736,29 @@ body {
 
 .volume-track {
   position: relative;
-  width: 18px;
+  width: 16px;
   height: 100%;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--vol-track);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 14px 0;
+  padding: 16px 0;
 }
 
 .vol-tick {
-  width: 6px;
-  height: 3px;
+  width: 5px;
+  height: 2.5px;
   border-radius: 1.5px;
   background: var(--vol-tick);
   margin-left: 1px;
 }
 
+/* Кружок громкости аккуратно ограничен внутри дорожки (13px от краёв) */
 .volume-thumb {
   position: absolute;
   left: 50%;
-  top: 0%;
+  top: 13px;
   width: 26px;
   height: 26px;
   border-radius: 50%;
@@ -724,7 +776,7 @@ body {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: 162px;
+  bottom: calc(var(--dock-h) + 18px);
   transform: translateX(-50%) translateY(16px);
   background: rgba(25, 29, 3, 0.94);
   color: var(--accent-neon);
