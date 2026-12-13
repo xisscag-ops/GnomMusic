@@ -21,10 +21,15 @@
           <div class="swipe-hint" id="swipeHint">↑ Свайп вверх — следующий трек</div>
         </div>
 
-        <!-- Нижний блок: «добавить в плейлист» -->
-        <section class="playlists-dock" aria-label="Плейлисты">
+        <!-- Нижний блок: кнопка «добавить в плейлист» + лента плейлистов -->
+        <section class="playlists-dock" id="playlistsDock" aria-label="Плейлисты">
           <div class="playlists-header">
-            <div class="playlists-pill" id="playlistFilterLabel">добавить в плейлист</div>
+            <button
+              type="button"
+              class="playlists-pill"
+              id="btnAddToPlaylist"
+              aria-pressed="false"
+            >добавить в плейлист</button>
           </div>
           <div class="playlists-strip" id="playlistsStrip"></div>
         </section>
@@ -83,8 +88,31 @@
         </div>
       </aside>
 
-      <!-- Всплывающее уведомление -->
+      <!-- Всплывающее уведомление (для эквалайзера/настроек/загрузки) -->
       <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+      <!-- Модальное окно: Открытый плейлист -->
+      <div class="modal-backdrop" id="modalPlaylist" hidden>
+        <div class="modal-sheet playlist-sheet">
+          <div class="modal-head">
+            <div class="playlist-sheet-title-wrap">
+              <div class="playlist-sheet-cover" id="playlistModalCover"></div>
+              <div>
+                <h2 id="playlistModalTitle">Плейлист</h2>
+                <div class="playlist-sheet-sub" id="playlistModalSub">0 треков</div>
+              </div>
+            </div>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть">✕</button>
+          </div>
+
+          <div class="playlist-sheet-actions">
+            <button type="button" class="primary-btn playlist-play-all-btn" id="btnPlayOpenedPlaylist">▶ Слушать плейлист</button>
+            <button type="button" class="ghost-btn" id="btnExitPlaylistMode" hidden>Все треки</button>
+          </div>
+
+          <div class="playlist-tracks-list" id="playlistTracksList"></div>
+        </div>
+      </div>
 
       <!-- Модальное окно: Эквалайзер -->
       <div class="modal-backdrop" id="modalEq" hidden>

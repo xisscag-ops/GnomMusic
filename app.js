@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Seamless 60fps Reels Carousel + Web Audio Synth/EQ
+   Music Gnom — Seamless 60fps Reels Carousel + Openable Playlists + Web Audio
    ========================================================================== */
 
 (() => {
@@ -72,19 +72,46 @@
       art: makeArt('#88aa00', '#4a5e00', '#1d2405', '#d9ff4d', '🎧'),
       src: null,
     },
+    {
+      id: 't6',
+      title: 'Skee-Lo - Top of the Stairs',
+      duration: 214,
+      bpm: 102,
+      scale: [174.61, 220.0, 261.63, 293.66, 349.23],
+      art: makeArt('#7b93a8', '#3c4f61', '#1a232b', '#dbeafe', '🎤'),
+      src: null,
+    },
+    {
+      id: 't7',
+      title: 'Моргенштерн - Неон',
+      duration: 142,
+      bpm: 134,
+      scale: [155.56, 185.0, 207.65, 233.08, 277.18],
+      art: makeArt('#e07a5f', '#7a3428', '#241413', '#ffbe98', '🔥'),
+      src: null,
+    },
+    {
+      id: 't8',
+      title: 'Янг Трэппа - Зелёный свет',
+      duration: 158,
+      bpm: 118,
+      scale: [196.0, 220.0, 261.63, 293.66, 329.63],
+      art: makeArt('#6a994e', '#386641', '#1b2b1d', '#a7c957', '🕶️'),
+      src: null,
+    },
   ];
 
   const playlists = [
-    { id: 'p1', name: 'Skee-Lo', art: makeArt('#7b8d99', '#39444d', '#161a1d', '#cbd5e1', '🎤'), trackIds: ['t3'] },
+    { id: 'p1', name: 'Skee-Lo', art: makeArt('#7b8d99', '#39444d', '#161a1d', '#cbd5e1', '🎤'), trackIds: ['t3', 't6'] },
     { id: 'p2', name: 'Полма..', art: makeArt('#c7d3db', '#6a7a87', '#242c33', '#ffffff', '🎸'), trackIds: ['t1', 't2'] },
-    { id: 'p3', name: 'Морге..', art: makeArt('#e0a67e', '#734836', '#261816', '#ffd6a5', '🔥'), trackIds: ['t4'] },
-    { id: 'p4', name: 'Янг..', art: makeArt('#dcdcdc', '#6e6e6e', '#1c1c1c', '#ffffff', '🕶️'), trackIds: ['t5'] },
+    { id: 'p3', name: 'Морге..', art: makeArt('#e0a67e', '#734836', '#261816', '#ffd6a5', '🔥'), trackIds: ['t4', 't7'] },
+    { id: 'p4', name: 'Янг..', art: makeArt('#dcdcdc', '#6e6e6e', '#1c1c1c', '#ffffff', '🕶️'), trackIds: ['t5', 't8'] },
   ];
 
   // --- Состояние приложения ---
   const state = {
     activeIndex: 1, // «ПОЛМАТЕРИ - Полина»
-    nextIndexOverride: null, // Заранее выбранный индекс для shuffle, чтобы превью совпадало с итогом
+    nextIndexOverride: null,
     isPlaying: false,
     currentTime: 67, // 1:07 стартовая позиция как на макете
     volume: 100,
@@ -93,7 +120,9 @@
     noCovers: false,
     autoPlayOnSwipe: true,
     showSwipeHint: true,
-    selectedPlaylistId: null,
+    selectedPlaylistId: null, // Из какого плейлиста сейчас играют треки (null = все треки)
+    openedPlaylistId: null,   // Какой плейлист сейчас открыт в окне просмотра
+    addMode: false,           // Режим добавления/удаления трека по кнопке «добавить в плейлист»
     eqBands: [0, 0, 0, 0, 0],
   };
 
@@ -104,8 +133,9 @@
     reelsDeck: document.getElementById('reelsDeck'),
     reelCardTemplate: document.getElementById('reelCardTemplate'),
     swipeHint: document.getElementById('swipeHint'),
+    playlistsDock: document.getElementById('playlistsDock'),
     playlistsStrip: document.getElementById('playlistsStrip'),
-    playlistFilterLabel: document.getElementById('playlistFilterLabel'),
+    btnAddToPlaylist: document.getElementById('btnAddToPlaylist'),
     volumeValue: document.getElementById('volumeValue'),
     volumeTrack: document.getElementById('volumeTrack'),
     volumeTicks: document.getElementById('volumeTicks'),
@@ -113,6 +143,13 @@
     btnEq: document.getElementById('btnEq'),
     btnAdd: document.getElementById('btnAdd'),
     btnSettings: document.getElementById('btnSettings'),
+    modalPlaylist: document.getElementById('modalPlaylist'),
+    playlistModalCover: document.getElementById('playlistModalCover'),
+    playlistModalTitle: document.getElementById('playlistModalTitle'),
+    playlistModalSub: document.getElementById('playlistModalSub'),
+    btnPlayOpenedPlaylist: document.getElementById('btnPlayOpenedPlaylist'),
+    btnExitPlaylistMode: document.getElementById('btnExitPlaylistMode'),
+    playlistTracksList: document.getElementById('playlistTracksList'),
     modalEq: document.getElementById('modalEq'),
     modalAdd: document.getElementById('modalAdd'),
     modalSettings: document.getElementById('modalSettings'),
@@ -136,19 +173,67 @@
     return `${m}:${String(s).padStart(2, '0')}`;
   }
 
+  function pluralTracks(n) {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return `${n} трек`;
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} трека`;
+    return `${n} треков`;
+  }
+
   let toastTimer = null;
   function showToast(msg) {
     el.toast.textContent = msg;
     el.toast.classList.add('is-visible');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), 2000);
+    toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), 1800);
+  }
+
+  // Статус на самой кнопке «добавить в плейлист»
+  let pillStatusTimer = null;
+  function resetPlaylistPill() {
+    clearTimeout(pillStatusTimer);
+    pillStatusTimer = null;
+    el.btnAddToPlaylist.classList.remove('is-status-added', 'is-status-removed');
+    el.btnAddToPlaylist.classList.toggle('is-add-mode', state.addMode);
+    el.btnAddToPlaylist.setAttribute('aria-pressed', String(state.addMode));
+    el.playlistsDock.classList.toggle('is-add-mode', state.addMode);
+    el.btnAddToPlaylist.textContent = state.addMode
+      ? 'выберите плейлист'
+      : 'добавить в плейлист';
+  }
+
+  function showPlaylistButtonStatus(type, playlistName) {
+    clearTimeout(pillStatusTimer);
+    state.addMode = false;
+    el.playlistsDock.classList.remove('is-add-mode');
+    el.btnAddToPlaylist.classList.remove('is-add-mode', 'is-status-added', 'is-status-removed');
+    el.btnAddToPlaylist.setAttribute('aria-pressed', 'false');
+
+    if (type === 'added') {
+      el.btnAddToPlaylist.textContent = `добавлено в «${playlistName}»`;
+      el.btnAddToPlaylist.classList.add('is-status-added');
+    } else {
+      el.btnAddToPlaylist.textContent = `убрано из «${playlistName}»`;
+      el.btnAddToPlaylist.classList.add('is-status-removed');
+    }
+
+    pillStatusTimer = setTimeout(() => {
+      resetPlaylistPill();
+    }, 2200);
+  }
+
+  function getPlaylistTracks(pl) {
+    if (!pl) return [];
+    return pl.trackIds
+      .map((id) => tracks.find((t) => t.id === id))
+      .filter(Boolean);
   }
 
   function getActiveTrackList() {
     if (!state.selectedPlaylistId) return tracks;
     const pl = playlists.find((p) => p.id === state.selectedPlaylistId);
-    if (!pl || pl.trackIds.length === 0) return tracks;
-    const filtered = tracks.filter((t) => pl.trackIds.includes(t.id));
+    const filtered = getPlaylistTracks(pl);
     return filtered.length ? filtered : tracks;
   }
 
@@ -340,7 +425,6 @@
   // ==========================================================================
   // 4-Slot Cyclic Reels Deck (Zero-Jump DOM Rotation + rAF Physics)
   // ==========================================================================
-  // Индексы слотов: 0 -> prev2 (-2), 1 -> prev (-1), 2 -> curr (0), 3 -> next (+1)
   const SLOT_OFFSETS = [-2, -1, 0, 1];
   const cards = [];
 
@@ -364,9 +448,9 @@
       btnNext: root.querySelector('.step-next'),
       btnShuffle: root.querySelector('.btn-shuffle'),
       trackIndex: 0,
+      renderedTrackId: null,
     };
 
-    // Привязываем обработчики к каждой карточке (реагируют, когда карточка в активном слоте)
     inst.btnPlayPause.addEventListener('click', (e) => {
       e.stopPropagation();
       if (cards[2] !== inst) return;
@@ -389,7 +473,6 @@
       e.stopPropagation();
       if (cards[2] !== inst) return;
       state.repeat = !state.repeat;
-      showToast(state.repeat ? 'Повтор включён' : 'Повтор выключен');
       syncAllCardsControlStates();
     });
 
@@ -399,11 +482,9 @@
       state.shuffle = !state.shuffle;
       state.nextIndexOverride = pickNextIndex();
       populateCard(cards[3], state.nextIndexOverride, false);
-      showToast(state.shuffle ? 'Случайный порядок' : 'Обычный порядок');
       syncAllCardsControlStates();
     });
 
-    // Перемотка полосы прогресса
     let seeking = false;
     function seekFromPointer(clientX) {
       const rect = inst.progressTrack.getBoundingClientRect();
@@ -447,8 +528,12 @@
     const track = list[safeIdx];
     inst.trackIndex = safeIdx;
 
-    inst.art.style.backgroundImage = track.art;
-    inst.caption.textContent = track.title;
+    // Не перезаписываем обложку и текст без нужды, чтобы исключить лишние перерисовки
+    if (inst.renderedTrackId !== track.id) {
+      inst.renderedTrackId = track.id;
+      inst.art.style.backgroundImage = track.art;
+      inst.caption.textContent = track.title;
+    }
 
     const curTime = isCurrent ? state.currentTime : 0;
     const duration = Math.max(1, track.duration || 1);
@@ -516,11 +601,11 @@
     });
   }
 
-  // --- Кэширование геометрии ленты (0 layout-чтений во время свайпа!) ---
+  // --- Кэширование геометрии ленты ---
   const layout = {
-    baseY: 110,      // T + G (верх активной карточки)
-    stride: 460,     // P + G (точный шаг между карточками)
-    coverShift: 130, // На сколько сдвигается обложка вниз в peek-состоянии
+    baseY: 110,
+    stride: 460,
+    coverShift: 130,
   };
 
   function measureLayout() {
@@ -543,10 +628,6 @@
     applyDeckTransforms(deck.progress);
   }
 
-  // --- Состояние физики Reels-ленты ---
-  // progress = 0: покой
-  // progress -> +1: свайп ВВЕРХ (к следующему треку)
-  // progress -> -1: свайп ВНИЗ (к предыдущему треку)
   const deck = {
     progress: 0,
     dragging: false,
@@ -566,7 +647,6 @@
       const slotPos = SLOT_OFFSETS[i] - p;
       const y = layout.baseY + slotPos * layout.stride;
 
-      // peekness = 0 для активной и нижней карточки, плавно растёт до 1 при входе в верхний слот
       const peekness = Math.min(1, Math.max(0, -slotPos));
       const coverY = peekness * layout.coverShift;
       const controlsOpacity = Math.max(0, 1 - peekness * 1.65);
@@ -585,33 +665,27 @@
     deck.animating = false;
   }
 
-  // Бесшовная ротация 4 DOM-карточек в момент, когда progress ровно +1 или -1
-  // Видимые карточки остаются на своих местах — 0 перерисовок и 0 скачков!
   function commitRotation(direction, forcePlay) {
     const list = getActiveTrackList();
     const len = list.length;
 
     if (direction > 0) {
-      // old cards[3] (next) уже стоит ровно в слоте curr!
-      const recycled = cards.shift(); // снимаем old prev2 (ушедшую за верх)
-      cards.push(recycled);           // переносим её вниз как новую next
+      const recycled = cards.shift();
+      cards.push(recycled);
 
       state.activeIndex = cards[2].trackIndex;
       state.nextIndexOverride = pickNextIndex();
       state.currentTime = 0;
 
-      // Обновляем ТОЛЬКО ушедшую за экран карточку next!
       populateCard(cards[3], state.nextIndexOverride, false);
     } else if (direction < 0) {
-      // old cards[1] (prev) уже стоит ровно в слоте curr!
-      const recycled = cards.pop();   // снимаем old next (ушедшую за низ)
-      cards.unshift(recycled);        // переносим её наверх как новую prev2
+      const recycled = cards.pop();
+      cards.unshift(recycled);
 
       state.activeIndex = cards[2].trackIndex;
       state.nextIndexOverride = cards[3].trackIndex;
       state.currentTime = 0;
 
-      // Обновляем ТОЛЬКО ушедшую за экран карточку prev2!
       populateCard(cards[0], wrapIndex(state.activeIndex - 2, len), false);
     }
 
@@ -647,7 +721,6 @@
       return;
     }
 
-    // Длительность плавно подстраивается под оставшееся расстояние и скорость свайпа
     const speedBoost = Math.min(130, Math.abs(velocityProgressPerMs) * 180);
     const duration = Math.max(150, Math.min(340, 210 + distance * 130 - speedBoost));
 
@@ -687,13 +760,13 @@
   }
   setTimeout(fadeSwipeHint, 3500);
 
-  // --- Обработка жестов пальцем и мышью (1-к-1 + инерция флика + прерывание) ---
+  // --- Обработка жестов пальцем и мышью ---
   let pointerId = null;
   let startY = 0;
   let startProgress = 0;
   let lastY = 0;
   let lastTime = 0;
-  let velocityY = 0; // px / ms
+  let velocityY = 0;
   let maxMove = 0;
   let downTargetCard = null;
 
@@ -705,9 +778,7 @@
     if (isInteractiveControl(e.target)) return;
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
 
-    // Если анимация доводки ещё идёт — мягко подхватываем её на лету
     if (deck.animating) {
-      // Если карточка уже почти долетела (> 0.85), завершаем ротацию перед новым свайпом
       if (Math.abs(deck.progress) > 0.85 && deck.animTarget !== 0) {
         const dir = deck.animTarget > 0 ? 1 : -1;
         const fp = deck.animForcePlay;
@@ -738,7 +809,6 @@
     const dt = Math.max(1, now - lastTime);
     const dy = e.clientY - lastY;
 
-    // Сглаженная скорость для точного определения быстрого флика
     const instantVel = dy / dt;
     velocityY = velocityY * 0.45 + instantVel * 0.55;
 
@@ -748,7 +818,6 @@
     const totalDy = e.clientY - startY;
     maxMove = Math.max(maxMove, Math.abs(totalDy));
 
-    // Свайп вверх (totalDy < 0) -> progress > 0
     const rawProgress = startProgress - totalDy / Math.max(1, layout.stride);
     const clamped = Math.max(-1.08, Math.min(1.08, rawProgress));
     applyDeckTransforms(clamped);
@@ -762,16 +831,14 @@
       el.reelsViewport.releasePointerCapture(e.pointerId);
     }
 
-    // Короткий тап по верхней выглядывающей карточке переключает на предыдущий трек
     if (maxMove < 8 && downTargetCard === cards[1].root && Math.abs(deck.progress) < 0.08) {
       snapTo(-1, 0, false);
       return;
     }
 
-    const velP = -velocityY / Math.max(1, layout.stride); // progress / ms
+    const velP = -velocityY / Math.max(1, layout.stride);
     const p = deck.progress;
 
-    // Порог переключения: либо протянули больше 22%, либо сделали быстрый флик
     const isFlickUp = velocityY < -0.38 && p > 0.04;
     const isFlickDown = velocityY > 0.38 && p < -0.04;
 
@@ -787,7 +854,6 @@
   el.reelsViewport.addEventListener('pointerup', finishDrag);
   el.reelsViewport.addEventListener('pointercancel', finishDrag);
 
-  // Колёсико мыши и клавиши ↑ / ↓ / Space
   let wheelLock = 0;
   el.reelsViewport.addEventListener(
     'wheel',
@@ -822,7 +888,7 @@
   });
 
   // ==========================================================================
-  // Playback, Playlists & Volume
+  // Playback, Openable Playlists, Add-Mode Button & Volume
   // ==========================================================================
   function togglePlayPause() {
     state.isPlaying = !state.isPlaying;
@@ -834,6 +900,189 @@
     syncAllCardsControlStates();
   }
 
+  // Кнопка «добавить в плейлист» включает/выключает режим добавления трека
+  el.btnAddToPlaylist.addEventListener('click', () => {
+    state.addMode = !state.addMode;
+    resetPlaylistPill();
+    renderPlaylists();
+  });
+
+  function playFromPlaylist(playlistId, trackIndexInPlaylist = 0) {
+    const pl = playlists.find((p) => p.id === playlistId);
+    const list = getPlaylistTracks(pl);
+    if (!list.length) return;
+
+    state.selectedPlaylistId = playlistId;
+    state.activeIndex = wrapIndex(trackIndexInPlaylist, list.length);
+    state.nextIndexOverride = null;
+    state.currentTime = 0;
+    state.isPlaying = true;
+
+    cancelDeckAnimation();
+    refreshAllCardsData();
+    applyDeckTransforms(0);
+    startAudioPlayback();
+    closeAllModals();
+  }
+
+  function exitPlaylistMode() {
+    state.selectedPlaylistId = null;
+    state.activeIndex = 1;
+    state.nextIndexOverride = null;
+    state.currentTime = 0;
+
+    cancelDeckAnimation();
+    refreshAllCardsData();
+    applyDeckTransforms(0);
+    if (state.isPlaying) startAudioPlayback();
+  }
+
+  function openPlaylistModal(pl) {
+    state.openedPlaylistId = pl.id;
+    const plTracks = getPlaylistTracks(pl);
+    const currentTrack = getCurrentTrack();
+
+    el.playlistModalTitle.textContent = pl.name;
+    el.playlistModalSub.textContent = pluralTracks(plTracks.length);
+
+    el.playlistModalCover.innerHTML = '';
+    const coverArt = document.createElement('div');
+    coverArt.className = 'playlist-sheet-cover-art';
+    coverArt.style.backgroundImage = pl.art;
+    el.playlistModalCover.appendChild(coverArt);
+
+    el.btnPlayOpenedPlaylist.disabled = plTracks.length === 0;
+    el.btnExitPlaylistMode.hidden = state.selectedPlaylistId === null;
+
+    el.playlistTracksList.innerHTML = '';
+    if (plTracks.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'playlist-empty-msg';
+      empty.textContent = 'В этом плейлисте пока нет треков. Нажмите кнопку «добавить в плейлист», чтобы добавить текущий трек.';
+      el.playlistTracksList.appendChild(empty);
+    } else {
+      plTracks.forEach((track, idx) => {
+        const isCurrent = state.selectedPlaylistId === pl.id && currentTrack.id === track.id;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `playlist-track-row${isCurrent ? ' is-current' : ''}`;
+
+        const thumb = document.createElement('span');
+        thumb.className = 'playlist-track-thumb';
+        const thumbArt = document.createElement('span');
+        thumbArt.className = 'playlist-track-thumb-art';
+        thumbArt.style.backgroundImage = track.art;
+        thumb.appendChild(thumbArt);
+
+        const info = document.createElement('span');
+        info.className = 'playlist-track-info';
+        const title = document.createElement('span');
+        title.className = 'playlist-track-title';
+        title.textContent = track.title;
+        const meta = document.createElement('span');
+        meta.className = 'playlist-track-meta';
+        meta.textContent = isCurrent && state.isPlaying
+          ? `▶ Сейчас играет • ${formatTime(track.duration)}`
+          : formatTime(track.duration);
+        info.append(title, meta);
+
+        row.append(thumb, info);
+        row.addEventListener('click', () => {
+          playFromPlaylist(pl.id, idx);
+        });
+        el.playlistTracksList.appendChild(row);
+      });
+    }
+
+    openModal(el.modalPlaylist);
+  }
+
+  el.btnPlayOpenedPlaylist.addEventListener('click', () => {
+    if (state.openedPlaylistId) {
+      playFromPlaylist(state.openedPlaylistId, 0);
+    }
+  });
+
+  el.btnExitPlaylistMode.addEventListener('click', () => {
+    exitPlaylistMode();
+    closeAllModals();
+    showToast('Показаны все треки');
+  });
+
+  function renderPlaylists() {
+    const current = getCurrentTrack();
+    el.playlistsStrip.innerHTML = '';
+
+    playlists.forEach((pl) => {
+      const hasTrack = pl.trackIds.includes(current.id);
+      const isSelected = state.selectedPlaylistId === pl.id;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `playlist-item${hasTrack ? ' has-track' : ''}${isSelected ? ' is-selected' : ''}`;
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'playlist-name';
+      nameEl.textContent = pl.name;
+
+      const thumbEl = document.createElement('span');
+      thumbEl.className = 'playlist-thumb';
+
+      const artEl = document.createElement('span');
+      artEl.className = 'playlist-thumb-art';
+      artEl.style.backgroundImage = pl.art;
+
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'playlist-badge';
+      badgeEl.textContent = hasTrack ? '✓' : '+';
+
+      const playingDot = document.createElement('span');
+      playingDot.className = 'playlist-playing-dot';
+      playingDot.textContent = '▶';
+
+      thumbEl.append(artEl, badgeEl, playingDot);
+      btn.append(nameEl, thumbEl);
+
+      btn.addEventListener('click', () => {
+        // Если включён режим добавления (по кнопке «добавить в плейлист») — добавляем или убираем трек
+        if (state.addMode) {
+          const idx = pl.trackIds.indexOf(current.id);
+          if (idx >= 0) {
+            pl.trackIds.splice(idx, 1);
+            showPlaylistButtonStatus('removed', pl.name);
+
+            // Если удалили трек из активного открытого плейлиста — обновим ленту
+            if (state.selectedPlaylistId === pl.id) {
+              const remaining = getPlaylistTracks(pl);
+              if (remaining.length === 0) {
+                state.selectedPlaylistId = null;
+                state.activeIndex = 0;
+              } else {
+                state.activeIndex = wrapIndex(state.activeIndex, remaining.length);
+              }
+              state.nextIndexOverride = null;
+              cancelDeckAnimation();
+              refreshAllCardsData();
+              applyDeckTransforms(0);
+              return;
+            }
+          } else {
+            pl.trackIds.push(current.id);
+            showPlaylistButtonStatus('added', pl.name);
+          }
+          renderPlaylists();
+          return;
+        }
+
+        // В обычном режиме клик по плейлисту открывает его для прослушивания треков
+        openPlaylistModal(pl);
+      });
+
+      el.playlistsStrip.appendChild(btn);
+    });
+  }
+
+  // --- Громкость ---
   const VOL_THUMB_RADIUS = 13;
   function renderVolume() {
     el.volumeValue.textContent = String(state.volume);
@@ -885,74 +1134,14 @@
     { passive: false }
   );
 
-  function renderPlaylists() {
-    const current = getCurrentTrack();
-    el.playlistsStrip.innerHTML = '';
-
-    playlists.forEach((pl) => {
-      const hasTrack = pl.trackIds.includes(current.id);
-      const isSelected = state.selectedPlaylistId === pl.id;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `playlist-item${hasTrack ? ' has-track' : ''}${isSelected ? ' is-selected' : ''}`;
-
-      const nameEl = document.createElement('span');
-      nameEl.className = 'playlist-name';
-      nameEl.textContent = pl.name;
-
-      const thumbEl = document.createElement('span');
-      thumbEl.className = 'playlist-thumb';
-
-      const artEl = document.createElement('span');
-      artEl.className = 'playlist-thumb-art';
-      artEl.style.backgroundImage = pl.art;
-
-      const checkEl = document.createElement('span');
-      checkEl.className = 'playlist-check';
-      checkEl.textContent = '✓';
-
-      thumbEl.append(artEl, checkEl);
-      btn.append(nameEl, thumbEl);
-
-      btn.addEventListener('click', () => {
-        const idx = pl.trackIds.indexOf(current.id);
-        if (idx >= 0) {
-          pl.trackIds.splice(idx, 1);
-          showToast(`Убрано из «${pl.name}»`);
-        } else {
-          pl.trackIds.push(current.id);
-          showToast(`Добавлено в «${pl.name}»`);
-        }
-        renderPlaylists();
-      });
-
-      btn.addEventListener('dblclick', (e) => {
-        e.preventDefault();
-        state.selectedPlaylistId = state.selectedPlaylistId === pl.id ? null : pl.id;
-        state.activeIndex = 0;
-        state.nextIndexOverride = null;
-        state.currentTime = 0;
-        el.playlistFilterLabel.textContent = state.selectedPlaylistId
-          ? `плейлист: ${pl.name}`
-          : 'добавить в плейлист';
-        cancelDeckAnimation();
-        refreshAllCardsData();
-        applyDeckTransforms(0);
-        if (state.isPlaying) startAudioPlayback();
-      });
-
-      el.playlistsStrip.appendChild(btn);
-    });
-  }
-
   // ==========================================================================
-  // Modals: Equalizer, Add Playlist / Upload Audio, Settings
+  // Modals: Playlist, Equalizer, Add Playlist / Upload Audio, Settings
   // ==========================================================================
   function openModal(modal) {
     modal.hidden = false;
   }
   function closeAllModals() {
+    el.modalPlaylist.hidden = true;
     el.modalEq.hidden = true;
     el.modalAdd.hidden = true;
     el.modalSettings.hidden = true;
@@ -965,7 +1154,7 @@
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', closeAllModals);
   });
-  [el.modalEq, el.modalAdd, el.modalSettings].forEach((backdrop) => {
+  [el.modalPlaylist, el.modalEq, el.modalAdd, el.modalSettings].forEach((backdrop) => {
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) closeAllModals();
     });
@@ -1023,7 +1212,7 @@
     el.newPlaylistName.value = '';
     renderPlaylists();
     closeAllModals();
-    showToast(`Плейлист «${name}» создан`);
+    showPlaylistButtonStatus('added', name);
   });
 
   el.audioFileInput.addEventListener('change', () => {
@@ -1085,18 +1274,12 @@
   });
 
   el.btnResetPlaylistFilter.addEventListener('click', () => {
-    state.selectedPlaylistId = null;
-    state.activeIndex = 1;
-    state.nextIndexOverride = null;
-    el.playlistFilterLabel.textContent = 'добавить в плейлист';
-    cancelDeckAnimation();
-    refreshAllCardsData();
-    applyDeckTransforms(0);
+    exitPlaylistMode();
     closeAllModals();
     showToast('Показаны все треки');
   });
 
-  // --- Инициализация и пересчёт размеров при ресайзе/повороте экрана ---
+  // --- Инициализация и пересчёт размеров ---
   buildEqUI();
   renderVolume();
   refreshAllCardsData();

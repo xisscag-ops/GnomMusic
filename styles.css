@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Mobile Player UI (Seamless 60fps Cyclic Reels Deck)
+   Music Gnom — Mobile Player UI (Zero-Flicker Reels + Interactive Playlists)
    ========================================================================== */
 
 :root {
@@ -10,12 +10,13 @@
   --panel-mid: #5c7202;
   --btn-pause: #88aa00;
   --btn-step: #769402;
+  --btn-step-active: #84a404;
   --pill-dark: #191d03;
   --icon-dark: #22280b;
   --icon-muted: #262f04;
   --accent-neon: #bbea02;
   --cover-dark: #252f00;
-  --cover-caption: rgba(34, 43, 0, 0.8);
+  --cover-caption: rgba(34, 43, 0, 0.84);
   --playlist-lip: #3c4807;
   --vol-track: #24221c;
   --vol-tick: #918a6f;
@@ -121,7 +122,6 @@ body {
   height: 100%;
 }
 
-/* Каждая карточка в циклической Reels-ленте имеет ровно высоту активного слота */
 .reel-card {
   position: absolute;
   left: 0;
@@ -193,7 +193,9 @@ body {
   opacity: 1;
 }
 
-.app.no-covers .playlist-thumb-art {
+.app.no-covers .playlist-thumb-art,
+.app.no-covers .playlist-sheet-cover-art,
+.app.no-covers .playlist-track-thumb-art {
   opacity: 0 !important;
 }
 
@@ -204,7 +206,7 @@ body {
   transform: translateX(-50%);
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(25, 29, 3, 0.72);
+  background: rgba(25, 29, 3, 0.78);
   color: #dbe89e;
   font-size: 11px;
   letter-spacing: 0.02em;
@@ -219,11 +221,13 @@ body {
   opacity: 0;
 }
 
+/* Стабильная панель названия трека БЕЗ backdrop-filter -> 0 миганий при нажатии кнопок и свайпах */
 .cover-caption {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
+  z-index: 3;
   padding: clamp(7px, 1.2dvh, 11px) 12px;
   background: var(--cover-caption);
   color: var(--text-light);
@@ -233,7 +237,6 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  backdrop-filter: blur(2px);
 }
 
 /* Панель управления внутри карточки */
@@ -342,16 +345,16 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.12s ease, color 0.18s ease, filter 0.18s ease;
+  transition: transform 0.12s ease, color 0.15s ease;
 }
 
 .icon-toggle-btn:active {
   transform: scale(0.9);
 }
 
+/* Чистая смена цвета на #bbea02 как в исходных SVG, без CSS filter (не вызывает мигание слоёв) */
 .icon-toggle-btn.is-active {
   color: var(--accent-neon);
-  filter: drop-shadow(0 0 6px rgba(187, 234, 2, 0.55));
 }
 
 .icon-toggle-btn svg {
@@ -361,8 +364,10 @@ body {
   max-height: 26px;
 }
 
+/* Изолированный контекст наложения: Play/Pause ВСЕГДА поверх Prev и Next */
 .transport-pill {
   position: relative;
+  isolation: isolate;
   flex: 0 0 auto;
   width: clamp(136px, 56cqw, 168px);
   height: clamp(54px, 8.2dvh, 70px);
@@ -375,6 +380,8 @@ body {
 }
 
 .step-btn {
+  position: relative;
+  z-index: 1;
   width: 47%;
   height: 100%;
   border: none;
@@ -383,7 +390,7 @@ body {
   display: flex;
   align-items: center;
   cursor: pointer;
-  transition: transform 0.12s ease, filter 0.15s ease;
+  transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
 .step-prev {
@@ -398,7 +405,7 @@ body {
 
 .step-btn:active {
   transform: scale(0.95);
-  filter: brightness(1.08);
+  background: var(--btn-step-active);
 }
 
 .step-btn svg {
@@ -408,6 +415,7 @@ body {
 
 .play-pause-btn {
   position: absolute;
+  z-index: 10;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
@@ -423,7 +431,7 @@ body {
   justify-content: center;
   cursor: pointer;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-  transition: transform 0.12s ease, filter 0.15s ease;
+  transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
 .play-pause-btn:active {
@@ -448,7 +456,7 @@ body {
 }
 
 /* ==========================================================================
-   Bottom Playlists Dock
+   Bottom Playlists Dock & Interactive «добавить в плейлист» Button
    ========================================================================== */
 
 .playlists-dock {
@@ -461,6 +469,11 @@ body {
   flex-direction: column;
   border-top: 6px solid var(--panel-mid);
   border-bottom: 8px solid var(--panel-mid);
+  transition: box-shadow 0.2s ease;
+}
+
+.playlists-dock.is-add-mode {
+  box-shadow: inset 0 0 0 2px var(--accent-neon);
 }
 
 .playlists-header {
@@ -473,16 +486,51 @@ body {
 
 .playlists-pill {
   width: 100%;
-  padding: 3px 10px;
+  padding: 4px 12px;
+  border: none;
   border-radius: 999px;
   background: var(--card-bevel);
   color: var(--text-light);
+  font-family: inherit;
   font-size: clamp(11.5px, 1.6dvh, 13px);
-  letter-spacing: 0.11em;
+  font-weight: 500;
+  letter-spacing: 0.08em;
   text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+}
+
+.playlists-pill:active {
+  transform: scale(0.98);
+}
+
+/* Режим выбора плейлиста для добавления/удаления */
+.playlists-pill.is-add-mode {
+  background: var(--accent-neon);
+  color: #191d03;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* Статус «добавлено в плейлист» прямо на кнопке */
+.playlists-pill.is-status-added {
+  background: #222b00;
+  color: var(--accent-neon);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  box-shadow: inset 0 0 0 1.5px var(--accent-neon);
+}
+
+/* Статус «убрано из плейлиста» прямо на кнопке */
+.playlists-pill.is-status-removed {
+  background: #2c2414;
+  color: #f4d37e;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  box-shadow: inset 0 0 0 1.5px #d7be52;
 }
 
 .playlists-strip {
@@ -516,20 +564,31 @@ body {
   gap: 3px;
   cursor: pointer;
   border: none;
-  transition: transform 0.14s ease, outline 0.14s ease;
+  transition: transform 0.14s ease, outline 0.14s ease, box-shadow 0.14s ease;
 }
 
 .playlist-item:active {
   transform: scale(0.95);
 }
 
-.playlist-item.has-track {
+/* Подсветка активного открытого плейлиста (из которого сейчас играют треки) */
+.playlist-item.is-selected {
+  box-shadow: 0 0 0 2.5px var(--text-light), inset 0 -4px 0 #262f04;
+}
+
+/* В режиме добавления подсвечиваем плейлисты с текущим треком неоном */
+.playlists-dock.is-add-mode .playlist-item {
+  animation: pulseAddCard 1.4s ease-in-out infinite;
+}
+
+.playlists-dock.is-add-mode .playlist-item.has-track {
   outline: 2.5px solid var(--accent-neon);
   outline-offset: -2px;
 }
 
-.playlist-item.is-selected {
-  box-shadow: 0 0 0 2px var(--text-light), inset 0 -4px 0 #262f04;
+@keyframes pulseAddCard {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.97); }
 }
 
 .playlist-name {
@@ -565,16 +624,15 @@ body {
   transition: opacity 0.25s ease;
 }
 
-.playlist-check {
+/* Значок на карточке плейлиста: в режиме добавления показывает + или ✓ */
+.playlist-badge {
   position: absolute;
   top: 3px;
   right: 3px;
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  background: var(--accent-neon);
-  color: #1a2102;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 800;
   display: none;
   align-items: center;
@@ -582,8 +640,44 @@ body {
   z-index: 2;
 }
 
-.playlist-item.has-track .playlist-check {
+/* В обычном режиме: маленькая галочка, если текущий трек в этом плейлисте */
+.playlist-item.has-track .playlist-badge {
   display: flex;
+  background: var(--accent-neon);
+  color: #1a2102;
+}
+
+/* В режиме добавления: показываем + на тех, куда ещё не добавлен, и ✓ на тех, где уже есть */
+.playlists-dock.is-add-mode .playlist-badge {
+  display: flex;
+  background: rgba(25, 29, 3, 0.88);
+  color: var(--accent-neon);
+  border: 1px solid var(--accent-neon);
+}
+
+.playlists-dock.is-add-mode .playlist-item.has-track .playlist-badge {
+  background: var(--accent-neon);
+  color: #1a2102;
+  border: none;
+}
+
+/* Индикатор «сейчас играет из этого плейлиста» */
+.playlist-playing-dot {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: rgba(25, 29, 3, 0.86);
+  color: var(--accent-neon);
+  font-size: 9px;
+  font-weight: 700;
+  display: none;
+  z-index: 2;
+}
+
+.playlist-item.is-selected .playlist-playing-dot {
+  display: block;
 }
 
 /* ==========================================================================
@@ -713,7 +807,7 @@ body {
 }
 
 /* ==========================================================================
-   Toast & Modals
+   Toast & Modals (including Opened Playlist View)
    ========================================================================== */
 
 .toast {
@@ -721,10 +815,10 @@ body {
   left: 50%;
   bottom: calc(var(--dock-h) + 18px);
   transform: translateX(-50%) translateY(16px);
-  background: rgba(25, 29, 3, 0.94);
+  background: rgba(25, 29, 3, 0.95);
   color: var(--accent-neon);
   border: 1px solid var(--panel-green);
-  padding: 8px 14px;
+  padding: 7px 14px;
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 500;
@@ -743,13 +837,12 @@ body {
 .modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(15, 16, 10, 0.72);
+  background: rgba(15, 16, 10, 0.78);
   display: flex;
   align-items: flex-end;
   justify-content: center;
   padding: 12px;
   z-index: 40;
-  backdrop-filter: blur(3px);
 }
 
 .modal-backdrop[hidden] {
@@ -766,12 +859,14 @@ body {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  max-height: 78%;
 }
 
 .modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
 }
 
 .modal-head h2 {
@@ -789,6 +884,137 @@ body {
   color: var(--text-light);
   font-size: 14px;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Открытый плейлист */
+.playlist-sheet-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.playlist-sheet-cover {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 2px solid var(--panel-green);
+  background: var(--cover-dark);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.playlist-sheet-cover-art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+
+.playlist-sheet-sub {
+  font-size: 12px;
+  color: #c2ce8e;
+  margin-top: 2px;
+}
+
+.playlist-sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.playlist-play-all-btn {
+  flex: 1;
+  font-size: 13.5px;
+}
+
+.playlist-tracks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 44dvh;
+  padding-right: 2px;
+}
+
+.playlist-track-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(127, 159, 2, 0.35);
+  background: #1d210b;
+  color: var(--text-light);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.playlist-track-row:active {
+  background: #2e360f;
+}
+
+.playlist-track-row.is-current {
+  border-color: var(--accent-neon);
+  background: #2a3309;
+}
+
+.playlist-track-thumb {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--cover-dark);
+  border: 1.5px solid var(--panel-mid);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.playlist-track-thumb-art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+
+.playlist-track-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.playlist-track-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.playlist-track-meta {
+  font-size: 11px;
+  color: #aeb882;
+}
+
+.playlist-track-row.is-current .playlist-track-title {
+  color: var(--accent-neon);
+  font-weight: 600;
+}
+
+.playlist-empty-msg {
+  padding: 16px 10px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #c2ce8e;
+  background: rgba(25, 29, 3, 0.45);
+  border-radius: 14px;
 }
 
 .eq-presets {
@@ -878,6 +1104,11 @@ body {
   cursor: pointer;
 }
 
+.primary-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .divider {
   height: 1px;
   background: rgba(127, 159, 2, 0.35);
@@ -922,11 +1153,12 @@ body {
 }
 
 .ghost-btn {
-  padding: 6px 10px;
+  padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--panel-green);
   background: transparent;
   color: var(--accent-neon);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
 }
