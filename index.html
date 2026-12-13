@@ -29,11 +29,11 @@
               </div>
             </div>
           </div>
-          <div class="swipe-hint" id="swipeHint">↕ Листайте ленту треков</div>
+          <div class="swipe-hint" id="swipeHint">↕ Свайпайте по обложке или панели управления</div>
         </div>
 
-        <!-- НЕПОДВИЖНАЯ панель управления плеером (всегда остаётся на месте при прокрутке) -->
-        <section class="controls-dock" aria-label="Управление воспроизведением">
+        <!-- НЕПОДВИЖНАЯ панель управления (свайп по ней тоже листает ленту треков!) -->
+        <section class="controls-dock" id="controlsDock" aria-label="Управление воспроизведением">
           <div class="player-controls-panel">
             <!-- Шкала прослушивания -->
             <div class="progress-block">
@@ -270,7 +270,7 @@
           </label>
 
           <div class="setting-meta">
-            <span>Music Gnom • Feed Player</span>
+            <span>Music Gnom • Inertial Feed</span>
             <button type="button" class="ghost-btn" id="btnResetPlaylistFilter">Все треки</button>
           </div>
         </div>

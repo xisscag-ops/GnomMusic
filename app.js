@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Continuous Lazy-Loading Track Feed + Stationary Controls
+   Music Gnom — Velocity-Sensitive Multi-Track Inertial Feed + Swipeable Controls
    ========================================================================== */
 
 (() => {
@@ -155,13 +155,13 @@
 
   // --- Состояние приложения ---
   const state = {
-    feedTracks: [],           // Треки, которые сейчас загружены в видимую ленту
-    catalogCursor: 0,         // Сколько треков из базового каталога уже подгружено в ленту
-    waveNumber: 1,            // Номер волны рекомендаций
+    feedTracks: [],
+    catalogCursor: 0,
+    waveNumber: 1,
     isLoadingMore: false,
-    activeIndex: 1,           // Индекс активного трека в state.feedTracks («ПОЛМАТЕРИ - Полина»)
+    activeIndex: 1, // «ПОЛМАТЕРИ - Полина»
     isPlaying: false,
-    currentTime: 67,          // 1:07 стартовая позиция как на макете
+    currentTime: 67, // 1:07 стартовая позиция как на макете
     volume: 100,
     repeat: false,
     shuffle: false,
@@ -169,7 +169,7 @@
     autoPlayOnScroll: true,
     softSnap: true,
     showSwipeHint: true,
-    selectedPlaylistId: null, // null = общая бесконечная лента; id = открытый плейлист
+    selectedPlaylistId: null,
     openedPlaylistId: null,
     addMode: false,
     eqBands: [0, 0, 0, 0, 0],
@@ -186,6 +186,7 @@
     btnFeedResetPlaylist: document.getElementById('btnFeedResetPlaylist'),
     feedCardTemplate: document.getElementById('feedCardTemplate'),
     swipeHint: document.getElementById('swipeHint'),
+    controlsDock: document.getElementById('controlsDock'),
     timeCurrent: document.getElementById('timeCurrent'),
     timeDuration: document.getElementById('timeDuration'),
     progressTrack: document.getElementById('progressTrack'),
@@ -256,7 +257,7 @@
   function fadeSwipeHint() {
     if (el.swipeHint) el.swipeHint.classList.add('is-faded');
   }
-  setTimeout(fadeSwipeHint, 3500);
+  setTimeout(fadeSwipeHint, 3800);
 
   function getPlaylistTracks(pl) {
     if (!pl) return [];
@@ -423,7 +424,7 @@
   }, 250);
 
   // ==========================================================================
-  // Continuous Scrollable Feed with Dynamic Track Loading
+  // Continuous Inertial Feed + Velocity-Sensitive Multi-Track Throw
   // ==========================================================================
   const feedLayout = {
     cardH: 320,
@@ -433,11 +434,32 @@
   };
 
   let feedCardElements = [];
-  let programmaticScrollUntil = 0;
-  let settleTimer = null;
-  let isTouchDown = false;
-  let isMouseDragging = false;
-  let mouseMoved = 0;
+
+  // Состояние единого движка инерционной прокрутки (работает на ленте И на панели управления)
+  const motion = {
+    rafId: null,
+    gliding: false,
+    pendingDrag: false,
+    dragging: false,
+    pointerId: null,
+    startedOnButton: false,
+    startX: 0,
+    startY: 0,
+    dragBaseY: 0,
+    dragBaseScrollTop: 0,
+    maxMove: 0,
+    samples: [], // [{ y, t }] за последние ~95 мс для точного расчёта силы свайпа
+    suppressClickUntil: 0,
+    wheelSettleTimer: null,
+  };
+
+  function cancelGlide() {
+    if (motion.rafId !== null) {
+      cancelAnimationFrame(motion.rafId);
+      motion.rafId = null;
+    }
+    motion.gliding = false;
+  }
 
   function measureFeedLayout(preserveActiveAlignment = false) {
     const vpH = el.feedViewport.clientHeight;
@@ -459,9 +481,13 @@
     el.feedViewport.style.setProperty('--feed-card-h', `${cardH}px`);
     el.feedViewport.style.setProperty('--feed-top-pad', `${topPad}px`);
 
-    if (preserveActiveAlignment && !isTouchDown && !isMouseDragging) {
+    if (preserveActiveAlignment && !motion.dragging && !motion.gliding) {
       el.feedScroller.scrollTop = state.activeIndex * feedLayout.stride;
     }
+  }
+
+  function getMaxScrollTop() {
+    return Math.max(0, el.feedScroller.scrollHeight - el.feedScroller.clientHeight);
   }
 
   function createFeedCardNode(track, index) {
@@ -481,11 +507,10 @@
     }
 
     card.addEventListener('click', () => {
-      // Игнорируем клик, если пользователь только что тянул ленту мышью
-      if (mouseMoved > 6) return;
+      if (performance.now() < motion.suppressClickUntil) return;
       const idx = Number(card.dataset.index);
       if (idx !== state.activeIndex) {
-        scrollToTrackIndex(idx, true);
+        glideToTrackIndex(idx, 0, true);
       }
     });
 
@@ -521,7 +546,6 @@
         badge: `Волна #${waveIdx}`,
         src: null,
       };
-      // Добавляем и в общий массив tracks, чтобы такой трек можно было сохранить в плейлист!
       tracks.push(newTrack);
       batch.push(newTrack);
     }
@@ -542,6 +566,23 @@
         : 'Листайте ниже — подгрузятся ещё треки';
       el.btnFeedResetPlaylist.hidden = true;
     }
+  }
+
+  // Синхронно гарантируем наличие нужного числа треков в ленте для длинного сильного свайпа
+  function ensureTracksLoadedUpTo(minIndex) {
+    if (state.selectedPlaylistId) return;
+    while (state.feedTracks.length <= minIndex + 3) {
+      let batch = [];
+      if (state.catalogCursor < tracks.length) {
+        batch = tracks.slice(state.catalogCursor, state.catalogCursor + 6);
+        state.catalogCursor += batch.length;
+      } else {
+        batch = generateNextWaveBatch(6);
+        state.catalogCursor = tracks.length;
+      }
+      appendTracksToFeedDOM(batch);
+    }
+    updateFeedLoaderUI();
   }
 
   function loadMoreFeedTracks(immediate = false) {
@@ -566,57 +607,30 @@
     if (immediate) {
       doAppend();
     } else {
-      setTimeout(doAppend, 280);
+      setTimeout(doAppend, 220);
     }
   }
 
-  function rebuildFeed({ playlistId = null, startIndex = 0, preserveTime = false } = {}) {
-    state.selectedPlaylistId = playlistId;
-    state.isLoadingMore = false;
-
-    // Удаляем старые карточки, оставляя #feedLoader
-    feedCardElements.forEach((node) => node.remove());
-    feedCardElements = [];
-    state.feedTracks = [];
-
-    if (playlistId) {
-      const pl = playlists.find((p) => p.id === playlistId);
-      const plTracks = getPlaylistTracks(pl);
-      if (plTracks.length) {
-        appendTracksToFeedDOM(plTracks);
-        state.activeIndex = Math.max(0, Math.min(plTracks.length - 1, startIndex));
-      } else {
-        state.selectedPlaylistId = null;
-      }
+  function checkNearBottomAndLoad(immediate = false) {
+    if (state.selectedPlaylistId) return;
+    const { scrollTop, clientHeight, scrollHeight } = el.feedScroller;
+    if (scrollHeight - (scrollTop + clientHeight) < feedLayout.stride * 1.5) {
+      loadMoreFeedTracks(immediate);
     }
-
-    if (!state.selectedPlaylistId) {
-      const initialCount = Math.min(tracks.length, Math.max(6, startIndex + 4));
-      state.catalogCursor = initialCount;
-      appendTracksToFeedDOM(tracks.slice(0, initialCount));
-      state.activeIndex = Math.max(0, Math.min(state.feedTracks.length - 1, startIndex));
-    }
-
-    if (!preserveTime) {
-      state.currentTime = 0;
-    }
-
-    updateFeedLoaderUI();
-    measureFeedLayout(false);
-
-    // Ставим скролл сразу на нужную карточку без рывка
-    programmaticScrollUntil = performance.now() + 250;
-    el.feedScroller.scrollTop = state.activeIndex * feedLayout.stride;
-
-    updateActiveCardHighlight(state.activeIndex);
-    renderStationaryControls();
-    renderPlaylists();
   }
 
   function updateActiveCardHighlight(activeIdx) {
     for (let i = 0; i < feedCardElements.length; i++) {
       feedCardElements[i].classList.toggle('is-active', i === activeIdx);
     }
+  }
+
+  function syncVisualHighlightFromScroll() {
+    const stride = Math.max(1, feedLayout.stride);
+    const maxIdx = Math.max(0, state.feedTracks.length - 1);
+    const visualIdx = Math.max(0, Math.min(maxIdx, Math.round(el.feedScroller.scrollTop / stride)));
+    updateActiveCardHighlight(visualIdx);
+    return visualIdx;
   }
 
   function commitActiveTrackIndex(newIndex, shouldStartPlayback = false) {
@@ -640,27 +654,164 @@
     }
   }
 
-  function scrollToTrackIndex(targetIndex, shouldPlay = false) {
+  // Плавный инерционный перелёт (чистое замедление, согласованное со скоростью свайпа, 0 перелёта)
+  function glideToTrackIndex(targetIndex, releaseVelPxMs = 0, shouldPlay = false) {
+    cancelGlide();
     fadeSwipeHint();
-    if (!state.selectedPlaylistId && targetIndex >= state.feedTracks.length - 2) {
-      loadMoreFeedTracks(true);
+
+    if (!state.selectedPlaylistId) {
+      ensureTracksLoadedUpTo(targetIndex);
     }
 
-    const safeIdx = Math.max(0, Math.min(state.feedTracks.length - 1, targetIndex));
-    commitActiveTrackIndex(safeIdx, shouldPlay);
+    const maxIdx = Math.max(0, state.feedTracks.length - 1);
+    const safeIdx = Math.max(0, Math.min(maxIdx, targetIndex));
+    const stride = Math.max(1, feedLayout.stride);
 
-    programmaticScrollUntil = performance.now() + 550;
-    el.feedScroller.scrollTo({
-      top: safeIdx * feedLayout.stride,
-      behavior: 'smooth',
-    });
+    const startTop = el.feedScroller.scrollTop;
+    const targetTop = Math.min(getMaxScrollTop(), safeIdx * stride);
+    const delta = targetTop - startTop;
+
+    if (Math.abs(delta) < 1.5) {
+      el.feedScroller.scrollTop = targetTop;
+      commitActiveTrackIndex(safeIdx, shouldPlay);
+      return;
+    }
+
+    const trackSpan = Math.abs(delta) / stride;
+    const speed = Math.abs(releaseVelPxMs);
+
+    // Длительность плавно растёт с количеством пролистываемых треков:
+    // 1 трек ~ 300–490 мс, 3 трека ~ 680 мс, 6 треков ~ 880 мс, 12+ треков ~ 1250 мс
+    const tMin = Math.min(760, 210 + Math.sqrt(trackSpan) * 140);
+    const tMax = Math.min(1320, 270 + Math.sqrt(trackSpan) * 245);
+
+    let duration;
+    let m0;
+    if (speed > 0.15) {
+      duration = Math.max(tMin, Math.min(tMax, (2.2 * Math.abs(delta)) / speed));
+      const rawM0 = (releaseVelPxMs * duration) / delta;
+      // 1.6 <= m0 <= 2.9 гарантирует чистое замедление без ускорения и без отскока
+      m0 = Math.max(1.6, Math.min(2.9, rawM0));
+    } else {
+      duration = Math.max(220, Math.min(460, 180 + Math.sqrt(trackSpan) * 170));
+      m0 = 2.2;
+    }
+
+    const startTime = performance.now();
+    motion.gliding = true;
+
+    function tick(now) {
+      const elapsed = now - startTime;
+      const u = Math.min(1, elapsed / duration);
+      const u2 = u * u;
+      const u3 = u2 * u;
+      // Кубический сплайн Эрмита (m1 = 0 -> идеальная мягкая остановка)
+      const p = (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2);
+      const nextTop = startTop + delta * p;
+
+      el.feedScroller.scrollTop = nextTop;
+      syncVisualHighlightFromScroll();
+
+      if (u < 1) {
+        motion.rafId = requestAnimationFrame(tick);
+      } else {
+        motion.rafId = null;
+        motion.gliding = false;
+        el.feedScroller.scrollTop = targetTop;
+        commitActiveTrackIndex(safeIdx, shouldPlay);
+        checkNearBottomAndLoad(false);
+      }
+    }
+
+    motion.rafId = requestAnimationFrame(tick);
+  }
+
+  // Свободный инерционный выбег (когда «Мягкая доводка» выключена в настройках)
+  function startFreeMomentumGlide(initialVelPxMs) {
+    cancelGlide();
+    fadeSwipeHint();
+
+    let v = initialVelPxMs;
+    let lastT = performance.now();
+    motion.gliding = true;
+
+    function tick(now) {
+      const dt = Math.min(34, Math.max(1, now - lastT));
+      lastT = now;
+
+      const currentTop = el.feedScroller.scrollTop;
+      const nextTop = currentTop + v * dt;
+
+      if (!state.selectedPlaylistId && nextTop + el.feedScroller.clientHeight > el.feedScroller.scrollHeight - feedLayout.stride * 2) {
+        ensureTracksLoadedUpTo(state.feedTracks.length + 3);
+      }
+
+      const maxTop = getMaxScrollTop();
+      const clamped = Math.max(0, Math.min(maxTop, nextTop));
+      el.feedScroller.scrollTop = clamped;
+      const visualIdx = syncVisualHighlightFromScroll();
+
+      // Экспоненциальное затухание скорости
+      v *= Math.exp(-0.0024 * dt);
+
+      const hitEdge = (clamped === 0 && v < 0) || (clamped === maxTop && v > 0);
+      if (Math.abs(v) > 0.04 && !hitEdge) {
+        motion.rafId = requestAnimationFrame(tick);
+      } else {
+        motion.rafId = null;
+        motion.gliding = false;
+        commitActiveTrackIndex(visualIdx, false);
+      }
+    }
+
+    motion.rafId = requestAnimationFrame(tick);
+  }
+
+  function rebuildFeed({ playlistId = null, startIndex = 0, preserveTime = false } = {}) {
+    cancelGlide();
+    state.selectedPlaylistId = playlistId;
+    state.isLoadingMore = false;
+
+    feedCardElements.forEach((node) => node.remove());
+    feedCardElements = [];
+    state.feedTracks = [];
+
+    if (playlistId) {
+      const pl = playlists.find((p) => p.id === playlistId);
+      const plTracks = getPlaylistTracks(pl);
+      if (plTracks.length) {
+        appendTracksToFeedDOM(plTracks);
+        state.activeIndex = Math.max(0, Math.min(plTracks.length - 1, startIndex));
+      } else {
+        state.selectedPlaylistId = null;
+      }
+    }
+
+    if (!state.selectedPlaylistId) {
+      const initialCount = Math.min(tracks.length, Math.max(8, startIndex + 5));
+      state.catalogCursor = initialCount;
+      appendTracksToFeedDOM(tracks.slice(0, initialCount));
+      state.activeIndex = Math.max(0, Math.min(state.feedTracks.length - 1, startIndex));
+    }
+
+    if (!preserveTime) {
+      state.currentTime = 0;
+    }
+
+    updateFeedLoaderUI();
+    measureFeedLayout(false);
+
+    el.feedScroller.scrollTop = state.activeIndex * feedLayout.stride;
+    updateActiveCardHighlight(state.activeIndex);
+    renderStationaryControls();
+    renderPlaylists();
   }
 
   function goToNextTrack(forcePlay = false) {
     if (!state.feedTracks.length) return;
     if (state.shuffle) {
-      if (!state.selectedPlaylistId && state.feedTracks.length < 6) {
-        loadMoreFeedTracks(true);
+      if (!state.selectedPlaylistId && state.feedTracks.length < 8) {
+        ensureTracksLoadedUpTo(8);
       }
       if (state.feedTracks.length <= 1) {
         state.currentTime = 0;
@@ -672,24 +823,24 @@
       while (nextIdx === state.activeIndex) {
         nextIdx = Math.floor(Math.random() * state.feedTracks.length);
       }
-      scrollToTrackIndex(nextIdx, forcePlay || state.autoPlayOnScroll);
+      glideToTrackIndex(nextIdx, 0, forcePlay || state.autoPlayOnScroll);
       return;
     }
 
     if (state.selectedPlaylistId && state.activeIndex >= state.feedTracks.length - 1) {
-      scrollToTrackIndex(0, forcePlay || state.autoPlayOnScroll);
+      glideToTrackIndex(0, 0, forcePlay || state.autoPlayOnScroll);
       return;
     }
 
-    scrollToTrackIndex(state.activeIndex + 1, forcePlay || state.autoPlayOnScroll);
+    glideToTrackIndex(state.activeIndex + 1, 0, forcePlay || state.autoPlayOnScroll);
   }
 
   function goToPrevTrack() {
     if (!state.feedTracks.length) return;
     if (state.activeIndex > 0) {
-      scrollToTrackIndex(state.activeIndex - 1, state.autoPlayOnScroll);
+      glideToTrackIndex(state.activeIndex - 1, 0, state.autoPlayOnScroll);
     } else if (state.selectedPlaylistId && state.feedTracks.length > 1) {
-      scrollToTrackIndex(state.feedTracks.length - 1, state.autoPlayOnScroll);
+      glideToTrackIndex(state.feedTracks.length - 1, 0, state.autoPlayOnScroll);
     } else {
       state.currentTime = 0;
       if (state.isPlaying) startAudioPlayback();
@@ -697,55 +848,222 @@
     }
   }
 
-  // --- Отслеживание прокрутки ленты, подгрузка новых треков и мягкая доводка ---
-  function checkNearBottomAndLoad() {
-    if (state.selectedPlaylistId || state.isLoadingMore) return;
-    const { scrollTop, clientHeight, scrollHeight } = el.feedScroller;
-    if (scrollHeight - (scrollTop + clientHeight) < feedLayout.stride * 1.25) {
-      loadMoreFeedTracks(false);
+  // ==========================================================================
+  // Единый обработчик свайпов для Ленты треков И Панели управления
+  // ==========================================================================
+  function pushSample(y, t) {
+    motion.samples.push({ y, t });
+    while (motion.samples.length > 2 && t - motion.samples[0].t > 95) {
+      motion.samples.shift();
     }
   }
 
-  function handleScrollSettled() {
-    if (isTouchDown || isMouseDragging) return;
-    if (performance.now() < programmaticScrollUntil) return;
+  function computeReleaseVelocity(now) {
+    const samples = motion.samples;
+    if (samples.length < 2) return 0;
+    const newest = samples[samples.length - 1];
+    // Если палец/мышь замерли перед отпусканием дольше 95 мс — не кидаем инерцию
+    if (now - newest.t > 95) return 0;
 
-    const stride = Math.max(1, feedLayout.stride);
-    const maxIdx = Math.max(0, state.feedTracks.length - 1);
-    const nearestIdx = Math.max(0, Math.min(maxIdx, Math.round(el.feedScroller.scrollTop / stride)));
+    let oldest = samples[0];
+    for (let i = samples.length - 2; i >= 0; i--) {
+      oldest = samples[i];
+      if (newest.t - oldest.t >= 35) break;
+    }
+    const dt = Math.max(12, newest.t - oldest.t);
+    // Свайп вверх (y уменьшается) => scrollTop растёт => положительная скорость
+    return -(newest.y - oldest.y) / dt;
+  }
 
-    commitActiveTrackIndex(nearestIdx, false);
+  function beginSwipeSurfacePointerDown(e, fromControlsDock) {
+    // Полоса перемотки (#progressTrack) и кнопка сброса плейлиста обрабатывают свои жесты сами
+    if (e.target.closest('#progressTrack, #btnFeedResetPlaylist')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    // Мягкая доводка карточки в идеальное положение (можно выключить в настройках)
-    if (state.softSnap) {
-      const targetTop = nearestIdx * stride;
-      if (Math.abs(el.feedScroller.scrollTop - targetTop) > 3) {
-        programmaticScrollUntil = performance.now() + 360;
-        el.feedScroller.scrollTo({ top: targetTop, behavior: 'smooth' });
+    const wasGliding = motion.gliding;
+    cancelGlide();
+    clearTimeout(motion.wheelSettleTimer);
+
+    motion.pointerId = e.pointerId;
+    motion.startX = e.clientX;
+    motion.startY = e.clientY;
+    motion.dragBaseY = e.clientY;
+    motion.dragBaseScrollTop = el.feedScroller.scrollTop;
+    motion.maxMove = 0;
+    motion.samples = [];
+    pushSample(e.clientY, performance.now());
+
+    const hitButton = Boolean(e.target.closest('button'));
+    motion.startedOnButton = fromControlsDock && hitButton;
+    motion.pendingDrag = true;
+    motion.dragging = false;
+
+    // Если поймали летящую ленту тапом по карточке — не переключаем лишний раз по клику
+    if (wasGliding && !fromControlsDock) {
+      motion.suppressClickUntil = performance.now() + 260;
+    }
+  }
+
+  el.feedScroller.addEventListener('pointerdown', (e) => beginSwipeSurfacePointerDown(e, false));
+  el.controlsDock.addEventListener('pointerdown', (e) => beginSwipeSurfacePointerDown(e, true));
+
+  // Блокируем случайный клик по кнопкам панели управления, если жест оказался вертикальным свайпом
+  function interceptSuppressedClick(e) {
+    if (performance.now() < motion.suppressClickUntil) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+  el.controlsDock.addEventListener('click', interceptSuppressedClick, true);
+  el.feedScroller.addEventListener('click', interceptSuppressedClick, true);
+
+  window.addEventListener('pointermove', (e) => {
+    if ((!motion.pendingDrag && !motion.dragging) || e.pointerId !== motion.pointerId) return;
+
+    const dx = e.clientX - motion.startX;
+    const dy = e.clientY - motion.startY;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+    motion.maxMove = Math.max(motion.maxMove, absDy);
+
+    if (motion.pendingDrag && !motion.dragging) {
+      const threshold = motion.startedOnButton ? 9 : 4;
+      if (absDy > threshold && absDy >= absDx * 0.75) {
+        motion.pendingDrag = false;
+        motion.dragging = true;
+        motion.dragBaseY = e.clientY;
+        motion.dragBaseScrollTop = el.feedScroller.scrollTop;
+        motion.samples = [];
+        pushSample(e.clientY, performance.now());
+
+        fadeSwipeHint();
+        el.feedScroller.classList.add('is-dragging');
+        el.controlsDock.classList.add('is-dragging');
+        motion.suppressClickUntil = performance.now() + 500;
+      } else {
+        return;
       }
     }
+
+    if (!motion.dragging) return;
+
+    const now = performance.now();
+    pushSample(e.clientY, now);
+
+    const deltaFromBase = motion.dragBaseY - e.clientY;
+    let targetTop = motion.dragBaseScrollTop + deltaFromBase;
+
+    // Если пользователь тянет вниз к концу ленты — сразу подгружаем новые треки
+    if (!state.selectedPlaylistId && targetTop + el.feedScroller.clientHeight > el.feedScroller.scrollHeight - feedLayout.stride * 1.5) {
+      ensureTracksLoadedUpTo(state.feedTracks.length + 2);
+    }
+
+    const maxTop = getMaxScrollTop();
+    if (targetTop < 0) {
+      targetTop = 0;
+    } else if (targetTop > maxTop) {
+      targetTop = maxTop;
+    }
+
+    el.feedScroller.scrollTop = targetTop;
+    syncVisualHighlightFromScroll();
+  });
+
+  function finishUnifiedSwipe(e) {
+    if ((!motion.pendingDrag && !motion.dragging) || (e && e.pointerId !== motion.pointerId)) return;
+
+    const wasDragging = motion.dragging;
+    motion.pendingDrag = false;
+    motion.dragging = false;
+    motion.pointerId = null;
+
+    el.feedScroller.classList.remove('is-dragging');
+    el.controlsDock.classList.remove('is-dragging');
+
+    if (!wasDragging) {
+      return;
+    }
+
+    // Небольшой буфер, чтобы отпускание после свайпа не сработало как клик по кнопке/карточке
+    motion.suppressClickUntil = performance.now() + 260;
+
+    const now = performance.now();
+    const velPxMs = computeReleaseVelocity(now); // + вниз по ленте (следующие треки), - вверх (предыдущие)
+    const speed = Math.abs(velPxMs);
+    const stride = Math.max(1, feedLayout.stride);
+    const currentTop = el.feedScroller.scrollTop;
+
+    // Если «Мягкая доводка» выключена — свободный инерционный выбег
+    if (!state.softSnap) {
+      if (speed > 0.12) {
+        const boostedVel = Math.sign(velPxMs) * speed * (1 + Math.min(1.5, speed * 0.4));
+        startFreeMomentumGlide(boostedVel);
+      } else {
+        const visualIdx = syncVisualHighlightFromScroll();
+        commitActiveTrackIndex(visualIdx, false);
+      }
+      return;
+    }
+
+    // Расчёт дальности перелёта от силы свайпа:
+    // слабый свайп -> 1 трек, средний -> 2–3 трека, сильный -> 5–15 треков!
+    const boostedSpeed = speed * (1 + Math.min(1.8, speed * 0.48));
+    const throwDistance = Math.sign(velPxMs) * (boostedSpeed / 0.0023);
+    const maxThrowPx = stride * 15;
+    const clampedThrow = Math.max(-maxThrowPx, Math.min(maxThrowPx, throwDistance));
+
+    let projectedTop = currentTop + clampedThrow;
+    let targetIndex = Math.round(projectedTop / stride);
+
+    // Если был чёткий быстрый флик, но дистанция чуть не дотянула до следующего трека — сдвигаем минимум на 1 трек
+    if (speed > 0.3 && targetIndex === state.activeIndex) {
+      targetIndex = state.activeIndex + (velPxMs > 0 ? 1 : -1);
+    }
+
+    targetIndex = Math.max(0, targetIndex);
+
+    if (!state.selectedPlaylistId) {
+      ensureTracksLoadedUpTo(targetIndex);
+    } else {
+      targetIndex = Math.min(state.feedTracks.length - 1, targetIndex);
+    }
+
+    glideToTrackIndex(targetIndex, velPxMs, false);
   }
 
-  el.feedScroller.addEventListener(
-    'scroll',
-    () => {
-      fadeSwipeHint();
-      checkNearBottomAndLoad();
+  window.addEventListener('pointerup', finishUnifiedSwipe);
+  window.addEventListener('pointercancel', finishUnifiedSwipe);
 
-      // Подсвечиваем карточку в реальном времени во время прокрутки
-      const stride = Math.max(1, feedLayout.stride);
-      const maxIdx = Math.max(0, state.feedTracks.length - 1);
-      const visualIdx = Math.max(0, Math.min(maxIdx, Math.round(el.feedScroller.scrollTop / stride)));
-      updateActiveCardHighlight(visualIdx);
+  // Прокрутка колёсиком мыши работает и на ленте, и на панели управления!
+  function handleWheelScroll(e) {
+    e.preventDefault();
+    fadeSwipeHint();
+    cancelGlide();
 
-      // Если пользователь скроллит свободно (не программный переход), обновляем активный трек после паузы
-      clearTimeout(settleTimer);
-      settleTimer = setTimeout(handleScrollSettled, 150);
-    },
-    { passive: true }
-  );
+    const stepPx = e.deltaMode === 1 ? e.deltaY * 36 : e.deltaY;
+    const nextTop = el.feedScroller.scrollTop + stepPx;
 
-  // Дополнительно используем IntersectionObserver для гарантированной подгрузки при доскролле
+    if (!state.selectedPlaylistId && nextTop + el.feedScroller.clientHeight > el.feedScroller.scrollHeight - feedLayout.stride * 1.6) {
+      ensureTracksLoadedUpTo(state.feedTracks.length + 2);
+    }
+
+    el.feedScroller.scrollTop = Math.max(0, Math.min(getMaxScrollTop(), nextTop));
+    const visualIdx = syncVisualHighlightFromScroll();
+
+    clearTimeout(motion.wheelSettleTimer);
+    motion.wheelSettleTimer = setTimeout(() => {
+      if (state.softSnap) {
+        glideToTrackIndex(visualIdx, 0, false);
+      } else {
+        commitActiveTrackIndex(visualIdx, false);
+      }
+    }, 140);
+  }
+
+  el.feedViewport.addEventListener('wheel', handleWheelScroll, { passive: false });
+  el.controlsDock.addEventListener('wheel', handleWheelScroll, { passive: false });
+
+  // IntersectionObserver на индикатор подгрузки
   if (typeof IntersectionObserver !== 'undefined') {
     const loaderObserver = new IntersectionObserver(
       (entries) => {
@@ -753,65 +1071,10 @@
           loadMoreFeedTracks(false);
         }
       },
-      { root: el.feedScroller, rootMargin: '240px 0px' }
+      { root: el.feedScroller, rootMargin: '260px 0px' }
     );
     loaderObserver.observe(el.feedLoader);
   }
-
-  // На мобильном отслеживаем удержание пальца, чтобы не доводить скролл пока палец на экране
-  el.feedScroller.addEventListener(
-    'touchstart',
-    () => {
-      isTouchDown = true;
-      clearTimeout(settleTimer);
-    },
-    { passive: true }
-  );
-
-  function onTouchEnd() {
-    isTouchDown = false;
-    clearTimeout(settleTimer);
-    settleTimer = setTimeout(handleScrollSettled, 180);
-  }
-  el.feedScroller.addEventListener('touchend', onTouchEnd, { passive: true });
-  el.feedScroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
-
-  // На ПК поддерживаем перетаскивание ленты мышью (в дополнение к колёсику мыши)
-  let mouseStartY = 0;
-  let mouseStartScrollTop = 0;
-  el.feedScroller.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0) return;
-    isMouseDragging = true;
-    mouseMoved = 0;
-    mouseStartY = e.clientY;
-    mouseStartScrollTop = el.feedScroller.scrollTop;
-    clearTimeout(settleTimer);
-    el.feedScroller.classList.add('is-dragging');
-    el.feedScroller.setPointerCapture(e.pointerId);
-  });
-
-  el.feedScroller.addEventListener('pointermove', (e) => {
-    if (!isMouseDragging || e.pointerType !== 'mouse') return;
-    const dy = e.clientY - mouseStartY;
-    mouseMoved = Math.max(mouseMoved, Math.abs(dy));
-    el.feedScroller.scrollTop = mouseStartScrollTop - dy;
-  });
-
-  function finishMouseDrag(e) {
-    if (!isMouseDragging) return;
-    isMouseDragging = false;
-    el.feedScroller.classList.remove('is-dragging');
-    if (e && el.feedScroller.hasPointerCapture(e.pointerId)) {
-      el.feedScroller.releasePointerCapture(e.pointerId);
-    }
-    clearTimeout(settleTimer);
-    settleTimer = setTimeout(handleScrollSettled, 120);
-    setTimeout(() => {
-      mouseMoved = 0;
-    }, 50);
-  }
-  el.feedScroller.addEventListener('pointerup', finishMouseDrag);
-  el.feedScroller.addEventListener('pointercancel', finishMouseDrag);
 
   // Клавиши ↑ / ↓ / Space
   window.addEventListener('keydown', (e) => {
@@ -875,7 +1138,7 @@
     renderStationaryControls();
   });
 
-  // Перемотка полосы прогресса
+  // Перемотка полосы прогресса (изолирована от вертикального свайпа)
   let seeking = false;
   function seekFromPointer(clientX) {
     const rect = el.progressTrack.getBoundingClientRect();

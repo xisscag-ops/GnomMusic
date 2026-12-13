@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Music Gnom — Mobile Player UI (Scrollable Lazy-Load Feed + Fixed Controls)
+   Music Gnom — Mobile Player UI (Inertial Multi-Track Feed + Swipeable Controls)
    ========================================================================== */
 
 :root {
@@ -121,8 +121,8 @@ body {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  /* Полный контроль жестов и инерции через Pointer Events — одинаково на телефоне и ПК */
+  touch-action: none;
   scrollbar-width: none;
   cursor: grab;
 }
@@ -131,7 +131,8 @@ body {
   display: none;
 }
 
-.feed-scroller.is-dragging {
+.feed-scroller.is-dragging,
+.controls-dock.is-dragging {
   cursor: grabbing;
 }
 
@@ -175,10 +176,6 @@ body {
   border: 4px solid var(--panel-mid);
   background: var(--cover-dark);
   overflow: hidden;
-}
-
-.feed-card.is-active .track-cover {
-  border-color: var(--panel-mid);
 }
 
 .cover-art {
@@ -248,10 +245,10 @@ body {
   transform: translateX(-50%);
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(25, 29, 3, 0.78);
+  background: rgba(25, 29, 3, 0.8);
   color: #dbe89e;
-  font-size: 11px;
-  letter-spacing: 0.02em;
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   pointer-events: none;
   z-index: 10;
@@ -340,7 +337,7 @@ body {
 }
 
 /* ==========================================================================
-   Stationary Player Controls Dock (НИКОГДА не двигается при прокрутке ленты)
+   Stationary Player Controls Dock (остаётся на месте, но принимает свайпы!)
    ========================================================================== */
 
 .controls-dock {
@@ -349,6 +346,8 @@ body {
   border-radius: var(--radius-card);
   padding: clamp(7px, 1dvh, 10px) clamp(8px, 1.2dvh, 11px) clamp(10px, 1.4dvh, 13px);
   box-shadow: inset 0 -6px 0 var(--card-bevel);
+  touch-action: none;
+  cursor: grab;
 }
 
 .player-controls-panel {
@@ -449,6 +448,7 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  touch-action: none;
   transition: transform 0.12s ease, color 0.15s ease;
 }
 
@@ -493,6 +493,7 @@ body {
   display: flex;
   align-items: center;
   cursor: pointer;
+  touch-action: none;
   transition: transform 0.12s ease, background-color 0.12s ease;
 }
 
@@ -533,6 +534,7 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  touch-action: none;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
   transition: transform 0.12s ease, background-color 0.12s ease;
 }
