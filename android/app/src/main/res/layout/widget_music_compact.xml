@@ -1,0 +1,48 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_green"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="8dp"
+    android:paddingEnd="4dp">
+
+    <include layout="@layout/widget_vinyl"
+        android:layout_width="46dp"
+        android:layout_height="46dp" />
+
+    <LinearLayout
+        android:id="@+id/widget_info_area"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1"
+        android:layout_marginStart="8dp"
+        android:gravity="center_vertical"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/widget_track_title"
+            style="@style/WidgetTitle"
+            android:layout_height="wrap_content"
+            android:maxLines="1"
+            android:textSize="15sp" />
+        <TextView
+            android:id="@+id/widget_track_status"
+            style="@style/WidgetStatus"
+            android:layout_marginTop="3dp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/widget_btn_prev"
+        style="@style/WidgetStep.Compact"
+        android:contentDescription="@string/widget_prev"
+        android:src="@drawable/ic_widget_prev" />
+    <ImageButton
+        android:id="@+id/widget_btn_play"
+        style="@style/WidgetPlay" />
+    <ImageButton
+        android:id="@+id/widget_btn_next"
+        style="@style/WidgetStep.Compact"
+        android:contentDescription="@string/widget_next"
+        android:src="@drawable/ic_widget_next" />
+</LinearLayout>

@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#24221c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Music Gnom</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="device-shell">
+    <main class="app" id="app">
+      <!-- Основная левая колонка -->
+      <section class="main-col">
+        <!-- Прокручиваемая лента треков -->
+        <div class="feed-viewport" id="feedViewport" aria-label="Лента треков">
+          <div class="feed-scroller" id="feedScroller">
+            <div class="feed-list" id="feedList">
+              <!-- Карточки треков добавляются динамически из app.js -->
+              <div class="feed-empty" id="feedEmpty" hidden>
+                <div class="feed-empty-vinyl" aria-hidden="true">
+                  <svg viewBox="0 0 120 120" fill="none">
+                    <circle cx="60" cy="60" r="52" fill="var(--mini-vinyl-bg)" stroke="var(--panel-mid)" stroke-width="3.5" />
+                    <circle cx="60" cy="60" r="41" stroke="var(--panel-mid)" opacity="0.55" stroke-width="1.5" />
+                    <circle cx="60" cy="60" r="31" stroke="var(--panel-mid)" opacity="0.55" stroke-width="1.5" />
+                    <circle cx="60" cy="60" r="18" fill="var(--panel-green)" stroke="var(--accent-neon)" stroke-width="2" />
+                    <circle cx="60" cy="60" r="5" fill="var(--mini-vinyl-bg)" />
+                  </svg>
+                </div>
+                <div class="feed-empty-title">Пока нет треков</div>
+                <div class="feed-empty-sub">Добавьте аудиофайлы с устройства или включите автопоиск MP3 в настройках</div>
+                <div class="feed-empty-actions">
+                  <button type="button" class="primary-btn" id="btnEmptyUpload">Загрузить треки</button>
+                  <button type="button" class="ghost-btn" id="btnEmptyScan">Все MP3 с телефона</button>
+                </div>
+              </div>
+
+              <div class="feed-loader" id="feedLoader" hidden aria-live="polite">
+                <span class="loader-text" id="feedLoaderText"></span>
+                <button type="button" class="ghost-btn loader-reset-btn" id="btnFeedResetPlaylist" hidden>Все треки</button>
+              </div>
+            </div>
+          </div>
+          <div class="swipe-hint" id="swipeHint">↕ Свайпайте по обложке или панели управления</div>
+        </div>
+
+        <!-- НЕПОДВИЖНАЯ панель управления (свайп по ней тоже листает ленту треков) -->
+        <section class="controls-dock" id="controlsDock" aria-label="Управление воспроизведением">
+          <div class="player-controls-panel">
+            <!-- Шкала прослушивания -->
+            <div class="progress-block">
+              <div class="time-current" id="timeCurrent">0:00</div>
+              <div class="progress-row">
+                <span class="time-edge" id="timeStart">0:00</span>
+                <div
+                  class="progress-track"
+                  id="progressTrack"
+                  role="slider"
+                  aria-label="Прогресс трека"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow="0"
+                  tabindex="0"
+                >
+                  <div class="progress-fill" id="progressFill"></div>
+                  <div class="progress-thumb" id="progressThumb"></div>
+                </div>
+                <span class="time-edge" id="timeDuration">0:00</span>
+              </div>
+            </div>
+
+            <!-- Кнопки Repeat / Prev-Play-Next / Shuffle -->
+            <div class="transport-row">
+              <button class="icon-toggle-btn" id="btnRepeat" type="button" aria-label="Зациклить трек" aria-pressed="false">
+                <svg class="svg-repeat" viewBox="0 0 42 36" fill="none">
+                  <path d="M34 6H11a3 3 0 0 0-3 3v11" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M3.5 15.5 8 21l4.5-5.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M8 30h23a3 3 0 0 0 3-3V16" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M29.5 20.5 34 15l4.5 5.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+
+              <div class="transport-pill">
+                <button class="step-btn step-prev" id="btnPrev" type="button" aria-label="Предыдущий трек">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M15.5 5.5 9 12l6.5 6.5" stroke="var(--icon-dark)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+
+                <button class="play-pause-btn" id="btnPlayPause" type="button" aria-label="Воспроизвести или пауза">
+                  <svg class="icon-pause" viewBox="0 0 36 36" fill="none">
+                    <rect x="9.5" y="7.5" width="6" height="21" rx="3" fill="var(--bg-app)" />
+                    <rect x="20.5" y="7.5" width="6" height="21" rx="3" fill="var(--bg-app)" />
+                  </svg>
+                  <svg class="icon-play" viewBox="0 0 36 36" fill="none">
+                    <path d="M14 8.5 28.5 18 14 27.5V8.5Z" fill="var(--bg-app)" stroke="var(--bg-app)" stroke-width="2" stroke-linejoin="round" />
+                  </svg>
+                </button>
+
+                <button class="step-btn step-next" id="btnNext" type="button" aria-label="Следующий трек">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M8.5 5.5 15 12l-6.5 6.5" stroke="var(--icon-dark)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </div>
+
+              <button class="icon-toggle-btn" id="btnShuffle" type="button" aria-label="Случайный порядок без повторов" aria-pressed="false">
+                <svg class="svg-shuffle" viewBox="0 0 42 36" fill="none">
+                  <path d="M4 9h9l12 18h12" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M32 22.5 37.5 27 32 31.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M4 27h9l12-18h12" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M32 4.5 37.5 9 32 13.5" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Нижний блок: кнопка «добавить в плейлист» + лента плейлистов -->
+        <section class="playlists-dock" id="playlistsDock" aria-label="Плейлисты">
+          <div class="playlists-header">
+            <button
+              type="button"
+              class="playlists-pill"
+              id="btnAddToPlaylist"
+              aria-pressed="false"
+            >добавить в плейлист</button>
+            <button
+              type="button"
+              class="playlists-create-btn"
+              id="btnAdd"
+              aria-label="Создать плейлист или добавить треки"
+              title="Создать плейлист"
+            >
+              <svg viewBox="0 0 24 24" fill="none">
+                <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div class="playlists-strip" id="playlistsStrip"></div>
+        </section>
+      </section>
+
+      <!-- Правая боковая панель -->
+      <aside class="side-col">
+        <!-- Верхняя капсула инструментов -->
+        <div class="tools-capsule">
+          <button class="tool-btn" id="btnSearch" type="button" aria-label="Поиск треков" title="Поиск треков">
+            <svg viewBox="0 0 28 28" fill="none">
+              <circle cx="12.5" cy="12.5" r="7" stroke="var(--icon-dark)" stroke-width="3.2" />
+              <path d="M17.8 17.8 23.5 23.5" stroke="var(--icon-dark)" stroke-width="3.4" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <button class="tool-btn" id="btnEq" type="button" aria-label="Эквалайзер" title="Эквалайзер">
+            <svg viewBox="0 0 28 28" fill="none">
+              <rect x="3.4" y="12" width="3.8" height="10" rx="1.2" fill="var(--icon-dark)" />
+              <rect x="9.2" y="6" width="3.8" height="16" rx="1.2" fill="var(--icon-dark)" />
+              <rect x="15.0" y="14" width="3.8" height="8" rx="1.2" fill="var(--icon-dark)" />
+              <rect x="20.8" y="9" width="3.8" height="13" rx="1.2" fill="var(--icon-dark)" />
+              <rect x="2.4" y="23.6" width="23.2" height="2.4" rx="1.2" fill="var(--icon-dark)" />
+            </svg>
+          </button>
+
+          <button class="tool-btn" id="btnSettings" type="button" aria-label="Настройки" title="Настройки">
+            <svg viewBox="0 0 28 28" fill="none">
+              <path
+                d="M11.6 3.5h4.8l.9 2.7a8.6 8.6 0 0 1 2.2 1.3l2.7-.7 2.4 4.2-2 2a8.8 8.8 0 0 1 0 2.4l2 2-2.4 4.2-2.7-.7a8.6 8.6 0 0 1-2.2 1.3l-.9 2.7h-4.8l-.9-2.7a8.6 8.6 0 0 1-2.2-1.3l-2.7.7-2.4-4.2 2-2a8.8 8.8 0 0 1 0-2.4l-2-2 2.4-4.2 2.7.7a8.6 8.6 0 0 1 2.2-1.3l.9-2.7Z"
+                fill="var(--icon-dark)"
+              />
+              <circle cx="14" cy="14" r="4.5" fill="var(--panel-green)" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Вертикальная шкала громкости (системная громкость телефона на Android) -->
+        <div class="volume-capsule" aria-label="Громкость телефона">
+          <div class="volume-readout">
+            <span id="volumeValue">100</span>
+          </div>
+          <div
+            class="volume-track-wrap"
+            id="volumeTrack"
+            role="slider"
+            aria-label="Громкость телефона"
+            aria-orientation="vertical"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="100"
+            tabindex="0"
+          >
+            <div class="volume-track" id="volumeTicks"></div>
+            <div class="volume-thumb" id="volumeThumb"></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Всплывающее уведомление -->
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+      <!-- Модальное окно: Открытый плейлист -->
+      <div class="modal-backdrop" id="modalPlaylist" hidden>
+        <div class="modal-sheet playlist-sheet">
+          <div class="modal-head">
+            <div class="playlist-sheet-title-wrap">
+              <div class="playlist-sheet-cover" id="playlistModalCover"></div>
+              <div class="playlist-sheet-headings">
+                <h2 id="playlistModalTitle">Плейлист</h2>
+                <div class="playlist-sheet-sub" id="playlistModalSub">0 треков</div>
+              </div>
+            </div>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть">✕</button>
+          </div>
+
+          <div class="playlist-sheet-actions">
+            <button type="button" class="primary-btn playlist-play-all-btn" id="btnPlayOpenedPlaylist">▶ Слушать</button>
+            <button type="button" class="ghost-btn" id="btnExitPlaylistMode" hidden>Все треки</button>
+            <button type="button" class="danger-btn" id="btnDeleteOpenedPlaylist" aria-label="Удалить плейлист">🗑 Удалить</button>
+          </div>
+
+          <div class="playlist-tracks-list" id="playlistTracksList"></div>
+        </div>
+      </div>
+
+      <!-- Модальное окно: Редактирование плейлиста (удержание плейлиста) -->
+      <div class="modal-backdrop modal-backdrop-elevated" id="modalPlaylistEdit" hidden>
+        <div class="modal-sheet playlist-edit-sheet">
+          <div class="modal-head">
+            <div class="playlist-sheet-title-wrap">
+              <div class="playlist-sheet-cover" id="playlistEditCover"></div>
+              <div class="playlist-sheet-headings">
+                <h2 id="playlistEditTitle">Плейлист</h2>
+                <div class="playlist-sheet-sub" id="playlistEditPos">Позиция: 1 из 2</div>
+              </div>
+            </div>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть">✕</button>
+          </div>
+
+          <!-- Выбор обложки -->
+          <div class="edit-section">
+            <div class="edit-section-label">Обложка плейлиста</div>
+            <div class="edit-btn-row">
+              <label class="primary-btn edit-cover-pick-btn" for="playlistCoverInput">
+                <span>Выбрать обложку</span>
+                <input id="playlistCoverInput" type="file" accept="image/*" hidden />
+              </label>
+              <button type="button" class="ghost-btn" id="btnResetPlaylistCover">Сбросить</button>
+            </div>
+          </div>
+
+          <!-- Перемещение относительно других плейлистов -->
+          <div class="edit-section">
+            <div class="edit-section-label">Передвинуть плейлист</div>
+            <div class="edit-btn-row">
+              <button type="button" class="ghost-btn edit-move-btn" id="btnMovePlaylistLeft">← Влево</button>
+              <button type="button" class="ghost-btn edit-move-btn" id="btnMovePlaylistRight">Вправо →</button>
+            </div>
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Массовое удаление выбранных треков из плейлиста -->
+          <div class="edit-section edit-tracks-section">
+            <div class="edit-tracks-head">
+              <span class="edit-section-label">Удалить лишние треки</span>
+              <button type="button" class="ghost-btn edit-select-all-btn" id="btnEditSelectAll">Выбрать все</button>
+            </div>
+            <div class="edit-tracks-list" id="playlistEditTracksList"></div>
+            <button type="button" class="danger-btn full-width-btn" id="btnRemoveSelectedTracks" disabled>
+              Удалить выбранные (0)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Модальное окно: Переименовать текущий трек -->
+      <div class="modal-backdrop modal-backdrop-elevated" id="modalRenameTrack" hidden>
+        <div class="modal-sheet">
+          <div class="modal-head">
+            <h2>Переименовать трек</h2>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть">✕</button>
+          </div>
+
+          <form class="add-form" id="renameTrackForm">
+            <label for="renameTrackInput">Новое название трека</label>
+            <div class="input-row">
+              <input id="renameTrackInput" type="text" maxlength="80" placeholder="Исполнитель - Название" required />
+              <button type="submit" class="primary-btn">Сохранить</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Модальное окно: Поиск треков по названию -->
+      <div class="modal-backdrop modal-backdrop-search" id="modalSearch" hidden>
+        <div class="modal-sheet search-sheet">
+          <div class="modal-head">
+            <h2>Поиск треков</h2>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть">✕</button>
+          </div>
+
+          <div class="search-input-wrap">
+            <svg class="search-input-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2.4" />
+              <path d="M16 16 20.5 20.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+            <input
+              id="searchTracksInput"
+              type="search"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="Название трека или исполнитель..."
+            />
+            <button type="button" class="search-clear-btn" id="btnClearSearch" aria-label="Очистить поиск" hidden>✕</button>
+          </div>
+
+          <div class="search-results-meta" id="searchResultsMeta">0 треков</div>
+          <div class="playlist-tracks-list search-results-list" id="searchResultsList"></div>
+        </div>
+      </div>
+
+      <!-- Модальное окно: Эквалайзер -->
+      <div class="modal-backdrop" id="modalEq" hidden>
+        <div class="modal-sheet">
+          <div class="modal-head">
+            <h2>Эквалайзер</h2>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть">✕</button>
+          </div>
+          <div class="eq-presets" id="eqPresets">
+            <button type="button" class="preset-chip active" data-preset="flat">Flat</button>
+            <button type="button" class="preset-chip" data-preset="bass">Bass</button>
+            <button type="button" class="preset-chip" data-preset="punk">Rock</button>
+            <button type="button" class="preset-chip" data-preset="vocal">Vocal</button>
+          </div>
+          <div class="eq-sliders" id="eqSliders"></div>
+        </div>
+      </div>
+
+      <!-- Модальное окно: Создать плейлист / загрузить аудио -->
+      <div class="modal-backdrop music-dialog" id="modalAdd" hidden>
+        <div class="modal-sheet create-sheet" role="dialog" aria-modal="true" aria-labelledby="createTitle">
+          <div class="modal-head">
+            <h2 id="createTitle">Новый плейлист</h2>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть"><svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+          </div>
+          <div class="sheet-content">
+            <form id="createPlaylistForm">
+              <div class="cover-stage">
+                <button type="button" id="chooseNewCover" aria-label="Выбрать обложку">
+                  <span class="cover-sleeve" id="newCoverPreview"></span>
+                  <span class="cover-edit"><svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v12H3z M16 13.5a4 4 0 1 1-8 0 4 4 0 1 1 8 0"/></svg></span>
+                </button>
+                <input id="newCoverInput" type="file" accept="image/*" hidden />
+                <button id="clearNewCover" type="button" hidden>Сбросить обложку</button>
+              </div>
+              <label class="name-field" for="newPlaylistName">
+                <input id="newPlaylistName" type="text" maxlength="40" placeholder="Название плейлиста" aria-label="Название плейлиста" autocomplete="off" required />
+                <span id="playlistNameCount" aria-hidden="true">0 / 40</span>
+              </label>
+              <label id="includeTrackRow" class="setting-row" hidden>
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17V6l11-2v11M9 10l11-2M9 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>
+                <span>Добавить текущий трек<small id="includeTrackTitle"></small></span>
+                <input type="checkbox" id="includeTrack" role="switch" checked />
+              </label>
+              <button type="submit" class="primary-btn" id="createPlaylistBtn" disabled>Создать плейлист</button>
+            </form>
+
+            <h3>Музыка</h3>
+            <div class="sheet-group">
+              <button type="button" class="library-action" id="btnPickAudioFiles">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h7l2 3h9v12H3z M3 11h18"/></svg>
+                <span><strong>Выбрать файлы</strong><small>MP3, WAV, OGG и другие форматы</small></span>
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button type="button" class="library-action" id="btnPullAllPhoneMp3">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm5-2 6 6"/></svg>
+                <span><strong>Найти все MP3</strong><small>Собрать треки в «downloads»</small></span>
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button type="button" class="library-action" id="btnShareTrackTelegram">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11 22 3l-4 18-7-6 5-6-8 5z"/></svg>
+                <span><strong>Отправить в Telegram</strong><small>Текущий трек</small></span>
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+            </div>
+            <input id="audioFileInput" type="file" accept="audio/*" multiple hidden />
+          </div>
+        </div>
+      </div>
+
+      <!-- Настройки -->
+      <div class="modal-backdrop music-dialog" id="modalSettings" hidden>
+        <div class="modal-sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+          <div class="modal-head">
+            <h2 id="settingsTitle">Настройки</h2>
+            <button class="modal-close" data-close-modal type="button" aria-label="Закрыть"><svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+          </div>
+          <div class="sheet-content">
+            <h3>Тема</h3>
+            <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Цвет интерфейса">
+              <button type="button" class="theme-chip is-active" data-theme-choice="green" aria-pressed="true">
+                <span class="theme-swatch" aria-hidden="true"></span>Зелёный
+              </button>
+              <button type="button" class="theme-chip" data-theme-choice="taupe" aria-pressed="false">
+                <span class="theme-swatch" aria-hidden="true"></span>Камень
+              </button>
+              <button type="button" class="theme-chip" data-theme-choice="sand" aria-pressed="false">
+                <span class="theme-swatch" aria-hidden="true"></span>Песок
+              </button>
+              <button type="button" class="theme-chip" data-theme-choice="lavender" aria-pressed="false">
+                <span class="theme-swatch" aria-hidden="true"></span>Лаванда
+              </button>
+            </div>
+
+            <h3>Плеер и лента</h3>
+            <div class="sheet-group">
+              <label class="setting-row">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 12a6 6 0 0 1 6-6"/></svg>
+                <span>Винил вместо обложек</span>
+                <input type="checkbox" role="switch" id="toggleNoCovers" />
+              </label>
+              <label class="setting-row">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 20 12 7 20Z"/></svg>
+                <span>Автозапуск при прокрутке</span>
+                <input type="checkbox" role="switch" id="toggleAutoPlay" checked />
+              </label>
+              <label class="setting-row">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M9 6l3-3 3 3M9 18l3 3 3-3"/></svg>
+                <span>Плавное выравнивание карточек</span>
+                <input type="checkbox" role="switch" id="toggleSoftSnap" checked />
+              </label>
+              <label class="setting-row">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8M19 5q6 7 0 14"/></svg>
+                <span>Смена трека кнопками громкости</span>
+                <input type="checkbox" role="switch" id="toggleVolumeKeyControls" checked />
+              </label>
+              <label class="setting-row">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 16v-5M12 8h.01"/></svg>
+                <span>Подсказки в ленте</span>
+                <input type="checkbox" role="switch" id="toggleSwipeHint" checked />
+              </label>
+            </div>
+
+            <h3>Медиатека</h3>
+            <div class="sheet-group">
+              <label class="setting-row">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+                <span>Автодобавление MP3</span>
+                <input type="checkbox" role="switch" id="toggleAutoImportMp3" />
+              </label>
+              <div class="setting-subrow">
+                <span id="autoImportStatus" role="status">Выключено</span>
+                <button type="button" class="ghost-btn" id="btnScanMp3Now">Найти MP3</button>
+                <input id="mp3QuickInput" type="file" accept=".mp3,audio/mpeg" multiple hidden />
+              </div>
+            </div>
+            <button type="button" class="ghost-btn full-width-btn" id="btnResetPlaylistFilter">Показать все треки</button>
+
+            <h3>Резервная копия</h3>
+            <div class="sheet-group backup-group">
+              <span id="backupStatusText" role="status"></span>
+              <button type="button" class="ghost-btn" id="btnExportTelegram">В Telegram</button>
+              <button type="button" class="ghost-btn" id="btnExportBackup">Поделиться</button>
+              <button type="button" class="ghost-btn" id="btnImportBackup">Импортировать копию</button>
+              <input id="backupImportInput" type="file" accept=".zip,.json,application/zip,application/json,*/*" hidden />
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Шаблон карточки трека в прокручиваемой ленте -->
+  <template id="feedCardTemplate">
+    <article class="feed-card" tabindex="0">
+      <div class="track-cover">
+        <div class="cover-art"></div>
+        <!-- Вращающаяся пластинка + звукосниматель + шкала темпа прямо над иглой -->
+        <div class="cover-vinyl-wrap">
+          <div class="vinyl-stage">
+            <div class="vinyl-disc-wrap" aria-label="Вращайте пластинку, чтобы менять темп">
+              <div class="vinyl-press-layer">
+                <div class="vinyl-disc"></div>
+              </div>
+            </div>
+
+            <!-- Вертикальная шкала темпа (прямо над основанием иглы) -->
+            <div class="speed-control" aria-label="Темп песни">
+              <button type="button" class="speed-readout" title="Нажмите, чтобы сбросить темп к 0%">0%</button>
+              <div
+                class="speed-track-wrap"
+                role="slider"
+                aria-label="Темп песни"
+                aria-orientation="vertical"
+                aria-valuemin="-50"
+                aria-valuemax="50"
+                aria-valuenow="0"
+              >
+                <div class="speed-track">
+                  <span class="speed-center-mark"></span>
+                  <div class="speed-fill"></div>
+                </div>
+                <div class="speed-thumb"></div>
+              </div>
+            </div>
+
+            <div class="vinyl-tonearm-base" aria-hidden="true"></div>
+            <div class="vinyl-tonearm" aria-hidden="true"></div>
+          </div>
+        </div>
+
+        <!-- Кнопка удаления трека -->
+        <button type="button" class="track-delete-btn" aria-label="Удалить трек" title="Удалить трек">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M5 7h14M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0 1 12a1 1 0 0 0 1 .9h6a1 1 0 0 0 1-.9L17 7" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="track-delete-label"></span>
+        </button>
+
+        <!-- Анимация сердечка при двойном тапе -->
+        <div class="like-burst-heart" aria-hidden="true"></div>
+
+        <div class="cover-caption"></div>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        const isNative = Boolean(
+          window.Capacitor &&
+          typeof window.Capacitor.isNativePlatform === 'function' &&
+          window.Capacitor.isNativePlatform()
+        );
+        if (isNative) {
+          navigator.serviceWorker.getRegistrations().then((regs) => {
+            regs.forEach((r) => r.unregister());
+          }).catch(() => {});
+          if (window.caches && caches.keys) {
+            caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
+          }
+        } else {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        }
+      });
+    }
+  </script>
+</body>
+</html>

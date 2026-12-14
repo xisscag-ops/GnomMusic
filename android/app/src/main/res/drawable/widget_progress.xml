@@ -1,0 +1,8 @@
+<rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromDegrees="-90" android:toDegrees="-90">
+    <shape android:shape="ring" android:innerRadiusRatio="2.12"
+        android:thicknessRatio="44" android:useLevel="true">
+        <size android:width="112dp" android:height="112dp" />
+        <solid android:color="@color/widget_green" />
+    </shape>
+</rotate>

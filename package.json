@@ -1,0 +1,27 @@
+{
+  "name": "music-by-gnom",
+  "version": "1.1.0",
+  "description": "Music Gnom — музыкальный плеер для Android",
+  "main": "www/index.html",
+  "scripts": {
+    "test": "node --check www/app.js && node --check www/sw.js",
+    "sync": "cap sync android"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GnomJioff/GnomMusic.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/GnomJioff/GnomMusic/issues"
+  },
+  "homepage": "https://github.com/GnomJioff/GnomMusic#readme",
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  }
+}

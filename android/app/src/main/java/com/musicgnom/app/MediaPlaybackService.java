@@ -1,0 +1,1733 @@
+package com.musicgnom.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
+import android.media.VolumeProvider;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.DynamicsProcessing;
+import android.media.audiofx.Equalizer;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import java.io.FileInputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class MediaPlaybackService extends Service {
+    public static final String CHANNEL_ID = "music_gnom_playback";
+    public static final int NOTIFICATION_ID = 1042;
+
+    public static final String ACTION_UPDATE_STATE = "com.musicgnom.app.ACTION_UPDATE_STATE";
+    public static final String ACTION_SYNC_QUEUE = "com.musicgnom.app.ACTION_SYNC_QUEUE";
+    public static final String ACTION_PLAY_NATIVE = "com.musicgnom.app.ACTION_PLAY_NATIVE";
+    public static final String ACTION_PAUSE_NATIVE = "com.musicgnom.app.ACTION_PAUSE_NATIVE";
+    public static final String ACTION_SEEK_NATIVE = "com.musicgnom.app.ACTION_SEEK_NATIVE";
+    public static final String ACTION_SET_EQ = "com.musicgnom.app.ACTION_SET_EQ";
+    public static final String ACTION_SET_SPEED = "com.musicgnom.app.ACTION_SET_SPEED";
+    public static final String ACTION_PLAY_PAUSE = "com.musicgnom.app.ACTION_PLAY_PAUSE";
+    public static final String ACTION_NEXT = "com.musicgnom.app.ACTION_NEXT";
+    public static final String ACTION_PREV = "com.musicgnom.app.ACTION_PREV";
+
+    private static final long FADE_IN_MS = 1000L;
+    private static final long FADE_OUT_MS = 1000L;
+    private static final long RESUME_MICRO_FADE_MS = 220L;
+    private static final float FADE_MIN_GAIN = 0.05f;
+    private static final float DUCK_FACTOR = 0.25f;
+
+    public static class QueueItem {
+        public String id;
+        public String path;
+        public String contentUri;
+        public String title;
+        public long durationMs;
+    }
+
+    // Снимок состояния для синхронизации UI при возврате из фона
+    public static volatile boolean isPlayingNow = false;
+    public static volatile boolean isUsingNativePlayer = false;
+    public static volatile boolean volumeKeyControlsEnabled = true;
+    public static volatile String activeTrackId = "";
+    public static volatile String activeTitle = "";
+    private static final String KEY_WIDGET_TRACK = "widget_track_id";
+    private long lastWidgetRefresh;
+    public static volatile int activeQueueIndex = -1;
+    public static volatile long activePositionMs = 0L;
+    public static volatile long activeDurationMs = 0L;
+    public static volatile String activeQueueIdsJson = "[]";
+    public static volatile float activePlaybackSpeed = 1.0f;
+    public static volatile int[] activeEqBands = new int[] { 0, 0, 0, 0, 0 };
+    private static volatile MediaPlaybackService runningInstance = null;
+
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private PowerManager.WakeLock transitionWakeLock;
+    private MediaSession mediaSession;
+    private MediaPlayer mediaPlayer;
+    private DynamicsProcessing nativeDynamics;
+    private Equalizer nativeEqualizer;
+    private BassBoost nativeBassBoost;
+    private int attachedEqSessionId = 0;
+
+    private final List<QueueItem> queue = new ArrayList<>();
+    private int queueIndex = -1;
+    private boolean repeatMode = false;
+    private boolean shuffleMode = false;
+
+    private boolean hasAudioFocus = false;
+    private boolean pausedByTransientFocus = false;
+    private boolean isDucked = false;
+    private boolean screenIsOff = false;
+
+    private String currentSourceKey = null;
+    private String currentTrackId = "";
+    private String currentTitle = "Music Gnom";
+    private String currentArtist = "Music Gnom";
+    private long currentDurationMs = 0L;
+    private long currentPositionMs = 0L;
+    private int[] currentEqBands = new int[] { 0, 0, 0, 0, 0 };
+    private float currentPlaybackSpeed = 1.0f;
+    private float targetPlaybackSpeed = 1.0f;
+    private long lastSpeedRampUptime = 0L;
+
+    // Плавный fade-in (1с в начале) и fade-out (1с в конце)
+    private float currentFadeGain = 1.0f;
+    private long resumeMicroFadeStartUptime = 0L;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private int lastVolDir = 0;
+    private long holdStartTime = 0L;
+    private long lastVolEventTime = 0L;
+    private long lastOppositeEventTime = 0L;
+    private int rapidRepeatCount = 0;
+    private int volStepsAppliedDuringHold = 0;
+    private long lastSkipActionTime = 0L;
+    private Runnable pendingSingleStepRunnable = null;
+
+    // Тикер прогресса — работает только пока играет и экран включён
+    private final Runnable progressTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (isUsingNativePlayer && mediaPlayer != null && isPlayingNow) {
+                try {
+                    if (mediaPlayer.isPlaying()) {
+                        currentPositionMs = mediaPlayer.getCurrentPosition();
+                        int dur = mediaPlayer.getDuration();
+                        if (dur > 0) currentDurationMs = dur;
+                        activePositionMs = currentPositionMs;
+                        activeDurationMs = currentDurationMs;
+                        if (!screenIsOff) {
+                            BackgroundMediaPlugin.dispatchProgress(currentPositionMs, currentDurationMs, true);
+                            long now = SystemClock.elapsedRealtime();
+                            if (now - lastWidgetRefresh >= 5000L) {
+                                lastWidgetRefresh = now;
+                                MusicWidgetProvider.refreshProgress(MediaPlaybackService.this);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                mainHandler.postDelayed(this, screenIsOff ? 2500L : 450L);
+            }
+        }
+    };
+
+    // Энергоэффективный тикер плавного нарастания и затухания (активен ТОЛЬКО в 1-ю и последнюю секунду!)
+    private final Runnable fadeTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!isUsingNativePlayer || mediaPlayer == null || !isPlayingNow) return;
+            try {
+                if (!mediaPlayer.isPlaying()) return;
+                long pos = Math.max(0L, mediaPlayer.getCurrentPosition());
+                int dur = mediaPlayer.getDuration();
+                if (dur > 0) currentDurationMs = dur;
+                currentPositionMs = pos;
+                activePositionMs = pos;
+                activeDurationMs = currentDurationMs;
+
+                float gain = computeFadeGain(pos, currentDurationMs);
+                applyEffectiveNativeVolume(gain);
+
+                // Определяем, когда нужен следующий шаг fade
+                long nowUptime = SystemClock.uptimeMillis();
+                boolean inMicroFade = resumeMicroFadeStartUptime > 0L
+                    && (nowUptime - resumeMicroFadeStartUptime) < RESUME_MICRO_FADE_MS;
+                boolean inFadeIn = (currentDurationMs <= 0L || currentDurationMs > 2400L) && pos < FADE_IN_MS + 60L;
+                boolean inFadeOut = currentDurationMs > 2400L && (currentDurationMs - pos) <= FADE_OUT_MS + 160L;
+
+                if (inMicroFade || inFadeIn || inFadeOut) {
+                    mainHandler.postDelayed(this, 36L);
+                } else if (currentDurationMs > 2400L) {
+                    // В середине песни полностью спим до момента за 1.15 сек до конца (0% CPU!)
+                    long targetWakePos = currentDurationMs - FADE_OUT_MS - 140L;
+                    long delay = targetWakePos - pos;
+                    if (delay > 36L) {
+                        mainHandler.postDelayed(this, delay);
+                    } else {
+                        mainHandler.postDelayed(this, 36L);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    };
+
+    private float smoothstep(float t) {
+        float c = Math.max(0f, Math.min(1f, t));
+        return c * c * (3f - 2f * c);
+    }
+
+    private float computeFadeGain(long posMs, long durMs) {
+        float gain = 1.0f;
+
+        if (durMs <= 0L || durMs > 2400L) {
+            if (posMs < FADE_IN_MS) {
+                float t = posMs / (float) FADE_IN_MS;
+                gain = Math.min(gain, FADE_MIN_GAIN + (1.0f - FADE_MIN_GAIN) * smoothstep(t));
+            }
+            if (durMs > 2400L) {
+                long rem = Math.max(0L, durMs - posMs);
+                if (rem <= FADE_OUT_MS) {
+                    float t = rem / (float) FADE_OUT_MS;
+                    gain = Math.min(gain, FADE_MIN_GAIN + (1.0f - FADE_MIN_GAIN) * smoothstep(t));
+                }
+            }
+        }
+
+        if (resumeMicroFadeStartUptime > 0L) {
+            long elapsed = SystemClock.uptimeMillis() - resumeMicroFadeStartUptime;
+            if (elapsed < RESUME_MICRO_FADE_MS) {
+                float t = elapsed / (float) RESUME_MICRO_FADE_MS;
+                float micro = 0.2f + 0.8f * smoothstep(t);
+                gain = Math.min(gain, micro);
+            } else {
+                resumeMicroFadeStartUptime = 0L;
+            }
+        }
+
+        return Math.max(0.0f, Math.min(1.0f, gain));
+    }
+
+    private void applyEffectiveNativeVolume(float fadeGain) {
+        currentFadeGain = Math.max(0.0f, Math.min(1.0f, fadeGain));
+        float finalVol = currentFadeGain * (isDucked ? DUCK_FACTOR : 1.0f);
+        if (mediaPlayer != null) {
+            try {
+                mediaPlayer.setVolume(finalVol, finalVol);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void startFadeScheduler() {
+        mainHandler.removeCallbacks(fadeTicker);
+        if (isUsingNativePlayer && isPlayingNow) {
+            mainHandler.post(fadeTicker);
+        }
+    }
+
+    private void stopFadeScheduler() {
+        mainHandler.removeCallbacks(fadeTicker);
+        resumeMicroFadeStartUptime = 0L;
+    }
+
+    private final AudioManager.OnAudioFocusChangeListener focusChangeListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            hasAudioFocus = true;
+            if (isDucked) {
+                isDucked = false;
+                applyEffectiveNativeVolume(currentFadeGain);
+                BackgroundMediaPlugin.dispatchRemoteCommand("unduck");
+            }
+            if (pausedByTransientFocus) {
+                pausedByTransientFocus = false;
+                if (isUsingNativePlayer && mediaPlayer != null) {
+                    resumeNativePlayback();
+                } else {
+                    BackgroundMediaPlugin.dispatchRemoteCommand("play");
+                }
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            if (isPlayingNow) {
+                isDucked = true;
+                applyEffectiveNativeVolume(currentFadeGain);
+                BackgroundMediaPlugin.dispatchRemoteCommand("duck");
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            if (isPlayingNow) {
+                pausedByTransientFocus = true;
+                pauseNativeInternal(false);
+                BackgroundMediaPlugin.dispatchRemoteCommand("pause");
+            }
+        } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+            hasAudioFocus = false;
+            pausedByTransientFocus = false;
+            isDucked = false;
+            if (isPlayingNow) {
+                pauseNativeInternal(true);
+                BackgroundMediaPlugin.dispatchRemoteCommand("pause");
+            }
+        }
+    };
+
+    private final BroadcastReceiver noisyAndScreenReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(act)) {
+                pausedByTransientFocus = false;
+                if (isPlayingNow) {
+                    pauseNativeInternal(true);
+                    BackgroundMediaPlugin.dispatchRemoteCommand("pause");
+                }
+            } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                screenIsOff = true;
+                applyVolumeRoutingMode();
+            } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                screenIsOff = false;
+                applyVolumeRoutingMode();
+                if (isUsingNativePlayer && mediaPlayer != null) {
+                    try {
+                        currentPositionMs = mediaPlayer.getCurrentPosition();
+                        activePositionMs = currentPositionMs;
+                        BackgroundMediaPlugin.dispatchProgress(currentPositionMs, currentDurationMs, isPlayingNow);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        runningInstance = this;
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            screenIsOff = !pm.isInteractive();
+            try {
+                transitionWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MusicGnom::TrackTransition");
+                transitionWakeLock.setReferenceCounted(false);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        createNotificationChannel();
+        initMediaSession();
+
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            registerReceiver(noisyAndScreenReceiver, filter);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void acquireTransitionWakeLock() {
+        try {
+            if (transitionWakeLock != null && !transitionWakeLock.isHeld()) {
+                transitionWakeLock.acquire(5000L);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseTransitionWakeLock() {
+        try {
+            if (transitionWakeLock != null && transitionWakeLock.isHeld()) {
+                transitionWakeLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void updateQueueFromJson(String queueJson, int incomingIndex) {
+        if (queueJson == null || queueJson.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(queueJson);
+            List<QueueItem> parsed = new ArrayList<>(arr.length());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                QueueItem qi = new QueueItem();
+                qi.id = obj.optString("id", "");
+                qi.path = obj.optString("path", "");
+                qi.contentUri = obj.optString("contentUri", "");
+                qi.title = obj.optString("title", "Music Gnom");
+                qi.durationMs = obj.optLong("durationMs", 0L);
+                if (!qi.id.isEmpty() && (!qi.path.isEmpty() || !qi.contentUri.isEmpty())) {
+                    parsed.add(qi);
+                }
+            }
+            queue.clear();
+            if (!parsed.isEmpty()) {
+                queue.addAll(parsed);
+                if (incomingIndex >= 0 && incomingIndex < queue.size()) {
+                    queueIndex = incomingIndex;
+                } else if (!currentTrackId.isEmpty()) {
+                    queueIndex = findQueueIndexById(currentTrackId);
+                }
+                if (queueIndex < 0 || queueIndex >= queue.size()) {
+                    queueIndex = 0;
+                }
+                activeQueueIndex = queueIndex;
+                activeQueueIdsJson = buildQueueIdsJson();
+            } else {
+                activeQueueIndex = queueIndex = -1;
+                activeQueueIdsJson = "[]";
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private int findQueueIndexById(String trackId) {
+        if (trackId == null || trackId.isEmpty()) return -1;
+        for (int i = 0; i < queue.size(); i++) {
+            if (trackId.equals(queue.get(i).id)) return i;
+        }
+        return -1;
+    }
+
+    private String buildQueueIdsJson() {
+        JSONArray ids = new JSONArray();
+        for (QueueItem qi : queue) {
+            ids.put(qi.id);
+        }
+        return ids.toString();
+    }
+
+    private void syncWidgetAndSavedTitle() {
+        activeTitle = currentTitle;
+        lastWidgetRefresh = SystemClock.elapsedRealtime();
+        try {
+            getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(LibraryStoragePlugin.KEY_LAST_TITLE, currentTitle)
+                .putString(KEY_WIDGET_TRACK, currentTrackId)
+                .apply();
+        } catch (Throwable ignored) {
+        }
+        MusicWidgetProvider.updateAllWidgets(this);
+    }
+
+    // После выгрузки процесса переключаемся в пределах выбранного плейлиста.
+    private static JSONArray savedQueue(JSONObject snap) {
+        JSONArray tracks = snap.optJSONArray("tracks");
+        JSONArray playlists = snap.optJSONArray("playlists");
+        if (tracks == null || playlists == null || snap.isNull("selectedPlaylistId")) return tracks;
+        String selected = snap.optString("selectedPlaylistId");
+        for (int i = 0; i < playlists.length(); i++) {
+            JSONObject playlist = playlists.optJSONObject(i);
+            if (playlist == null || !selected.equals(playlist.optString("id"))) continue;
+            JSONArray keys = playlist.optJSONArray("trackKeys");
+            if (keys == null || keys.length() == 0) break;
+            HashMap<String, JSONObject> byKey = new HashMap<>();
+            for (int j = 0; j < tracks.length(); j++) {
+                JSONObject track = tracks.optJSONObject(j);
+                if (track != null) byKey.put(track.optString("importKey", track.optString("id")), track);
+            }
+            JSONArray ordered = new JSONArray();
+            for (int j = 0; j < keys.length(); j++) {
+                JSONObject track = byKey.get(keys.optString(j));
+                if (track != null) ordered.put(track);
+            }
+            if (ordered.length() > 0) return ordered;
+            break;
+        }
+        return tracks;
+    }
+
+    private void ensureQueueLoadedFromDisk() {
+        if (!queue.isEmpty()) return;
+        try {
+            String json = LibraryStoragePlugin.readSavedLibraryJson(this);
+            if (json == null || json.isEmpty()) return;
+            JSONObject snap = new JSONObject(json);
+            JSONObject settings = snap.optJSONObject("settings");
+            if (settings != null) {
+                shuffleMode = settings.optBoolean("shuffle", shuffleMode);
+                volumeKeyControlsEnabled = settings.optBoolean("volumeKeyControls", volumeKeyControlsEnabled);
+            }
+            JSONArray savedTracks = savedQueue(snap);
+            if (savedTracks == null || savedTracks.length() == 0) return;
+
+            String savedActiveKey = getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, MODE_PRIVATE)
+                .getString(KEY_WIDGET_TRACK, "");
+            if (savedActiveKey.isEmpty()) savedActiveKey = snap.optString("activeTrackKey", "");
+            int foundIdx = 0;
+
+            for (int i = 0; i < savedTracks.length(); i++) {
+                JSONObject obj = savedTracks.optJSONObject(i);
+                if (obj == null) continue;
+                String path = obj.isNull("nativePath") ? "" : obj.optString("nativePath");
+                if (!obj.isNull("path")) path = obj.optString("path", path);
+                String contentUri = obj.isNull("contentUri") ? "" : obj.optString("contentUri");
+                if (path.isEmpty() && contentUri.isEmpty()) continue;
+
+                QueueItem qi = new QueueItem();
+                qi.id = obj.optString("id", "t_" + i);
+                qi.path = path;
+                qi.contentUri = contentUri;
+                qi.title = obj.optString("title", "Music Gnom");
+                double durSec = obj.optDouble("duration", 0.0);
+                qi.durationMs = durSec > 0 ? Math.round(durSec * 1000.0) : obj.optLong("durationMs", 0L);
+
+                String importKey = obj.optString("importKey", qi.id);
+                if (!savedActiveKey.isEmpty() && (savedActiveKey.equals(importKey) || savedActiveKey.equals(qi.id))) {
+                    foundIdx = queue.size();
+                }
+                queue.add(qi);
+            }
+
+            if (!queue.isEmpty()) {
+                queueIndex = Math.max(0, Math.min(queue.size() - 1, foundIdx));
+                QueueItem cur = queue.get(queueIndex);
+                currentTrackId = cur.id;
+                currentTitle = cur.title;
+                activeTrackId = cur.id;
+                activeTitle = cur.title;
+                activeQueueIndex = queueIndex;
+                activeQueueIdsJson = buildQueueIdsJson();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // =========================================================================
+    // Автономное управление очередью прямо внутри Android Service (без WebView!)
+    // =========================================================================
+    private void handleNativeTogglePlayPause() {
+        ensureQueueLoadedFromDisk();
+        if (!isUsingNativePlayer && queue.isEmpty()) {
+            BackgroundMediaPlugin.dispatchRemoteCommand("togglePlayPause");
+            return;
+        }
+        if (isPlayingNow) {
+            pausedByTransientFocus = false;
+            pauseNativeInternal(true);
+            applyVolumeRoutingMode();
+        } else {
+            resumeNativePlayback();
+        }
+    }
+
+    private void resumeNativePlayback() {
+        if (mediaPlayer != null && currentSourceKey != null) {
+            try {
+                pausedByTransientFocus = false;
+                isDucked = false;
+                requestAudioFocus();
+                resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
+                applyEffectiveNativeVolume(0.2f);
+                mediaPlayer.start();
+                applyNativePlaybackSpeed(false);
+                isUsingNativePlayer = true;
+                isPlayingNow = true;
+                currentPositionMs = mediaPlayer.getCurrentPosition();
+                activePositionMs = currentPositionMs;
+                applyNativeEqualizer();
+                updateMediaSessionState();
+                applyVolumeRoutingMode();
+                updateNotification();
+                startProgressTicker();
+                startFadeScheduler();
+                BackgroundMediaPlugin.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!queue.isEmpty()) {
+            int idx = (queueIndex >= 0 && queueIndex < queue.size()) ? queueIndex : 0;
+            playQueueItemAt(idx, 0L);
+        } else {
+            BackgroundMediaPlugin.dispatchRemoteCommand("play");
+        }
+    }
+
+    private void handleNativeNext(boolean fromCompletion) {
+        ensureQueueLoadedFromDisk();
+        if (queue.isEmpty()) {
+            BackgroundMediaPlugin.dispatchRemoteCommand(fromCompletion ? "ended" : "next");
+            return;
+        }
+
+        acquireTransitionWakeLock();
+
+        if (fromCompletion && repeatMode) {
+            int idx = (queueIndex >= 0 && queueIndex < queue.size()) ? queueIndex : 0;
+            playQueueItemAt(idx, 0L);
+            return;
+        }
+
+        if (queue.size() == 1) {
+            playQueueItemAt(0, 0L);
+            return;
+        }
+
+        int currentIdx = (queueIndex >= 0 && queueIndex < queue.size()) ? queueIndex : 0;
+        int nextIdx = currentIdx + 1;
+
+        if (nextIdx >= queue.size()) {
+            if (shuffleMode) {
+                // Новый случайный круг вперёд: текущий трек ставим на 0, остальные перемешиваем впереди него
+                QueueItem currentItem = queue.get(currentIdx);
+                List<QueueItem> rest = new ArrayList<>();
+                for (int i = 0; i < queue.size(); i++) {
+                    if (i != currentIdx) rest.add(queue.get(i));
+                }
+                Collections.shuffle(rest);
+                queue.clear();
+                queue.add(currentItem);
+                queue.addAll(rest);
+                activeQueueIdsJson = buildQueueIdsJson();
+                nextIdx = 1;
+            } else {
+                nextIdx = 0;
+            }
+        }
+
+        playQueueItemAt(nextIdx, 0L);
+    }
+
+    private void handleNativePrev() {
+        ensureQueueLoadedFromDisk();
+        if (queue.isEmpty()) {
+            BackgroundMediaPlugin.dispatchRemoteCommand("prev");
+            return;
+        }
+
+        acquireTransitionWakeLock();
+
+        int currentIdx = (queueIndex >= 0 && queueIndex < queue.size()) ? queueIndex : 0;
+        int prevIdx;
+        if (currentIdx > 0) {
+            prevIdx = currentIdx - 1;
+        } else if (!shuffleMode && queue.size() > 1) {
+            prevIdx = queue.size() - 1;
+        } else {
+            prevIdx = 0;
+        }
+
+        playQueueItemAt(prevIdx, 0L);
+    }
+
+    private void playQueueItemAt(int index, long seekMs) {
+        if (index < 0 || index >= queue.size()) {
+            releaseTransitionWakeLock();
+            return;
+        }
+        queueIndex = index;
+        QueueItem item = queue.get(index);
+        currentTrackId = item.id;
+        currentTitle = (item.title != null && !item.title.isEmpty()) ? item.title : "Music Gnom";
+        currentDurationMs = item.durationMs;
+        currentPositionMs = seekMs;
+        activeTrackId = item.id;
+        activeQueueIndex = index;
+        activePositionMs = seekMs;
+        activeDurationMs = item.durationMs;
+
+        updateNotification();
+        BackgroundMediaPlugin.dispatchTrackChanged(item.id, index, true, activeQueueIdsJson);
+        playNativeTrack(item.id, item.path, item.contentUri, seekMs);
+    }
+
+    public static boolean configureMediaPlayerSource(Context ctx, MediaPlayer mp, String path, String contentUri) {
+        if (contentUri != null && !contentUri.isEmpty()) {
+            try {
+                mp.setDataSource(ctx, Uri.parse(contentUri));
+                return true;
+            } catch (Throwable ignored) {
+                try { mp.reset(); } catch (Throwable ignored2) {}
+            }
+        }
+
+        if (path != null && !path.isEmpty()) {
+            FileInputStream fis = null;
+            try {
+                fis = new FileInputStream(path);
+                mp.setDataSource(fis.getFD());
+                return true;
+            } catch (Throwable ignored) {
+                try { mp.reset(); } catch (Throwable ignored2) {}
+            } finally {
+                if (fis != null) {
+                    try { fis.close(); } catch (Throwable ignored) {}
+                }
+            }
+
+            try {
+                mp.setDataSource(path);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+
+        return false;
+    }
+
+    private void startProgressTicker() {
+        mainHandler.removeCallbacks(progressTicker);
+        if (isUsingNativePlayer && isPlayingNow) {
+            mainHandler.postDelayed(progressTicker, 250L);
+        }
+    }
+
+    private void stopProgressTicker() {
+        mainHandler.removeCallbacks(progressTicker);
+    }
+
+    private static float clampPlaybackSpeedStatic(float raw) {
+        if (Float.isNaN(raw) || Float.isInfinite(raw)) return 1.0f;
+        return Math.max(0.5f, Math.min(1.5f, raw));
+    }
+
+    private float clampPlaybackSpeed(float raw) {
+        return clampPlaybackSpeedStatic(raw);
+    }
+
+    private final Runnable speedRampTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (mediaPlayer == null || !isPlayingNow) {
+                currentPlaybackSpeed = targetPlaybackSpeed;
+                lastSpeedRampUptime = 0L;
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            long dt = lastSpeedRampUptime > 0L
+                ? Math.min(48L, Math.max(8L, now - lastSpeedRampUptime))
+                : 22L;
+            lastSpeedRampUptime = now;
+
+            float diff = targetPlaybackSpeed - currentPlaybackSpeed;
+            if (Math.abs(diff) <= 0.0018f) {
+                currentPlaybackSpeed = targetPlaybackSpeed;
+                lastSpeedRampUptime = 0L;
+                applyNativePlaybackSpeed(true);
+                updateMediaSessionState();
+                return;
+            }
+
+            float alpha = 1.0f - (float) Math.exp(-dt / 68.0);
+            float step = diff * alpha;
+            if (Math.abs(step) > 0.025f) {
+                step = Math.signum(step) * 0.025f;
+            }
+            currentPlaybackSpeed = clampPlaybackSpeed(currentPlaybackSpeed + step);
+            applyNativePlaybackSpeed(true);
+            mainHandler.postDelayed(this, 22L);
+        }
+    };
+
+    private void stopSpeedRamp() {
+        mainHandler.removeCallbacks(speedRampTicker);
+        lastSpeedRampUptime = 0L;
+    }
+
+    private void setTargetPlaybackSpeedSmooth(float speed) {
+        float clamped = clampPlaybackSpeed(speed);
+        targetPlaybackSpeed = clamped;
+        activePlaybackSpeed = clamped;
+
+        if (mediaPlayer == null || !isPlayingNow) {
+            stopSpeedRamp();
+            currentPlaybackSpeed = clamped;
+            return;
+        }
+
+        if (Math.abs(targetPlaybackSpeed - currentPlaybackSpeed) <= 0.0018f) {
+            stopSpeedRamp();
+            currentPlaybackSpeed = clamped;
+            applyNativePlaybackSpeed(true);
+            updateMediaSessionState();
+            return;
+        }
+
+        if (lastSpeedRampUptime == 0L) {
+            lastSpeedRampUptime = SystemClock.uptimeMillis();
+            mainHandler.removeCallbacks(speedRampTicker);
+            mainHandler.post(speedRampTicker);
+        }
+    }
+
+    public static boolean setSpeedDirect(float rawSpeed) {
+        float clamped = clampPlaybackSpeedStatic(rawSpeed);
+        activePlaybackSpeed = clamped;
+        MediaPlaybackService inst = runningInstance;
+        if (inst == null) return false;
+        inst.mainHandler.post(() -> inst.setTargetPlaybackSpeedSmooth(clamped));
+        return true;
+    }
+
+    private void applyNativePlaybackSpeed(boolean onlyIfPlaying) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || mediaPlayer == null) return;
+        try {
+            boolean currentlyPlaying = mediaPlayer.isPlaying();
+            if (onlyIfPlaying && !currentlyPlaying) return;
+            PlaybackParams params = mediaPlayer.getPlaybackParams();
+            if (params == null) {
+                params = new PlaybackParams();
+            }
+            params.setSpeed(currentPlaybackSpeed);
+            params.setPitch(currentPlaybackSpeed);
+            mediaPlayer.setPlaybackParams(params);
+            if (!currentlyPlaying && mediaPlayer.isPlaying()) {
+                mediaPlayer.pause();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseNativeEqualizer() {
+        if (nativeDynamics != null) {
+            try {
+                nativeDynamics.setEnabled(false);
+                nativeDynamics.release();
+            } catch (Throwable ignored) {
+            }
+            nativeDynamics = null;
+        }
+        if (nativeEqualizer != null) {
+            try {
+                nativeEqualizer.setEnabled(false);
+                nativeEqualizer.release();
+            } catch (Throwable ignored) {
+            }
+            nativeEqualizer = null;
+        }
+        if (nativeBassBoost != null) {
+            try {
+                nativeBassBoost.setEnabled(false);
+                nativeBassBoost.release();
+            } catch (Throwable ignored) {
+            }
+            nativeBassBoost = null;
+        }
+        attachedEqSessionId = 0;
+    }
+
+    // Линейная интерполяция в логарифмической шкале частот (60, 230, 910, 3600, 14000 Гц)
+    private float interpolateEqGainDb(float freqHz, int[] bands) {
+        final float[] centers = new float[] { 60f, 230f, 910f, 3600f, 14000f };
+        if (freqHz <= centers[0]) return bands[0];
+        if (freqHz >= centers[4]) return bands[4];
+        for (int i = 0; i < 4; i++) {
+            if (freqHz >= centers[i] && freqHz <= centers[i + 1]) {
+                double logF = Math.log(freqHz);
+                double log0 = Math.log(centers[i]);
+                double log1 = Math.log(centers[i + 1]);
+                double t = (logF - log0) / Math.max(0.0001, log1 - log0);
+                return (float) (bands[i] + (bands[i + 1] - bands[i]) * t);
+            }
+        }
+        return 0f;
+    }
+
+    private void applyNativeEqualizer() {
+        if (mediaPlayer == null) return;
+        int sessionId;
+        try {
+            sessionId = mediaPlayer.getAudioSessionId();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (sessionId <= 0) return;
+
+        // Если аудиосессия сменилась — пересоздаём эффекты для новой сессии
+        if (attachedEqSessionId != 0 && attachedEqSessionId != sessionId) {
+            releaseNativeEqualizer();
+        }
+
+        boolean hasNonZero = false;
+        for (int db : currentEqBands) {
+            if (db != 0) {
+                hasNonZero = true;
+                break;
+            }
+        }
+
+        if (!hasNonZero) {
+            if (nativeDynamics != null) {
+                try { nativeDynamics.setEnabled(false); } catch (Throwable ignored) {}
+            }
+            if (nativeEqualizer != null) {
+                try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
+            }
+            if (nativeBassBoost != null) {
+                try { nativeBassBoost.setEnabled(false); } catch (Throwable ignored) {}
+            }
+            return;
+        }
+
+        // 1. Android 9+ (API 28+): DynamicsProcessing (точный 5-полосный PreEQ -15..+15 дБ + мягкий Limiter)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                if (nativeDynamics == null) {
+                    DynamicsProcessing.Config.Builder cfgBuilder = new DynamicsProcessing.Config.Builder(
+                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                        1,
+                        true,
+                        5,
+                        false,
+                        0,
+                        false,
+                        0,
+                        true
+                    );
+                    DynamicsProcessing.Config cfg = cfgBuilder.build();
+                    nativeDynamics = new DynamicsProcessing(100, sessionId, cfg);
+                    attachedEqSessionId = sessionId;
+                }
+
+                // Верхние границы 5 полос (геометрические середины между 60, 230, 910, 3600, 14000 Гц)
+                final float[] upperCutoffs = new float[] { 120f, 460f, 1800f, 7200f, 20000f };
+                DynamicsProcessing.Eq preEq = new DynamicsProcessing.Eq(true, true, 5);
+                for (int i = 0; i < 5; i++) {
+                    DynamicsProcessing.EqBand band = preEq.getBand(i);
+                    band.setEnabled(true);
+                    band.setCutoffFrequency(upperCutoffs[i]);
+                    // Масштабируем ползунок -12..+12 в полный выразительный диапазон -15..+15 дБ
+                    float gainDb = Math.max(-15f, Math.min(15f, currentEqBands[i] * 1.25f));
+                    band.setGain(gainDb);
+                }
+                nativeDynamics.setPreEqAllChannelsTo(preEq);
+
+                // Мягкий лимитер защищает от хрипов при сильном усилении басов/верхов
+                DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
+                    true,
+                    true,
+                    0,
+                    2.0f,
+                    60.0f,
+                    4.0f,
+                    -1.0f,
+                    0.0f
+                );
+                nativeDynamics.setLimiterAllChannelsTo(limiter);
+                nativeDynamics.setEnabled(true);
+
+                // При активном DynamicsProcessing отключаем старый Equalizer, чтобы не конфликтовали
+                if (nativeEqualizer != null) {
+                    try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
+                }
+                if (nativeBassBoost != null) {
+                    try { nativeBassBoost.setEnabled(false); } catch (Throwable ignored) {}
+                }
+                return;
+            } catch (Throwable ignored) {
+                // Если на конкретном устройстве DynamicsProcessing недоступен — откатываемся на Equalizer + BassBoost
+                if (nativeDynamics != null) {
+                    try { nativeDynamics.release(); } catch (Throwable ignored2) {}
+                    nativeDynamics = null;
+                }
+            }
+        }
+
+        // 2. Универсальный фоллбэк: высокий приоритет Equalizer + интерполяция на ВСЕ аппаратные полосы + BassBoost
+        try {
+            if (nativeEqualizer == null) {
+                nativeEqualizer = new Equalizer(100, sessionId);
+                attachedEqSessionId = sessionId;
+            }
+            short numBands = nativeEqualizer.getNumberOfBands();
+            short[] range = nativeEqualizer.getBandLevelRange();
+            short minLevel = range[0];
+            short maxLevel = range[1];
+
+            for (short i = 0; i < numBands; i++) {
+                float centerHz = nativeEqualizer.getCenterFreq(i) / 1000.0f;
+                float interpDb = interpolateEqGainDb(centerHz, currentEqBands);
+                float scaledMb = (interpDb >= 0f)
+                    ? (interpDb / 12.0f) * maxLevel
+                    : (interpDb / 12.0f) * Math.abs(minLevel);
+                short clamped = (short) Math.max(minLevel, Math.min(maxLevel, Math.round(scaledMb)));
+                nativeEqualizer.setBandLevel(i, clamped);
+            }
+            nativeEqualizer.setEnabled(true);
+        } catch (Throwable ignored) {
+        }
+
+        try {
+            int bassVal = currentEqBands[0];
+            if (bassVal > 0) {
+                if (nativeBassBoost == null) {
+                    nativeBassBoost = new BassBoost(100, sessionId);
+                }
+                short strength = (short) Math.max(0, Math.min(1000, Math.round((bassVal / 12.0f) * 850.0f)));
+                nativeBassBoost.setStrength(strength);
+                nativeBassBoost.setEnabled(true);
+            } else if (nativeBassBoost != null) {
+                nativeBassBoost.setEnabled(false);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseMediaPlayer() {
+        stopProgressTicker();
+        stopFadeScheduler();
+        stopSpeedRamp();
+        releaseNativeEqualizer();
+        if (mediaPlayer != null) {
+            try {
+                if (mediaPlayer.isPlaying()) {
+                    mediaPlayer.stop();
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                mediaPlayer.release();
+            } catch (Throwable ignored) {
+            }
+            mediaPlayer = null;
+        }
+        currentSourceKey = null;
+        isUsingNativePlayer = false;
+    }
+
+    private void handleNativeError() {
+        releaseMediaPlayer();
+        releaseTransitionWakeLock();
+        isPlayingNow = false;
+        updateMediaSessionState();
+        updateNotification();
+        BackgroundMediaPlugin.dispatchRemoteCommand("nativeError");
+    }
+
+    private void playNativeTrack(String trackId, String path, String contentUri, long seekMs) {
+        String sourceKey = (contentUri != null && !contentUri.isEmpty()) ? contentUri : path;
+        if (sourceKey == null || sourceKey.isEmpty()) {
+            handleNativeError();
+            return;
+        }
+
+        if (trackId != null && !trackId.isEmpty()) {
+            currentTrackId = trackId;
+            activeTrackId = trackId;
+            int found = findQueueIndexById(trackId);
+            if (found >= 0) {
+                queueIndex = found;
+                activeQueueIndex = found;
+            }
+        }
+
+        pausedByTransientFocus = false;
+        isDucked = false;
+        requestAudioFocus();
+        acquireTransitionWakeLock();
+
+        try {
+            if (mediaPlayer != null && sourceKey.equals(currentSourceKey)) {
+                long targetSeek = Math.max(0L, seekMs);
+                mediaPlayer.seekTo((int) targetSeek);
+                if (targetSeek < FADE_IN_MS) {
+                    applyEffectiveNativeVolume(computeFadeGain(targetSeek, currentDurationMs));
+                } else {
+                    resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
+                    applyEffectiveNativeVolume(0.2f);
+                }
+                mediaPlayer.start();
+                applyNativePlaybackSpeed(false);
+                isUsingNativePlayer = true;
+                isPlayingNow = true;
+                currentPositionMs = mediaPlayer.getCurrentPosition();
+                int dur = mediaPlayer.getDuration();
+                if (dur > 0) currentDurationMs = dur;
+                activePositionMs = currentPositionMs;
+                activeDurationMs = currentDurationMs;
+                applyNativeEqualizer();
+                updateMediaSessionState();
+                applyVolumeRoutingMode();
+                updateNotification();
+                startProgressTicker();
+                startFadeScheduler();
+                releaseTransitionWakeLock();
+                BackgroundMediaPlugin.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                return;
+            }
+
+            releaseMediaPlayer();
+
+            MediaPlayer mp = new MediaPlayer();
+            try {
+                mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+            } catch (Throwable ignored) {
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+                mp.setAudioAttributes(attrs);
+            } else {
+                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+            }
+
+            boolean sourceOk = configureMediaPlayerSource(getApplicationContext(), mp, path, contentUri);
+            if (!sourceOk) {
+                try { mp.release(); } catch (Throwable ignored) {}
+                handleNativeError();
+                return;
+            }
+
+            mp.setOnPreparedListener(preparedPlayer -> {
+                try {
+                    int dur = preparedPlayer.getDuration();
+                    if (dur > 0) currentDurationMs = dur;
+                    long startPos = (seekMs > 0 && (currentDurationMs <= 0 || seekMs < currentDurationMs)) ? seekMs : 0L;
+                    if (startPos > 0) {
+                        preparedPlayer.seekTo((int) startPos);
+                    }
+                    // Сразу выставляем мягкую стартовую громкость ДО start(), чтобы не было резкого хлопка
+                    float initGain = (startPos < FADE_IN_MS && (currentDurationMs <= 0 || currentDurationMs > 2400L))
+                        ? FADE_MIN_GAIN
+                        : 1.0f;
+                    applyEffectiveNativeVolume(initGain);
+
+                    preparedPlayer.start();
+                    applyNativePlaybackSpeed(false);
+                    isUsingNativePlayer = true;
+                    isPlayingNow = true;
+                    currentPositionMs = preparedPlayer.getCurrentPosition();
+                    activePositionMs = currentPositionMs;
+                    activeDurationMs = currentDurationMs;
+                    applyNativeEqualizer();
+                    updateMediaSessionState();
+                    applyVolumeRoutingMode();
+                    updateNotification();
+                    startProgressTicker();
+                    startFadeScheduler();
+                    releaseTransitionWakeLock();
+                    BackgroundMediaPlugin.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                } catch (Throwable t) {
+                    handleNativeError();
+                }
+            });
+
+            mp.setOnCompletionListener(completedPlayer -> {
+                stopProgressTicker();
+                stopFadeScheduler();
+                isPlayingNow = false;
+                // Переключаем следующий трек НАПРЯМУЮ в сервисе — работает при выключенном экране и в других приложениях!
+                handleNativeNext(true);
+            });
+
+            mp.setOnErrorListener((errorPlayer, what, extra) -> {
+                handleNativeError();
+                return true;
+            });
+
+            mediaPlayer = mp;
+            currentSourceKey = sourceKey;
+            isUsingNativePlayer = true;
+            mp.prepareAsync();
+        } catch (Throwable t) {
+            handleNativeError();
+        }
+    }
+
+    private void pauseNativeInternal(boolean abandonFocus) {
+        stopProgressTicker();
+        stopFadeScheduler();
+        stopSpeedRamp();
+        currentPlaybackSpeed = targetPlaybackSpeed;
+        isPlayingNow = false;
+        if (mediaPlayer != null) {
+            try {
+                if (mediaPlayer.isPlaying()) {
+                    currentPositionMs = mediaPlayer.getCurrentPosition();
+                    activePositionMs = currentPositionMs;
+                    mediaPlayer.pause();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (abandonFocus) {
+            abandonAudioFocus();
+        }
+        updateMediaSessionState();
+        updateNotification();
+        BackgroundMediaPlugin.dispatchPlaybackState(false, currentPositionMs, currentDurationMs);
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "Воспроизведение Music Gnom",
+                NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setDescription("Фоновое воспроизведение и управление музыкой");
+            channel.setShowBadge(false);
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private void initMediaSession() {
+        mediaSession = new MediaSession(this, "MusicGnomSession");
+        mediaSession.setFlags(
+            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+        );
+        mediaSession.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPlay() {
+                if (!isPlayingNow) handleNativeTogglePlayPause();
+            }
+
+            @Override
+            public void onPause() {
+                if (isPlayingNow) handleNativeTogglePlayPause();
+            }
+
+            @Override
+            public void onSkipToNext() {
+                handleNativeNext(false);
+            }
+
+            @Override
+            public void onSkipToPrevious() {
+                handleNativePrev();
+            }
+
+            @Override
+            public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
+                if (mediaButtonIntent != null) {
+                    KeyEvent ke = mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+                    if (ke != null && ke.getAction() == KeyEvent.ACTION_DOWN) {
+                        int code = ke.getKeyCode();
+                        if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || code == KeyEvent.KEYCODE_HEADSETHOOK) {
+                            handleNativeTogglePlayPause();
+                            return true;
+                        } else if (code == KeyEvent.KEYCODE_MEDIA_PLAY) {
+                            if (!isPlayingNow) handleNativeTogglePlayPause();
+                            return true;
+                        } else if (code == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                            if (isPlayingNow) handleNativeTogglePlayPause();
+                            return true;
+                        } else if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
+                            handleNativeNext(false);
+                            return true;
+                        } else if (code == KeyEvent.KEYCODE_MEDIA_PREVIOUS) {
+                            handleNativePrev();
+                            return true;
+                        }
+                    }
+                }
+                return super.onMediaButtonEvent(mediaButtonIntent);
+            }
+        });
+        mediaSession.setActive(true);
+    }
+
+    private void applyVolumeRoutingMode() {
+        if (mediaSession == null || audioManager == null) return;
+        try {
+            if (screenIsOff && volumeKeyControlsEnabled && isPlayingNow) {
+                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                VolumeProvider provider = new VolumeProvider(VolumeProvider.VOLUME_CONTROL_RELATIVE, max, cur) {
+                    @Override
+                    public void onAdjustVolume(int direction) {
+                        if (direction == 0) return;
+                        mainHandler.post(() -> handleScreenOffVolumeAdjust(direction));
+                    }
+                };
+                mediaSession.setPlaybackToRemote(provider);
+            } else {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+                mediaSession.setPlaybackToLocal(attrs);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void handleScreenOffVolumeAdjust(int direction) {
+        long now = SystemClock.uptimeMillis();
+
+        // После недавнего переключения трека игнорируем хвост от удержания кнопки
+        if (now - lastSkipActionTime < 950L) {
+            cancelPendingSingleVolumeStep();
+            return;
+        }
+
+        // Одновременное нажатие обеих кнопок громкости (+1 и -1 в окне 280 мс) -> Пауза / Плей
+        if (lastVolDir != 0 && direction == -lastVolDir && (now - lastVolEventTime) <= 280L) {
+            cancelPendingSingleVolumeStep();
+            rapidRepeatCount = 0;
+            volStepsAppliedDuringHold = 0;
+            lastVolDir = 0;
+            lastOppositeEventTime = now;
+            lastSkipActionTime = now;
+            handleNativeTogglePlayPause();
+            return;
+        }
+
+        // Короткая пауза после комбо, чтобы отпускание второй кнопки не сработало отдельно
+        if (now - lastOppositeEventTime < 420L) {
+            return;
+        }
+
+        long dt = now - lastVolEventTime;
+        if (direction == lastVolDir && dt <= 620L) {
+            // При настоящем удержании Android шлёт быстрые автоповторы с интервалом ~50-160 мс
+            if (dt <= 190L) {
+                rapidRepeatCount++;
+            } else {
+                // Обычные повторные нажатия пальцем (200-600 мс) — НЕ считаем за удержание
+                rapidRepeatCount = 0;
+            }
+        } else {
+            holdStartTime = now;
+            rapidRepeatCount = 0;
+            volStepsAppliedDuringHold = 0;
+        }
+
+        lastVolDir = direction;
+        lastVolEventTime = now;
+
+        // Переключаем трек ТОЛЬКО при уверенном удержании (~0.75-0.85 сек с потоком автоповторов)
+        if (rapidRepeatCount >= 4 && (now - holdStartTime) >= 750L) {
+            cancelPendingSingleVolumeStep();
+            // Если первый шаг успел чуть сдвинуть громкость до распознавания удержания — возвращаем её обратно
+            if (volStepsAppliedDuringHold == 1) {
+                adjustSystemMusicVolume(-direction);
+            }
+            rapidRepeatCount = 0;
+            volStepsAppliedDuringHold = 0;
+            lastVolDir = 0;
+            lastSkipActionTime = now;
+            if (direction > 0) {
+                handleNativeNext(false);
+            } else {
+                handleNativePrev();
+            }
+            return;
+        }
+
+        // Одиночное нажатие (или серия обычных нажатий для регулировки громкости)
+        // Если уже идёт быстрый автоповтор удержания — громкость больше не трогаем
+        if (rapidRepeatCount >= 1) {
+            cancelPendingSingleVolumeStep();
+            return;
+        }
+
+        cancelPendingSingleVolumeStep();
+        final int stepDir = direction;
+        pendingSingleStepRunnable = () -> {
+            pendingSingleStepRunnable = null;
+            volStepsAppliedDuringHold++;
+            adjustSystemMusicVolume(stepDir);
+        };
+        mainHandler.postDelayed(pendingSingleStepRunnable, 200L);
+    }
+
+    private void cancelPendingSingleVolumeStep() {
+        if (pendingSingleStepRunnable != null) {
+            mainHandler.removeCallbacks(pendingSingleStepRunnable);
+            pendingSingleStepRunnable = null;
+        }
+    }
+
+    private void adjustSystemMusicVolume(int direction) {
+        if (audioManager == null) return;
+        try {
+            int adj = direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, adj, 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void requestAudioFocus() {
+        if (audioManager == null || hasAudioFocus) return;
+        try {
+            int result;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(false)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build();
+                result = audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                result = audioManager.requestAudioFocus(
+                    focusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+            hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void abandonAudioFocus() {
+        if (audioManager == null || !hasAudioFocus) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusChangeListener);
+            }
+        } catch (Throwable ignored) {
+        }
+        hasAudioFocus = false;
+    }
+
+    private void updateMediaSessionState() {
+        if (mediaSession == null) return;
+        try {
+            MediaMetadata metadata = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
+                .build();
+            mediaSession.setMetadata(metadata);
+
+            long actions = PlaybackState.ACTION_PLAY
+                | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE
+                | PlaybackState.ACTION_SKIP_TO_NEXT
+                | PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+
+            PlaybackState state = new PlaybackState.Builder()
+                .setActions(actions)
+                .setState(
+                    isPlayingNow ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                    currentPositionMs,
+                    isPlayingNow ? currentPlaybackSpeed : 0.0f
+                )
+                .build();
+            mediaSession.setPlaybackState(state);
+            mediaSession.setActive(true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private PendingIntent makeServiceActionIntent(String action, int reqCode) {
+        Intent i = new Intent(this, MediaPlaybackService.class);
+        i.setAction(action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getService(this, reqCode, i, flags);
+    }
+
+    private Notification buildNotification() {
+        Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int contentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            contentFlags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        PendingIntent contentPi = PendingIntent.getActivity(this, 0, openIntent, contentFlags);
+
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? new Notification.Builder(this, CHANNEL_ID)
+            : new Notification.Builder(this);
+
+        int smallIcon = getApplicationInfo().icon != 0
+            ? getApplicationInfo().icon
+            : android.R.drawable.ic_media_play;
+
+        builder.setSmallIcon(smallIcon)
+            .setContentTitle(currentTitle)
+            .setContentText(isPlayingNow ? "Воспроизведение" : "На паузе")
+            .setContentIntent(contentPi)
+            .setOngoing(isPlayingNow)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(
+                new Notification.Action.Builder(
+                    android.R.drawable.ic_media_previous,
+                    "Назад",
+                    makeServiceActionIntent(ACTION_PREV, 1)
+                ).build()
+            )
+            .addAction(
+                new Notification.Action.Builder(
+                    isPlayingNow ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                    isPlayingNow ? "Пауза" : "Играть",
+                    makeServiceActionIntent(ACTION_PLAY_PAUSE, 2)
+                ).build()
+            )
+            .addAction(
+                new Notification.Action.Builder(
+                    android.R.drawable.ic_media_next,
+                    "Далее",
+                    makeServiceActionIntent(ACTION_NEXT, 3)
+                ).build()
+            );
+
+        if (mediaSession != null) {
+            builder.setStyle(
+                new Notification.MediaStyle()
+                    .setMediaSession(mediaSession.getSessionToken())
+                    .setShowActionsInCompactView(0, 1, 2)
+            );
+        }
+
+        return builder.build();
+    }
+
+    private void startInForegroundCompat(Notification notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Throwable ignored) {
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+            } catch (Throwable ignored2) {
+            }
+        }
+    }
+
+    private void updateNotification() {
+        syncWidgetAndSavedTitle();
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(NOTIFICATION_ID, buildNotification());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        boolean isSyncOnly = intent != null && ACTION_SYNC_QUEUE.equals(intent.getAction());
+        boolean fgLaunch = intent != null && intent.getBooleanExtra("isForegroundLaunch", false);
+        if (!isSyncOnly || fgLaunch || isPlayingNow) {
+            startInForegroundCompat(buildNotification());
+        }
+
+        if (intent != null && intent.getAction() != null) {
+            String action = intent.getAction();
+            if (ACTION_PLAY_PAUSE.equals(action)) {
+                handleNativeTogglePlayPause();
+                return START_STICKY;
+            } else if (ACTION_NEXT.equals(action)) {
+                handleNativeNext(false);
+                return START_STICKY;
+            } else if (ACTION_PREV.equals(action)) {
+                handleNativePrev();
+                return START_STICKY;
+            } else if (ACTION_SYNC_QUEUE.equals(action)) {
+                String queueJson = intent.getStringExtra("queueJson");
+                int idx = intent.getIntExtra("activeIndex", -1);
+                repeatMode = intent.getBooleanExtra("repeat", repeatMode);
+                shuffleMode = intent.getBooleanExtra("shuffle", shuffleMode);
+                volumeKeyControlsEnabled = intent.getBooleanExtra("volumeKeyControls", volumeKeyControlsEnabled);
+                updateQueueFromJson(queueJson, idx);
+                if (!queue.isEmpty()) {
+                    // При открытии плеера из виджета WebView сначала присылает индекс 0.
+                    int playingIndex = findQueueIndexById(currentTrackId);
+                    int selectedIndex = findQueueIndexById(intent.getStringExtra("selectedId"));
+                    if (isUsingNativePlayer && playingIndex >= 0 && !intent.getBooleanExtra("selectTrack", false)) {
+                        queueIndex = playingIndex;
+                    } else if (selectedIndex >= 0) {
+                        queueIndex = selectedIndex;
+                    }
+                    QueueItem selected = queue.get(queueIndex);
+                    if (!selected.id.equals(currentTrackId)) {
+                        if (!isPlayingNow && mediaPlayer != null) releaseMediaPlayer();
+                        activePositionMs = currentPositionMs = 0L;
+                        activeDurationMs = currentDurationMs = selected.durationMs;
+                    }
+                    activeQueueIndex = queueIndex;
+                    activeTrackId = currentTrackId = selected.id;
+                    currentTitle = selected.title;
+                    syncWidgetAndSavedTitle();
+                } else if (intent.getBooleanExtra("selectTrack", false) && !isPlayingNow) {
+                    releaseMediaPlayer();
+                    activeTrackId = currentTrackId = "";
+                    currentTitle = "";
+                    activeDurationMs = currentDurationMs = 0L;
+                    activePositionMs = currentPositionMs = 0L;
+                    syncWidgetAndSavedTitle();
+                }
+                applyVolumeRoutingMode();
+                return START_STICKY;
+            } else if (ACTION_PLAY_NATIVE.equals(action)) {
+                String queueJson = intent.getStringExtra("queueJson");
+                int idx = intent.getIntExtra("activeIndex", -1);
+                repeatMode = intent.getBooleanExtra("repeat", repeatMode);
+                shuffleMode = intent.getBooleanExtra("shuffle", shuffleMode);
+                if (queueJson != null && !queueJson.isEmpty()) {
+                    updateQueueFromJson(queueJson, idx);
+                }
+
+                String trackId = intent.getStringExtra("trackId");
+                String path = intent.getStringExtra("path");
+                String contentUri = intent.getStringExtra("contentUri");
+                String t = intent.getStringExtra("title");
+                String a = intent.getStringExtra("artist");
+                if (t != null && !t.isEmpty()) currentTitle = t;
+                if (a != null && !a.isEmpty()) currentArtist = a;
+                long dur = intent.getLongExtra("durationMs", 0L);
+                activeDurationMs = currentDurationMs = dur;
+                long seekMs = intent.getLongExtra("positionMs", 0L);
+                activePositionMs = currentPositionMs = seekMs;
+                volumeKeyControlsEnabled = intent.getBooleanExtra("volumeKeyControls", true);
+                if (intent.hasExtra("playbackRate")) {
+                    stopSpeedRamp();
+                    currentPlaybackSpeed = clampPlaybackSpeed(intent.getFloatExtra("playbackRate", currentPlaybackSpeed));
+                    targetPlaybackSpeed = currentPlaybackSpeed;
+                    activePlaybackSpeed = currentPlaybackSpeed;
+                }
+                int[] playBands = intent.getIntArrayExtra("eqBands");
+                if (playBands != null && playBands.length == 5) {
+                    currentEqBands = playBands;
+                    activeEqBands = playBands.clone();
+                }
+                updateNotification();
+                playNativeTrack(trackId, path, contentUri, seekMs);
+                return START_STICKY;
+            } else if (ACTION_PAUSE_NATIVE.equals(action)) {
+                pausedByTransientFocus = false;
+                pauseNativeInternal(true);
+                applyVolumeRoutingMode();
+                return START_STICKY;
+            } else if (ACTION_SEEK_NATIVE.equals(action)) {
+                long seekMs = intent.getLongExtra("positionMs", 0L);
+                currentPositionMs = Math.max(0L, seekMs);
+                activePositionMs = currentPositionMs;
+                if (mediaPlayer != null) {
+                    try {
+                        mediaPlayer.seekTo((int) currentPositionMs);
+                        applyEffectiveNativeVolume(computeFadeGain(currentPositionMs, currentDurationMs));
+                        startFadeScheduler();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                updateMediaSessionState();
+                MusicWidgetProvider.updateAllWidgets(this);
+                return START_STICKY;
+            } else if (ACTION_SET_EQ.equals(action)) {
+                int[] bands = intent.getIntArrayExtra("bands");
+                if (bands != null && bands.length == 5) {
+                    currentEqBands = bands;
+                    activeEqBands = bands.clone();
+                    applyNativeEqualizer();
+                }
+                return START_STICKY;
+            } else if (ACTION_SET_SPEED.equals(action)) {
+                float speed = intent.getFloatExtra("playbackRate", 1.0f);
+                setTargetPlaybackSpeedSmooth(speed);
+                return START_STICKY;
+            } else if (ACTION_UPDATE_STATE.equals(action)) {
+                boolean playing = intent.getBooleanExtra("isPlaying", false);
+                boolean nativeMode = intent.getBooleanExtra("isNative", false);
+                String t = intent.getStringExtra("title");
+                String a = intent.getStringExtra("artist");
+                if (t != null && !t.isEmpty()) currentTitle = t;
+                if (a != null && !a.isEmpty()) currentArtist = a;
+                currentDurationMs = intent.getLongExtra("durationMs", currentDurationMs);
+                currentPositionMs = intent.getLongExtra("positionMs", currentPositionMs);
+                activeDurationMs = currentDurationMs;
+                activePositionMs = currentPositionMs;
+                repeatMode = intent.getBooleanExtra("repeat", repeatMode);
+                shuffleMode = intent.getBooleanExtra("shuffle", shuffleMode);
+                volumeKeyControlsEnabled = intent.getBooleanExtra("volumeKeyControls", true);
+
+                if (!nativeMode) {
+                    if (isUsingNativePlayer) {
+                        releaseMediaPlayer();
+                    }
+                    isPlayingNow = playing;
+                    if (isPlayingNow) {
+                        requestAudioFocus();
+                    }
+                }
+
+                updateMediaSessionState();
+                applyVolumeRoutingMode();
+                updateNotification();
+            }
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (!isPlayingNow) {
+            stopSelf();
+        }
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (runningInstance == this) {
+            runningInstance = null;
+        }
+        stopSpeedRamp();
+        cancelPendingSingleVolumeStep();
+        releaseMediaPlayer();
+        isPlayingNow = false;
+        MusicWidgetProvider.updateAllWidgets(this);
+        releaseTransitionWakeLock();
+        abandonAudioFocus();
+        try {
+            unregisterReceiver(noisyAndScreenReceiver);
+        } catch (Throwable ignored) {
+        }
+        if (mediaSession != null) {
+            try {
+                mediaSession.setActive(false);
+                mediaSession.release();
+            } catch (Throwable ignored) {
+            }
+            mediaSession = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

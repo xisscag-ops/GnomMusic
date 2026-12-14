@@ -1,0 +1,96 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_green"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="12dp">
+
+    <include layout="@layout/widget_vinyl"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.36"
+        android:layout_marginVertical="8dp" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.64"
+        android:layout_marginStart="10dp"
+        android:paddingVertical="10dp"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/widget_info_area"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingHorizontal="3dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <ImageView
+                    android:id="@+id/widget_wave"
+                    android:layout_width="18dp"
+                    android:layout_height="16dp"
+                    android:layout_marginEnd="6dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_widget_wave" />
+                <TextView
+                    android:id="@+id/widget_track_status"
+                    style="@style/WidgetStatus"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:letterSpacing="0.08"
+                    android:textAllCaps="true"
+                    android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/widget_duration"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="#D8D8CF"
+                    android:textSize="12sp"
+                    android:includeFontPadding="false" />
+            </LinearLayout>
+            <TextView
+                android:id="@+id/widget_track_title"
+                style="@style/WidgetTitle"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="14sp"
+                android:autoSizeMaxTextSize="21sp"
+                android:autoSizeStepGranularity="1sp"
+                android:maxLines="2"
+                android:textSize="20sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+            <ImageButton
+                android:id="@+id/widget_btn_prev"
+                style="@style/WidgetStep"
+                android:contentDescription="@string/widget_prev"
+                android:src="@drawable/ic_widget_prev" />
+            <ImageButton
+                android:id="@+id/widget_btn_play"
+                style="@style/WidgetPlay"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="6dp" />
+            <ImageButton
+                android:id="@+id/widget_btn_next"
+                style="@style/WidgetStep"
+                android:contentDescription="@string/widget_next"
+                android:src="@drawable/ic_widget_next" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

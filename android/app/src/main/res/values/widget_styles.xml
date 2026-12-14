@@ -1,0 +1,36 @@
+<resources>
+    <style name="WidgetStep">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:background">@drawable/widget_pill_bg</item>
+    </style>
+    <style name="WidgetStep.Compact">
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+    </style>
+    <style name="WidgetPlay" parent="WidgetStep">
+        <item name="android:background">@drawable/widget_btn_play_green</item>
+        <item name="android:contentDescription">@string/widget_play</item>
+        <item name="android:src">@drawable/ic_widget_play</item>
+    </style>
+    <style name="WidgetTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:text">@string/app_name</item>
+        <item name="android:textColor">#FFFEF9</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="WidgetStatus">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:text">@string/widget_paused</item>
+        <item name="android:textColor">@color/widget_green</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+</resources>

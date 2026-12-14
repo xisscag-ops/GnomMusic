@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Music Gnom</string>
+    <string name="title_activity_main">Music Gnom</string>
+    <string name="package_name">com.musicgnom.app</string>
+    <string name="custom_url_scheme">com.musicgnom.app</string>
+    <string name="widget_description">Управление музыкой и прогресс трека. Уменьшите высоту для компактного вида.</string>
+    <string name="widget_open">Открыть Music Gnom</string>
+    <string name="widget_empty">Выбрать музыку</string>
+    <string name="widget_playing">Играет</string>
+    <string name="widget_paused">На паузе</string>
+    <string name="widget_play">Воспроизвести</string>
+    <string name="widget_pause">Пауза</string>
+    <string name="widget_prev">Предыдущий трек</string>
+    <string name="widget_next">Следующий трек</string>
+</resources>
