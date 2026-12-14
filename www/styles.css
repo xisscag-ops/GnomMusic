@@ -391,25 +391,31 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
   pointer-events: none;
-  transition: opacity 0.25s ease;
 }
 
 .track-cover.is-vinyl .cover-art {
   opacity: 0 !important;
 }
 
-.track-cover.is-vinyl .cover-vinyl-wrap {
-  opacity: 1;
+.app:not(.no-covers) .track-cover:not(.is-vinyl) :is(.vinyl-disc-wrap, .vinyl-tonearm, .vinyl-tonearm-base) {
+  display: none;
+}
+
+.app:not(.no-covers) .track-cover:not(.is-vinyl) .vinyl-stage {
+  width: 100%;
+}
+
+.app:not(.no-covers) .track-cover:not(.is-vinyl) .speed-control {
+  left: auto;
+  right: 0;
+  top: 20%;
+  bottom: 14%;
+  transform: none;
 }
 
 .app.no-covers .cover-art {
   opacity: 0 !important;
-}
-
-.app.no-covers .cover-vinyl-wrap {
-  opacity: 1;
 }
 
 .app.no-covers .playlist-thumb-art,
@@ -1065,7 +1071,7 @@ body.is-bg .vinyl-tonearm {
   transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
 }
 
-.playlists-create-btn {
+.playlists-add-btn {
   flex: 0 0 auto;
   width: clamp(26px, 3.4dvh, 30px);
   height: clamp(22px, 3dvh, 26px);
@@ -1081,13 +1087,13 @@ body.is-bg .vinyl-tonearm {
   transition: transform 0.12s ease, background-color 0.16s ease, color 0.16s ease;
 }
 
-.playlists-create-btn:active {
+.playlists-add-btn:active {
   transform: scale(0.9);
   background: var(--accent-neon);
   color: var(--pill-dark);
 }
 
-.playlists-create-btn svg {
+.playlists-add-btn svg {
   width: 15px;
   height: 15px;
 }
@@ -1096,27 +1102,10 @@ body.is-bg .vinyl-tonearm {
   transform: scale(0.98);
 }
 
-.playlists-pill.is-add-mode {
+.playlists-add-btn[aria-pressed="true"] {
   background: var(--accent-neon);
   color: var(--pill-dark);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-.playlists-pill.is-status-added {
-  background: var(--status-added-bg);
-  color: var(--accent-neon);
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  box-shadow: inset 0 0 0 1.5px var(--accent-neon);
-}
-
-.playlists-pill.is-status-removed {
-  background: #2c2414;
-  color: #f4d37e;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  box-shadow: inset 0 0 0 1.5px #d7be52;
+  transform: rotate(45deg);
 }
 
 .playlists-strip {
@@ -1163,7 +1152,8 @@ body.is-bg .vinyl-tonearm {
 }
 
 .playlists-dock.is-add-mode .playlist-item {
-  animation: pulseAddCard 1.4s ease-in-out infinite;
+  outline: 1px dashed var(--text-soft);
+  outline-offset: -2px;
 }
 
 .playlists-dock.is-add-mode .playlist-item.has-track {
@@ -1171,10 +1161,6 @@ body.is-bg .vinyl-tonearm {
   outline-offset: -2px;
 }
 
-@keyframes pulseAddCard {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(0.97); }
-}
 
 /* Контейнер названия плейлиста + бегущая строка для длинных названий */
 .playlist-name {

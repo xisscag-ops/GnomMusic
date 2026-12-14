@@ -696,7 +696,7 @@
     searchResultsMeta: document.getElementById('searchResultsMeta'),
     searchResultsList: document.getElementById('searchResultsList'),
     btnEq: document.getElementById('btnEq'),
-    btnAdd: document.getElementById('btnAdd'),
+    btnCreatePlaylist: document.getElementById('btnCreatePlaylist'),
     btnSettings: document.getElementById('btnSettings'),
     modalPlaylist: document.getElementById('modalPlaylist'),
     playlistModalCover: document.getElementById('playlistModalCover'),
@@ -731,6 +731,7 @@
     btnScanMp3Now: document.getElementById('btnScanMp3Now'),
     btnPullAllPhoneMp3: document.getElementById('btnPullAllPhoneMp3'),
     mp3QuickInput: document.getElementById('mp3QuickInput'),
+    toggleOnlineCovers: document.getElementById('toggleOnlineCovers'),
     toggleNoCovers: document.getElementById('toggleNoCovers'),
     toggleAutoPlay: document.getElementById('toggleAutoPlay'),
     toggleSoftSnap: document.getElementById('toggleSoftSnap'),
@@ -2300,6 +2301,87 @@
     el.feedList.insertBefore(fragment, el.feedLoader);
   }
 
+  // Согласие на сетевой поиск относится только к этому устройству.
+  const coverPreference = 'music_gnom_online_covers';
+  let onlineCovers = false;
+  try { onlineCovers = localStorage.getItem(coverPreference) === 'on'; } catch (_) {}
+  const coverCache = new Map();
+  let coverTimer = null;
+  let coverRequest = null;
+
+  function coverKey(title) {
+    return normalizeSearchText(title).split(/[\\/]/).pop()
+      .replace(/\.(mp3|wav|flac|m4a|ogg|aac)$/i, '')
+      .replace(/^\d{1,3}[._ -]+(?=\D)/, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 140);
+  }
+
+  function trackArtwork(track) {
+    if (track.art) return track.art;
+    if (!onlineCovers || state.noCovers) return '';
+    return coverCache.get(coverKey(track.title))?.art || '';
+  }
+
+  async function findCover(key, signal) {
+    const url = 'https://api.deezer.com/search?q=' + encodeURIComponent(key) + '&limit=5';
+    const http = window.Capacitor?.Plugins?.CapacitorHttp;
+    let results;
+    if (http?.get) {
+      const response = await http.get({ url, connectTimeout: 5000, readTimeout: 6000 });
+      if (response.status !== 200) throw new Error('Search unavailable');
+      results = response.data;
+    } else {
+      const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+      if (!response.ok) throw new Error('Search unavailable');
+      results = await response.json();
+    }
+    if (signal.aborted || !Array.isArray(results?.data)) return '';
+    const words = new Set(key.split(' '));
+    for (const item of results.data) {
+      const title = coverKey(item.title_short || item.title);
+      const candidate = new Set((coverKey(item.artist?.name) + ' ' + title).split(' '));
+      const matches = [...words].filter(word => candidate.has(word)).length;
+      if (!title || !title.split(' ').every(word => words.has(word)) || matches < words.size * 0.7) continue;
+      const src = item.album?.cover_big;
+      if (!/^https:\/\/[\w-]+\.dzcdn\.net\/images\/cover\/[a-f0-9]+\/[\w.-]+\.jpg$/i.test(src)) continue;
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = src;
+      await img.decode();
+      return 'url("' + src + '")';
+    }
+    return '';
+  }
+
+  function scheduleCoverSearch() {
+    const track = getCurrentTrack();
+    const key = onlineCovers && !state.noCovers && !document.hidden && track && !track.art
+      ? coverKey(track.title) : '';
+    if (coverRequest?.key === key) return;
+    clearTimeout(coverTimer);
+    coverRequest?.controller.abort();
+    coverRequest = null;
+    const cached = coverCache.get(key);
+    if (!key || cached?.art || cached?.retryAfter > Date.now()) return;
+
+    const controller = new AbortController();
+    coverRequest = { key, controller };
+    // Не отправляем запросы при быстром пролистывании ленты.
+    coverTimer = setTimeout(async () => {
+      let art = '';
+      try {
+        art = await findCover(key, controller.signal);
+      } catch (_) {
+        // При отсутствии сети или ошибке картинки остаётся пластинка.
+      }
+      if (controller.signal.aborted) return;
+      coverRequest = null;
+      if (coverCache.size >= 300) coverCache.delete(coverCache.keys().next().value);
+      coverCache.set(key, { art, retryAfter: Date.now() + 60000 });
+      if (art) renderFeedViewport(true);
+    }, 550);
+  }
+
   function bindSlotToTrack(slot, track, index) {
     const trackChanged = slot.trackId !== track.id;
     slot.trackIndex = index;
@@ -2316,13 +2398,13 @@
       slot.titleValue = track.title;
     }
 
-    const wantVinyl = !track.art;
+    const nextArt = trackArtwork(track);
+    const wantVinyl = !nextArt;
     if (slot.isVinyl !== wantVinyl) {
       slot.cover.classList.toggle('is-vinyl', wantVinyl);
       slot.isVinyl = wantVinyl;
     }
 
-    const nextArt = track.art || '';
     if (slot.artValue !== nextArt) {
       slot.art.style.backgroundImage = nextArt;
       slot.artValue = nextArt;
@@ -2548,6 +2630,7 @@
     }
 
     track.title = newTitle;
+    scheduleCoverSearch();
     const persistKey = track.importKey || track.id;
     state.renamedTitles[persistKey] = newTitle;
     saveRenamedTitles();
@@ -3507,6 +3590,7 @@
   }
 
   function renderStationaryControls() {
+    scheduleCoverSearch();
     el.btnPlayPause.classList.toggle('is-playing', state.isPlaying);
     el.btnRepeat.classList.toggle('is-active', state.repeat);
     el.btnRepeat.setAttribute('aria-pressed', String(state.repeat));
@@ -3591,37 +3675,18 @@
   // ==========================================================================
   // Playlists: «likes», «downloads», Custom Playlists + Marquee Long Names
   // ==========================================================================
-  let pillStatusTimer = null;
-  function resetPlaylistPill() {
-    clearTimeout(pillStatusTimer);
-    pillStatusTimer = null;
-    el.btnAddToPlaylist.classList.remove('is-status-added', 'is-status-removed');
-    el.btnAddToPlaylist.classList.toggle('is-add-mode', state.addMode);
-    el.btnAddToPlaylist.setAttribute('aria-pressed', String(state.addMode));
-    el.playlistsDock.classList.toggle('is-add-mode', state.addMode);
-    el.btnAddToPlaylist.textContent = state.addMode
-      ? 'выберите плейлист'
-      : 'добавить в плейлист';
+  function setAddMode(active) {
+    state.addMode = active;
+    el.playlistsDock.classList.toggle('is-add-mode', active);
+    el.btnAddToPlaylist.setAttribute('aria-pressed', String(active));
+    const label = active ? 'Отменить выбор плейлиста' : 'Добавить трек в плейлист';
+    el.btnAddToPlaylist.title = label;
+    el.btnAddToPlaylist.setAttribute('aria-label', label);
   }
 
   function showPlaylistButtonStatus(type, playlistName) {
-    clearTimeout(pillStatusTimer);
-    state.addMode = false;
-    el.playlistsDock.classList.remove('is-add-mode');
-    el.btnAddToPlaylist.classList.remove('is-add-mode', 'is-status-added', 'is-status-removed');
-    el.btnAddToPlaylist.setAttribute('aria-pressed', 'false');
-
-    if (type === 'added') {
-      el.btnAddToPlaylist.textContent = `добавлено в «${playlistName}»`;
-      el.btnAddToPlaylist.classList.add('is-status-added');
-    } else {
-      el.btnAddToPlaylist.textContent = `убрано из «${playlistName}»`;
-      el.btnAddToPlaylist.classList.add('is-status-removed');
-    }
-
-    pillStatusTimer = setTimeout(() => {
-      resetPlaylistPill();
-    }, 2200);
+    setAddMode(false);
+    showToast((type === 'added' ? 'Добавлено в «' : 'Убрано из «') + playlistName + '»');
   }
 
   el.btnAddToPlaylist.addEventListener('click', () => {
@@ -3630,11 +3695,11 @@
       return;
     }
     if (!playlists.length) {
-      showToast('Сначала создайте плейлист через «+»');
+      showToast('Сначала создайте плейлист');
       return;
     }
-    state.addMode = !state.addMode;
-    resetPlaylistPill();
+    setAddMode(!state.addMode);
+    if (state.addMode) showToast('Выберите плейлист');
     renderPlaylists();
   });
 
@@ -3771,10 +3836,10 @@
 
         const thumb = document.createElement('span');
         thumb.className = 'playlist-track-thumb';
-        if (track.art) {
+        if (trackArtwork(track)) {
           const thumbArt = document.createElement('span');
           thumbArt.className = 'playlist-track-thumb-art';
-          thumbArt.style.backgroundImage = track.art;
+          thumbArt.style.backgroundImage = trackArtwork(track);
           thumb.appendChild(thumbArt);
         } else {
           thumb.innerHTML = MINI_VINYL_SVG;
@@ -4241,7 +4306,7 @@
 
   function flushNativeVolume(val) {
     const nativeVol = getNativeVolumePlugin();
-    if (!state.usingSystemVolume || !nativeVol) return;
+    if (!state.usingSystemVolume || !nativeVol || document.hidden) return;
     const rounded = Math.max(0, Math.min(100, Math.round(val)));
     const now = performance.now();
     if (rounded === lastNativeVolSent && now - lastNativeSendTime < 90) return;
@@ -4262,7 +4327,7 @@
       volMotion.nativeSyncTimer = setTimeout(() => {
         volMotion.nativeSyncTimer = null;
         if (state.usingSystemVolume) {
-          flushNativeVolume(volMotion.visual);
+          flushNativeVolume(volMotion.target);
         }
       }, 65);
     }
@@ -4275,7 +4340,7 @@
     const dt = Math.min(34, Math.max(1, now - volMotion.lastFrameTime));
     volMotion.lastFrameTime = now;
 
-    // Плавное отставание (~95–115 мс): ползунок и звук нарастают мягко без резких рывков
+    // На Android анимация меняет только положение ползунка.
     const tauMs = volDragging ? 115 : 135;
     const alpha = 1 - Math.exp(-dt / tauMs);
     volMotion.visual += (volMotion.target - volMotion.visual) * alpha;
@@ -4295,9 +4360,6 @@
       if (masterGain && audioCtx) {
         masterGain.gain.setTargetAtTime(gainValue, audioCtx.currentTime, 0.04);
       }
-    } else {
-      applyInternalAudioGain();
-      scheduleNativeVolumeStep(volMotion.visual);
     }
 
     if (Math.abs(volMotion.target - volMotion.visual) >= 0.08) {
@@ -4305,9 +4367,6 @@
     } else {
       volMotion.rafId = null;
       volMotion.lastFrameTime = 0;
-      if (state.usingSystemVolume) {
-        flushNativeVolume(volMotion.target);
-      }
     }
   }
 
@@ -4330,61 +4389,55 @@
     el.volumeTrack.setAttribute('aria-valuenow', String(displayVal));
   }
 
-  function applyVolume(newVol, fromUserInput = true) {
-    const clampedTarget = Math.max(0, Math.min(100, Math.round(newVol)));
-    state.volume = clampedTarget;
-    volMotion.target = clampedTarget;
-
-    if (!fromUserInput) {
-      volMotion.visual = clampedTarget;
-      volMotion.lastSentTarget = clampedTarget;
-      renderVolumeUI(true);
-      applyInternalAudioGain();
-      return;
-    }
-
+  let volumeRevision = 0;
+  function applyVolume(newVol) {
+    volumeRevision++;
+    state.volume = Math.max(0, Math.min(100, Math.round(newVol)));
+    volMotion.target = state.volume;
+    // Только жест пользователя может менять системную громкость.
+    if (state.usingSystemVolume) scheduleNativeVolumeStep(state.volume);
     startVolumeGlideIfNeeded();
   }
 
-  async function initSystemVolumeBridge() {
+  function cancelVolumeMotion() {
+    volumeRevision++;
+    clearTimeout(volMotion.nativeSyncTimer);
+    volMotion.nativeSyncTimer = null;
+    cancelAnimationFrame(volMotion.rafId);
+    volMotion.rafId = null;
+    volMotion.lastFrameTime = 0;
+  }
+
+  function displaySystemVolume(data) {
+    if (!Number.isFinite(data?.volume)) return;
+    cancelVolumeMotion();
+    state.usingSystemVolume = true;
+    lastNativeVolSent = state.volume = Math.max(0, Math.min(100, Math.round(data.volume)));
+    applyInternalAudioGain();
+    renderVolumeUI(true);
+  }
+
+  async function readSystemVolume() {
     const nativeVol = getNativeVolumePlugin();
-    if (!nativeVol || typeof nativeVol.getVolume !== 'function') {
-      state.usingSystemVolume = false;
-      renderVolumeUI(true);
-      return;
-    }
-
+    if (!nativeVol?.getVolume) return;
+    const revision = ++volumeRevision;
     try {
-      const res = await nativeVol.getVolume();
-      if (res && typeof res.volume === 'number') {
-        state.usingSystemVolume = true;
-        const sysVol = Math.max(0, Math.min(100, Math.round(res.volume)));
-        state.volume = sysVol;
-        volMotion.target = sysVol;
-        volMotion.visual = sysVol;
-        lastNativeVolSent = sysVol;
-        volMotion.lastSentTarget = sysVol;
-        applyInternalAudioGain();
-        renderVolumeUI(true);
-      }
-
-      if (typeof nativeVol.addListener === 'function') {
-        nativeVol.addListener('volumeChange', (data) => {
-          if (volDragging || performance.now() < ignoreExternalVolUntil) return;
-          if (data && typeof data.volume === 'number') {
-            const sysVol = Math.max(0, Math.min(100, Math.round(data.volume)));
-            state.volume = sysVol;
-            lastNativeVolSent = sysVol;
-            volMotion.lastSentTarget = sysVol;
-            volMotion.target = sysVol;
-            startVolumeGlideIfNeeded();
-          }
-        });
-      }
+      const data = await nativeVol.getVolume();
+      if (revision === volumeRevision && !volDragging && !document.hidden) displaySystemVolume(data);
     } catch (_) {
-      state.usingSystemVolume = false;
       renderVolumeUI(true);
     }
+  }
+
+  function initSystemVolumeBridge() {
+    const nativeVol = getNativeVolumePlugin();
+    if (!nativeVol?.getVolume) return;
+    el.volumeValue.textContent = '–';
+    el.volumeThumb.style.visibility = 'hidden';
+    nativeVol.addListener?.('volumeChange', (data) => {
+      if (!volDragging && performance.now() >= ignoreExternalVolUntil) displaySystemVolume(data);
+    });
+    readSystemVolume().finally(() => { el.volumeThumb.style.visibility = ''; });
   }
 
   for (let i = 0; i < 15; i++) {
@@ -4398,7 +4451,7 @@
     const usable = Math.max(1, rect.height - VOL_THUMB_RADIUS * 2);
     const offsetY = clientY - (rect.top + VOL_THUMB_RADIUS);
     const ratio = 1 - Math.min(1, Math.max(0, offsetY / usable));
-    applyVolume(ratio * 100, true);
+    applyVolume(ratio * 100);
   }
 
   function setVolumeActiveGlow(active) {
@@ -4415,6 +4468,7 @@
     if (volDragging) volumeFromPointer(e.clientY);
   });
   el.volumeTrack.addEventListener('pointerup', () => {
+    if (!volDragging) return;
     volDragging = false;
     setVolumeActiveGlow(false);
     ignoreExternalVolUntil = performance.now() + 260;
@@ -4430,7 +4484,7 @@
     'wheel',
     (e) => {
       e.preventDefault();
-      applyVolume(state.volume + (e.deltaY < 0 ? 5 : -5), true);
+      applyVolume(state.volume + (e.deltaY < 0 ? 5 : -5));
     },
     { passive: false }
   );
@@ -4548,10 +4602,10 @@
 
       const thumb = document.createElement('span');
       thumb.className = 'playlist-track-thumb';
-      if (track.art) {
+      if (trackArtwork(track)) {
         const thumbArt = document.createElement('span');
         thumbArt.className = 'playlist-track-thumb-art';
-        thumbArt.style.backgroundImage = track.art;
+        thumbArt.style.backgroundImage = trackArtwork(track);
         thumb.appendChild(thumbArt);
       } else {
         thumb.innerHTML = MINI_VINYL_SVG;
@@ -4626,6 +4680,7 @@
   }
 
   function openCreatePlaylist() {
+    setAddMode(false);
     draftTrack = getCurrentTrack();
     el.includeTrackRow.hidden = !draftTrack;
     el.includeTrackTitle.textContent = draftTrack ? draftTrack.title : '';
@@ -4659,7 +4714,7 @@
     }
   });
 
-  el.btnAdd.addEventListener('click', openCreatePlaylist);
+  el.btnCreatePlaylist.addEventListener('click', openCreatePlaylist);
   el.btnSettings.addEventListener('click', () => {
     updateAutoImportStatusUI();
     updateBackupStatusTextUI();
@@ -4893,10 +4948,23 @@
     pullAllPhoneMp3s({ closeModalOnSuccess: false });
   });
 
-  el.toggleNoCovers.addEventListener('change', () => {
-    state.noCovers = el.toggleNoCovers.checked;
-    el.app.classList.toggle('no-covers', state.noCovers);
+  function changeCoverMode(online, vinyl) {
+    onlineCovers = online;
+    state.noCovers = vinyl;
+    try { localStorage.setItem(coverPreference, online ? 'on' : 'off'); } catch (_) {}
+    if (!online) coverCache.clear();
+    syncSettingsCheckboxesUI();
     saveSettings();
+    scheduleCoverSearch();
+    renderFeedViewport(true);
+  }
+
+  el.toggleOnlineCovers.addEventListener('change', () => {
+    changeCoverMode(el.toggleOnlineCovers.checked, false);
+  });
+
+  el.toggleNoCovers.addEventListener('change', () => {
+    changeCoverMode(false, el.toggleNoCovers.checked);
   });
 
   el.toggleAutoPlay.addEventListener('change', () => {
@@ -4984,6 +5052,7 @@
 
   function syncSettingsCheckboxesUI() {
     el.toggleAutoImportMp3.checked = state.autoImportMp3;
+    el.toggleOnlineCovers.checked = onlineCovers && !state.noCovers;
     el.toggleNoCovers.checked = state.noCovers;
     el.toggleAutoPlay.checked = state.autoPlayOnScroll;
     el.toggleSoftSnap.checked = state.softSnap;
@@ -5261,9 +5330,17 @@
     const isBg = document.hidden;
     document.body.classList.toggle('is-bg', isBg);
     if (isBg) {
+      scheduleCoverSearch();
+      if (getNativeVolumePlugin()) {
+        cancelVolumeMotion();
+        volDragging = false;
+        ignoreExternalVolUntil = 0;
+        setVolumeActiveGlow(false);
+      }
       if (el.app) el.app.classList.add('no-tonearm-anim');
       flushNativeLibrarySave();
     } else {
+      readSystemVolume();
       // При возврате в приложение не проигрываем заново анимацию поворота иглы
       suppressTonearmAnim(280);
       syncUiFromNativeService(true);
