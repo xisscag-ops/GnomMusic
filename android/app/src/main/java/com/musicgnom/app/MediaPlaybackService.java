@@ -132,16 +132,17 @@ public class MediaPlaybackService extends Service {
     private final Runnable progressTicker = new Runnable() {
         @Override
         public void run() {
-            if (isUsingNativePlayer && mediaPlayer != null && isPlayingNow) {
+            if (!screenIsOff && isUsingNativePlayer && mediaPlayer != null && isPlayingNow) {
                 try {
                     if (mediaPlayer.isPlaying()) {
                         currentPositionMs = mediaPlayer.getCurrentPosition();
-                        int dur = mediaPlayer.getDuration();
-                        if (dur > 0) currentDurationMs = dur;
+                        if (currentDurationMs <= 0) currentDurationMs = mediaPlayer.getDuration();
                         activePositionMs = currentPositionMs;
                         activeDurationMs = currentDurationMs;
                         if (!screenIsOff) {
-                            BackgroundMediaPlugin.dispatchProgress(currentPositionMs, currentDurationMs, true);
+                            if (BackgroundMediaPlugin.isVisible()) {
+                                BackgroundMediaPlugin.dispatchProgress(currentPositionMs, currentDurationMs, true);
+                            }
                             long now = SystemClock.elapsedRealtime();
                             if (now - lastWidgetRefresh >= 5000L) {
                                 lastWidgetRefresh = now;
@@ -151,7 +152,7 @@ public class MediaPlaybackService extends Service {
                     }
                 } catch (Throwable ignored) {
                 }
-                mainHandler.postDelayed(this, screenIsOff ? 2500L : 450L);
+                mainHandler.postDelayed(this, BackgroundMediaPlugin.isVisible() ? 450L : 5000L);
             }
         }
     };
@@ -308,9 +309,11 @@ public class MediaPlaybackService extends Service {
                 }
             } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
                 screenIsOff = true;
+                stopProgressTicker();
                 applyVolumeRoutingMode();
             } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
                 screenIsOff = false;
+                startProgressTicker();
                 applyVolumeRoutingMode();
                 if (isUsingNativePlayer && mediaPlayer != null) {
                     try {
@@ -695,9 +698,14 @@ public class MediaPlaybackService extends Service {
         return false;
     }
 
+    static void resumeProgress() {
+        MediaPlaybackService service = runningInstance;
+        if (service != null) service.mainHandler.post(service::startProgressTicker);
+    }
+
     private void startProgressTicker() {
         mainHandler.removeCallbacks(progressTicker);
-        if (isUsingNativePlayer && isPlayingNow) {
+        if (!screenIsOff && isUsingNativePlayer && isPlayingNow) {
             mainHandler.postDelayed(progressTicker, 250L);
         }
     }

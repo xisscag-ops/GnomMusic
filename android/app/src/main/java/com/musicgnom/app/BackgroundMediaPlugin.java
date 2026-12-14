@@ -18,6 +18,24 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "BackgroundMedia")
 public class BackgroundMediaPlugin extends Plugin {
     private static volatile BackgroundMediaPlugin activeInstance;
+    private static volatile boolean visible;
+
+    static boolean isVisible() {
+        return visible && activeInstance != null;
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        visible = true;
+        MediaPlaybackService.resumeProgress();
+    }
+
+    @Override
+    protected void handleOnPause() {
+        visible = false;
+        super.handleOnPause();
+    }
 
     @Override
     public void load() {

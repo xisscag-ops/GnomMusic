@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SystemVolumePlugin.class);
         registerPlugin(LocalMediaScannerPlugin.class);
+        registerPlugin(CoverArtPlugin.class);
         registerPlugin(BackgroundMediaPlugin.class);
         registerPlugin(LibraryStoragePlugin.class);
         super.onCreate(savedInstanceState);

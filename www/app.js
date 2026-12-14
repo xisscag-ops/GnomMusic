@@ -206,7 +206,6 @@
     noCovers: false,
     autoPlayOnScroll: true,
     softSnap: true,
-    showSwipeHint: true,
     volumeKeyControls: true,
     selectedPlaylistId: null,
     openedPlaylistId: null,
@@ -338,14 +337,14 @@
   // ==========================================================================
   let nativeSaveTimer = null;
 
-  function collectPlaylistTrackKeys(pl) {
+  function collectPlaylistTrackKeys(pl, byId, loadedKeys) {
     const orderedKeys = [];
     const seen = new Set();
 
     // 1. Все уже загруженные треки плейлиста
     if (Array.isArray(pl.trackIds)) {
       pl.trackIds.forEach((id) => {
-        const t = tracks.find((item) => item.id === id);
+        const t = byId.get(id);
         if (!t) return;
         const key = t.importKey || t.id;
         if (key && !seen.has(key)) {
@@ -359,7 +358,7 @@
     if (Array.isArray(pl.pendingTrackKeys)) {
       pl.pendingTrackKeys.forEach((key) => {
         if (!key || seen.has(key) || state.deletedMp3Keys.has(key)) return;
-        const alreadyLoaded = tracks.some((t) => (t.importKey || t.id) === key);
+        const alreadyLoaded = loadedKeys.has(key);
         if (!alreadyLoaded) {
           seen.add(key);
           orderedKeys.push(key);
@@ -397,11 +396,13 @@
       });
     }
 
+    const byId = new Map(tracks.map(t => [t.id, t]));
+    const loadedKeys = new Set(tracks.map(t => t.importKey || t.id));
     const savedPlaylists = playlists.map((pl) => ({
       id: pl.id,
       name: pl.name,
       customArt: pl.customArt || null,
-      trackKeys: collectPlaylistTrackKeys(pl),
+      trackKeys: collectPlaylistTrackKeys(pl, byId, loadedKeys),
     }));
 
     return {
@@ -419,7 +420,6 @@
         noCovers: state.noCovers,
         autoPlayOnScroll: state.autoPlayOnScroll,
         softSnap: state.softSnap,
-        showSwipeHint: state.showSwipeHint,
         volumeKeyControls: state.volumeKeyControls,
         shuffle: state.shuffle,
         playbackRate: state.playbackRate,
@@ -465,7 +465,7 @@
         if (nativeSaveTimer !== null) clearTimeout(nativeSaveTimer);
         nativeSaveTimer = setTimeout(() => {
           nativeSaveTimer = null;
-          flushNativeLibrarySave();
+          flushNativeLibrarySave(json);
         }, 250);
       }
       updateBackupStatusTextUI();
@@ -503,7 +503,6 @@
     if (typeof saved.noCovers === 'boolean') state.noCovers = saved.noCovers;
     if (typeof saved.autoPlayOnScroll === 'boolean') state.autoPlayOnScroll = saved.autoPlayOnScroll;
     if (typeof saved.softSnap === 'boolean') state.softSnap = saved.softSnap;
-    if (typeof saved.showSwipeHint === 'boolean') state.showSwipeHint = saved.showSwipeHint;
     if (typeof saved.volumeKeyControls === 'boolean') state.volumeKeyControls = saved.volumeKeyControls;
     if (typeof saved.shuffle === 'boolean') state.shuffle = saved.shuffle;
     if (typeof saved.playbackRate === 'number' && Number.isFinite(saved.playbackRate)) {
@@ -670,7 +669,6 @@
     feedLoaderText: document.getElementById('feedLoaderText'),
     btnFeedResetPlaylist: document.getElementById('btnFeedResetPlaylist'),
     feedCardTemplate: document.getElementById('feedCardTemplate'),
-    swipeHint: document.getElementById('swipeHint'),
     controlsDock: document.getElementById('controlsDock'),
     timeCurrent: document.getElementById('timeCurrent'),
     timeDuration: document.getElementById('timeDuration'),
@@ -735,7 +733,6 @@
     toggleNoCovers: document.getElementById('toggleNoCovers'),
     toggleAutoPlay: document.getElementById('toggleAutoPlay'),
     toggleSoftSnap: document.getElementById('toggleSoftSnap'),
-    toggleSwipeHint: document.getElementById('toggleSwipeHint'),
     toggleVolumeKeyControls: document.getElementById('toggleVolumeKeyControls'),
     modalPlaylistEdit: document.getElementById('modalPlaylistEdit'),
     playlistEditCover: document.getElementById('playlistEditCover'),
@@ -797,15 +794,11 @@
     toastTimer = setTimeout(() => el.toast.classList.remove('is-visible'), 2200);
   }
 
-  function fadeSwipeHint() {
-    if (el.swipeHint) el.swipeHint.classList.add('is-faded');
-  }
-  setTimeout(fadeSwipeHint, 3800);
-
   function getPlaylistTracks(pl) {
     if (!pl) return [];
+    const byId = new Map(tracks.map(t => [t.id, t]));
     return pl.trackIds
-      .map((id) => tracks.find((t) => t.id === id))
+      .map(id => byId.get(id))
       .filter(Boolean);
   }
 
@@ -951,6 +944,7 @@
     });
 
     if (addedCount > 0) {
+      queueMicrotask(() => coverQueue.sync());
       if (hadNoTracks || state.selectedPlaylistId === null || state.selectedPlaylistId === DOWNLOADS_PLAYLIST_ID) {
         const keepCurrentId = getCurrentTrack() ? getCurrentTrack().id : null;
         rebuildFeed({
@@ -2305,81 +2299,21 @@
   const coverPreference = 'music_gnom_online_covers';
   let onlineCovers = false;
   try { onlineCovers = localStorage.getItem(coverPreference) === 'on'; } catch (_) {}
-  const coverCache = new Map();
-  let coverTimer = null;
-  let coverRequest = null;
-
-  function coverKey(title) {
-    return normalizeSearchText(title).split(/[\\/]/).pop()
-      .replace(/\.(mp3|wav|flac|m4a|ogg|aac)$/i, '')
-      .replace(/^\d{1,3}[._ -]+(?=\D)/, '')
-      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 140);
-  }
+  const coverQueue = createCoverQueue({
+    enabled: () => onlineCovers && !state.noCovers,
+    current: getCurrentTrack,
+    library: () => tracks,
+    status: document.getElementById('coverStatus'),
+    changed: (track) => {
+      if (document.hidden) return;
+      if (!track || feedPool.some(slot => slot.visible && slot.trackId === track.id)) {
+        renderFeedViewport(true);
+      }
+    },
+  });
 
   function trackArtwork(track) {
-    if (track.art) return track.art;
-    if (!onlineCovers || state.noCovers) return '';
-    return coverCache.get(coverKey(track.title))?.art || '';
-  }
-
-  async function findCover(key, signal) {
-    const url = 'https://api.deezer.com/search?q=' + encodeURIComponent(key) + '&limit=5';
-    const http = window.Capacitor?.Plugins?.CapacitorHttp;
-    let results;
-    if (http?.get) {
-      const response = await http.get({ url, connectTimeout: 5000, readTimeout: 6000 });
-      if (response.status !== 200) throw new Error('Search unavailable');
-      results = response.data;
-    } else {
-      const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!response.ok) throw new Error('Search unavailable');
-      results = await response.json();
-    }
-    if (signal.aborted || !Array.isArray(results?.data)) return '';
-    const words = new Set(key.split(' '));
-    for (const item of results.data) {
-      const title = coverKey(item.title_short || item.title);
-      const candidate = new Set((coverKey(item.artist?.name) + ' ' + title).split(' '));
-      const matches = [...words].filter(word => candidate.has(word)).length;
-      if (!title || !title.split(' ').every(word => words.has(word)) || matches < words.size * 0.7) continue;
-      const src = item.album?.cover_big;
-      if (!/^https:\/\/[\w-]+\.dzcdn\.net\/images\/cover\/[a-f0-9]+\/[\w.-]+\.jpg$/i.test(src)) continue;
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      img.src = src;
-      await img.decode();
-      return 'url("' + src + '")';
-    }
-    return '';
-  }
-
-  function scheduleCoverSearch() {
-    const track = getCurrentTrack();
-    const key = onlineCovers && !state.noCovers && !document.hidden && track && !track.art
-      ? coverKey(track.title) : '';
-    if (coverRequest?.key === key) return;
-    clearTimeout(coverTimer);
-    coverRequest?.controller.abort();
-    coverRequest = null;
-    const cached = coverCache.get(key);
-    if (!key || cached?.art || cached?.retryAfter > Date.now()) return;
-
-    const controller = new AbortController();
-    coverRequest = { key, controller };
-    // Не отправляем запросы при быстром пролистывании ленты.
-    coverTimer = setTimeout(async () => {
-      let art = '';
-      try {
-        art = await findCover(key, controller.signal);
-      } catch (_) {
-        // При отсутствии сети или ошибке картинки остаётся пластинка.
-      }
-      if (controller.signal.aborted) return;
-      coverRequest = null;
-      if (coverCache.size >= 300) coverCache.delete(coverCache.keys().next().value);
-      coverCache.set(key, { art, retryAfter: Date.now() + 60000 });
-      if (art) renderFeedViewport(true);
-    }, 550);
+    return track.art || (onlineCovers && !state.noCovers && track.savedArt) || '';
   }
 
   function bindSlotToTrack(slot, track, index) {
@@ -2629,8 +2563,9 @@
       return;
     }
 
+    coverQueue.forget(track);
     track.title = newTitle;
-    scheduleCoverSearch();
+    coverQueue.sync();
     const persistKey = track.importKey || track.id;
     state.renamedTitles[persistKey] = newTitle;
     saveRenamedTitles();
@@ -2679,6 +2614,7 @@
 
     const catalogIdx = tracks.findIndex((t) => t.id === trackId);
     if (catalogIdx >= 0) {
+      coverQueue.forget(trackToRemove);
       tracks.splice(catalogIdx, 1);
     }
 
@@ -2791,7 +2727,6 @@
     const total = state.feedTracks.length;
     if (!total) return;
     cancelGlide();
-    fadeSwipeHint();
 
     const circular = total >= 2;
     const safeVIdx = circular ? targetVirtualIndex : 0;
@@ -2862,7 +2797,6 @@
     const total = state.feedTracks.length;
     if (!total) return;
     cancelGlide();
-    fadeSwipeHint();
 
     const circular = total >= 2;
     let v = initialVelPxMs;
@@ -3351,8 +3285,7 @@
         motion.samples = [];
         pushSample(e.clientY, performance.now());
 
-        fadeSwipeHint();
-        el.feedScroller.classList.add('is-dragging');
+            el.feedScroller.classList.add('is-dragging');
         el.controlsDock.classList.add('is-dragging');
         setSwipingBodyState(true);
         motion.suppressClickUntil = performance.now() + 500;
@@ -3497,7 +3430,6 @@
   function handleWheelScroll(e) {
     if (!state.feedTracks.length) return;
     e.preventDefault();
-    fadeSwipeHint();
     cancelGlide();
 
     const stepPx = e.deltaMode === 1 ? e.deltaY * 36 : e.deltaY;
@@ -3590,7 +3522,7 @@
   }
 
   function renderStationaryControls() {
-    scheduleCoverSearch();
+    coverQueue.sync();
     el.btnPlayPause.classList.toggle('is-playing', state.isPlaying);
     el.btnRepeat.classList.toggle('is-active', state.repeat);
     el.btnRepeat.setAttribute('aria-pressed', String(state.repeat));
@@ -3677,6 +3609,8 @@
   // ==========================================================================
   function setAddMode(active) {
     state.addMode = active;
+    el.btnCreatePlaylist.hidden = active;
+    el.playlistsDock.querySelector('.playlist-choice').hidden = !active;
     el.playlistsDock.classList.toggle('is-add-mode', active);
     el.btnAddToPlaylist.setAttribute('aria-pressed', String(active));
     const label = active ? 'Отменить выбор плейлиста' : 'Добавить трек в плейлист';
@@ -3690,6 +3624,10 @@
   }
 
   el.btnAddToPlaylist.addEventListener('click', () => {
+    if (state.addMode) {
+      setAddMode(false);
+      return;
+    }
     if (!getCurrentTrack()) {
       showToast('Сначала добавьте треки');
       return;
@@ -3698,9 +3636,7 @@
       showToast('Сначала создайте плейлист');
       return;
     }
-    setAddMode(!state.addMode);
-    if (state.addMode) showToast('Выберите плейлист');
-    renderPlaylists();
+    setAddMode(true);
   });
 
   function playFromPlaylist(playlistId, trackIndexInPlaylist = 0) {
@@ -3820,8 +3756,8 @@
       const empty = document.createElement('div');
       empty.className = 'playlist-empty-msg';
       empty.textContent = pl.id === DOWNLOADS_PLAYLIST_ID
-        ? 'Здесь появятся MP3-файлы после включения автодобавления в настройках или загрузки через «+».'
-        : 'В этом плейлисте пока нет треков. Нажмите кнопку «добавить в плейлист», чтобы добавить текущий трек.';
+        ? 'Включите автодобавление MP3 в настройках или выберите файлы в меню «Создать плейлист».'
+        : 'Чтобы добавить текущий трек, нажмите «+» и выберите этот плейлист.';
       el.playlistTracksList.appendChild(empty);
     } else {
       plTracks.forEach((track, idx) => {
@@ -3900,8 +3836,11 @@
   });
 
   // Авто-включение бегущей строки только для названий длиннее границы карточки плейлиста
+  let marqueeFrame = null;
   function applyPlaylistMarquees() {
-    requestAnimationFrame(() => {
+    if (marqueeFrame !== null) return;
+    marqueeFrame = requestAnimationFrame(() => {
+      marqueeFrame = null;
       const boxes = el.playlistsStrip.querySelectorAll('.playlist-name');
       boxes.forEach((box) => {
         const trackSpan = box.querySelector('.playlist-name-track');
@@ -3910,7 +3849,14 @@
         box.classList.remove('is-marquee');
         trackSpan.textContent = fullText;
 
-        if (trackSpan.scrollWidth > box.clientWidth + 1) {
+      });
+      // Измеряем все подписи до изменения DOM, чтобы не пересчитывать макет в цикле.
+      const overflowing = [...boxes].filter(box =>
+        box.querySelector('.playlist-name-track').scrollWidth > box.clientWidth + 1
+      );
+      for (const box of overflowing) {
+          const trackSpan = box.querySelector('.playlist-name-track');
+          const fullText = trackSpan.textContent;
           const copy1 = document.createElement('span');
           copy1.className = 'playlist-name-copy';
           copy1.textContent = fullText;
@@ -3925,8 +3871,7 @@
           const durSec = Math.max(4.8, Math.min(14, (fullText.length * 0.36)));
           box.style.setProperty('--marquee-dur', `${durSec.toFixed(1)}s`);
           box.classList.add('is-marquee');
-        }
-      });
+      }
     });
   }
 
@@ -4058,10 +4003,11 @@
     if (!pl || state.editSelectedTrackIds.size === 0) return;
 
     const removedCount = state.editSelectedTrackIds.size;
+    const byId = new Map(tracks.map(track => [track.id, track]));
     const removedKeys = new Set(
       Array.from(state.editSelectedTrackIds)
         .map((id) => {
-          const t = tracks.find((item) => item.id === id);
+          const t = byId.get(id);
           return t ? (t.importKey || t.id) : null;
         })
         .filter(Boolean)
@@ -4154,7 +4100,7 @@
     if (playlists.length === 0) {
       const hint = document.createElement('div');
       hint.className = 'playlists-empty-hint';
-      hint.textContent = 'Нет плейлистов — нажмите «+» справа сверху, чтобы создать';
+      hint.textContent = 'Нажмите «Создать плейлист»';
       el.playlistsStrip.appendChild(hint);
       return;
     }
@@ -4238,6 +4184,7 @@
           holdTriggered = false;
           return;
         }
+        const current = getCurrentTrack();
         if (state.addMode && current) {
           const idx = pl.trackIds.indexOf(current.id);
           if (idx >= 0) {
@@ -4572,7 +4519,7 @@
     if (tracks.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'playlist-empty-msg';
-      empty.textContent = 'Пока нет треков. Добавьте музыку через «+».';
+      empty.textContent = 'Пока нет треков. Выберите файлы в меню «Создать плейлист».';
       el.searchResultsList.appendChild(empty);
       return;
     }
@@ -4952,10 +4899,9 @@
     onlineCovers = online;
     state.noCovers = vinyl;
     try { localStorage.setItem(coverPreference, online ? 'on' : 'off'); } catch (_) {}
-    if (!online) coverCache.clear();
     syncSettingsCheckboxesUI();
     saveSettings();
-    scheduleCoverSearch();
+    coverQueue.sync(true);
     renderFeedViewport(true);
   }
 
@@ -4981,15 +4927,6 @@
     state.volumeKeyControls = el.toggleVolumeKeyControls.checked;
     saveSettings();
     syncBackgroundMediaState();
-  });
-
-  el.toggleSwipeHint.addEventListener('change', () => {
-    state.showSwipeHint = el.toggleSwipeHint.checked;
-    el.app.classList.toggle('hide-hint', !state.showSwipeHint);
-    if (state.showSwipeHint && el.swipeHint) {
-      el.swipeHint.classList.remove('is-faded');
-    }
-    saveSettings();
   });
 
   el.btnResetPlaylistFilter.addEventListener('click', () => {
@@ -5056,10 +4993,8 @@
     el.toggleNoCovers.checked = state.noCovers;
     el.toggleAutoPlay.checked = state.autoPlayOnScroll;
     el.toggleSoftSnap.checked = state.softSnap;
-    el.toggleSwipeHint.checked = state.showSwipeHint;
     el.toggleVolumeKeyControls.checked = state.volumeKeyControls;
     el.app.classList.toggle('no-covers', state.noCovers);
-    el.app.classList.toggle('hide-hint', !state.showSwipeHint);
   }
 
   // Экспорт и импорт полной резервной копии (.zip с аудиофайлами + обратная совместимость с .json)
@@ -5330,7 +5265,7 @@
     const isBg = document.hidden;
     document.body.classList.toggle('is-bg', isBg);
     if (isBg) {
-      scheduleCoverSearch();
+      coverQueue.sync();
       if (getNativeVolumePlugin()) {
         cancelVolumeMotion();
         volDragging = false;
@@ -5341,6 +5276,7 @@
       flushNativeLibrarySave();
     } else {
       readSystemVolume();
+      if (onlineCovers) renderFeedViewport(true);
       // При возврате в приложение не проигрываем заново анимацию поворота иглы
       suppressTonearmAnim(280);
       syncUiFromNativeService(true);
