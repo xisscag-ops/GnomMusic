@@ -2541,12 +2541,27 @@
 
   // Переименование активного трека
   let renamingTrackId = null;
+  const refreshTrackCover = document.getElementById('refreshTrackCover');
+  refreshTrackCover.addEventListener('click', async () => {
+    const track = tracks.find(t => t.id === renamingTrackId);
+    if (!track || !onlineCovers || state.noCovers) return;
+    closeAllModals();
+    showToast('Ищем обложку…');
+    try {
+      const message = await coverQueue.refresh(track);
+      if (message) showToast(message);
+    } catch (_) {
+      showToast('Не удалось обновить обложку');
+    }
+  });
   function openRenameTrackModal(track) {
     if (!track) return;
     renamingTrackId = track.id;
+    refreshTrackCover.hidden = !onlineCovers || state.noCovers;
     el.renameTrackInput.value = track.title;
     openModal(el.modalRenameTrack);
     setTimeout(() => {
+      if (renamingTrackId !== track.id || !refreshTrackCover.hidden) return;
       el.renameTrackInput.focus();
       el.renameTrackInput.select();
     }, 40);

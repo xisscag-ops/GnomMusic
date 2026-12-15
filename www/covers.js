@@ -54,8 +54,8 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     return res.json();
   }
 
-  async function load(track, key, valid) {
-    if (native && !site.test(track.title)) {
+  async function load(track, key, valid, refresh = false) {
+    if (!refresh && native && !site.test(track.title)) {
       const file = await native.loadCover({ key, path: track.nativePath || '', contentUri: track.contentUri || '' });
       if (file.path) return window.Capacitor.convertFileSrc(file.path);
     }
@@ -83,8 +83,8 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
         const src = bestImage(rows, query);
         if (!src || !valid()) continue;
         if (native) {
-          const saved = await native.loadCover({ key, url: src });
-          if (saved.path) return window.Capacitor.convertFileSrc(saved.path);
+          const saved = await native.loadCover({ key, url: src, refresh });
+          if (saved.path) return window.Capacitor.convertFileSrc(saved.path) + (refresh ? '?v=' + Date.now() : '');
         } else {
           const image = new Image();
           image.referrerPolicy = 'no-referrer';
@@ -181,6 +181,29 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     else pump();
   }
 
+  // A manual retry bypasses both local sources. Only replace after a successful download.
+  async function refresh(track) {
+    if (!active() || !navigator.onLine) return 'Нет подключения к интернету';
+    if (running.has(track) || restoring) return 'Поиск уже идёт';
+    const key = keyOf(track);
+    const valid = () => active() && keyOf(track) === key && library().includes(track);
+    pending.delete(track);
+    running.add(track);
+    report();
+    try {
+      const src = await load(track, key, valid, true);
+      if (!valid()) return '';
+      if (!src) return offline ? 'Каталог недоступен' : 'Обложка не найдена';
+      if (!track.savedArt) found++;
+      track.savedArt = 'url("' + src + '")';
+      changed(track);
+      return 'Обложка обновлена';
+    } finally {
+      running.delete(track);
+      pump();
+    }
+  }
+
   function forget(track) {
     generation++;
     length = -1;
@@ -195,5 +218,5 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     return title.replace(/\.(mp3|wav|flac|m4a|ogg|aac|opus)$/i, '').replace(sites, ' ').replace(/\(\s*\)|\[\s*\]/g, ' ')
       .replace(/^[\s_–|\-]+|[\s_–|\-]+$/g, '').replace(/\s+/g, ' ') || title;
   }
-  return { sync, forget, displayTitle };
+  return { sync, forget, refresh, displayTitle };
 }

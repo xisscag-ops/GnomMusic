@@ -24,9 +24,38 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "CoverArt")
 public class CoverArtPlugin extends Plugin {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private File coverFile(String key) {
+    private File coverFile(String key, String suffix) {
         File dir = new File(getContext().getFilesDir(), "covers");
-        return new File(dir, UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)) + ".jpg");
+        return new File(dir, UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)) + suffix);
+    }
+
+    // Only the old, unclassified cache needs a one-time thumbnail check.
+    private File checkedFile(String key) {
+        File checked = coverFile(key, ".v2.jpg");
+        if (checked.isFile()) return checked;
+        File legacy = coverFile(key, ".jpg");
+        if (!legacy.isFile()) return checked;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(legacy.getPath(), opts);
+        opts.inJustDecodeBounds = false;
+        opts.inSampleSize = 1;
+        while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 128) opts.inSampleSize *= 2;
+        Bitmap thumb = BitmapFactory.decodeFile(legacy.getPath(), opts);
+        try {
+            if (thumb == null || isPlaceholder(thumb)) {
+                legacy.delete();
+            } else if (!legacy.renameTo(checked)) {
+                return legacy;
+            }
+        } finally {
+            if (thumb != null) thumb.recycle();
+        }
+        return checked;
+    }
+
+    private static boolean isPlaceholder(Bitmap image) {
+        return CoverPlaceholder.isMuzmo(image.getWidth(), image.getHeight(), image::getPixel);
     }
 
     @PluginMethod
@@ -35,7 +64,7 @@ public class CoverArtPlugin extends Plugin {
         worker.execute(() -> {
             JSObject result = new JSObject();
             for (int i = 0; i < keys.length(); i++) {
-                File file = coverFile(keys.optString(i));
+                File file = checkedFile(keys.optString(i));
                 if (file.isFile()) result.put(String.valueOf(i), file.getAbsolutePath());
             }
             call.resolve(result);
@@ -45,7 +74,9 @@ public class CoverArtPlugin extends Plugin {
     @PluginMethod
     public void removeCover(PluginCall call) {
         worker.execute(() -> {
-            coverFile(call.getString("key", "")).delete();
+            String key = call.getString("key", "");
+            coverFile(key, ".jpg").delete();
+            coverFile(key, ".v2.jpg").delete();
             call.resolve();
         });
     }
@@ -57,13 +88,15 @@ public class CoverArtPlugin extends Plugin {
             JSObject result = new JSObject();
             try {
                 String key = call.getString("key", "");
-                File file = coverFile(key);
-                if (!file.exists()) {
-                    String url = call.getString("url", "");
+                File file = checkedFile(key);
+                String url = call.getString("url", "");
+                boolean refresh = !url.isEmpty() && Boolean.TRUE.equals(call.getBoolean("refresh", false));
+                boolean ready = file.isFile();
+                if (refresh || !ready) {
                     byte[] data = url.isEmpty() ? embedded(call) : download(url);
-                    if (data != null) saveThumbnail(data, file);
+                    ready = data != null && saveThumbnail(data, file);
                 }
-                if (file.isFile()) {
+                if (ready) {
                     result.put("path", file.getAbsolutePath());
                 }
             } catch (Exception ignored) {
@@ -112,7 +145,7 @@ public class CoverArtPlugin extends Plugin {
         }
     }
 
-    private void saveThumbnail(byte[] bytes, File file) throws Exception {
+    private boolean saveThumbnail(byte[] bytes, File file) throws Exception {
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
@@ -120,17 +153,19 @@ public class CoverArtPlugin extends Plugin {
         opts.inSampleSize = 1;
         while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 800) opts.inSampleSize *= 2;
         Bitmap image = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
-        if (image == null) return;
-        file.getParentFile().mkdirs();
-        File temp = File.createTempFile("cover-", ".tmp", file.getParentFile());
+        if (image == null) return false;
+        File temp = null;
         try {
+            if (isPlaceholder(image)) return false;
+            file.getParentFile().mkdirs();
+            temp = File.createTempFile("cover-", ".tmp", file.getParentFile());
             try (FileOutputStream stream = new FileOutputStream(temp)) {
-                if (!image.compress(Bitmap.CompressFormat.JPEG, 85, stream)) return;
+                if (!image.compress(Bitmap.CompressFormat.JPEG, 85, stream)) return false;
             }
-            temp.renameTo(file);
+            return temp.renameTo(file);
         } finally {
             image.recycle();
-            temp.delete();
+            if (temp != null) temp.delete();
         }
     }
 
