@@ -2328,7 +2328,7 @@
     }
 
     if (slot.titleValue !== track.title) {
-      slot.caption.textContent = track.title;
+      slot.caption.textContent = coverQueue.displayTitle(track.title);
       slot.titleValue = track.title;
     }
 
@@ -3785,7 +3785,7 @@
         info.className = 'playlist-track-info';
         const title = document.createElement('span');
         title.className = 'playlist-track-title';
-        title.textContent = track.title || 'Без названия';
+        title.textContent = coverQueue.displayTitle(track.title) || 'Без названия';
         const meta = document.createElement('span');
         meta.className = 'playlist-track-meta';
         const durStr = formatDurationLabel(track.duration);
@@ -3947,7 +3947,7 @@
         info.className = 'edit-track-info';
         const title = document.createElement('span');
         title.className = 'edit-track-title';
-        title.textContent = track.title || 'Без названия';
+        title.textContent = coverQueue.displayTitle(track.title) || 'Без названия';
         const dur = document.createElement('span');
         dur.className = 'edit-track-dur';
         dur.textContent = formatDurationLabel(track.duration);
@@ -4114,6 +4114,7 @@
       btn.className = `playlist-item${hasTrack ? ' has-track' : ''}${isSelected ? ' is-selected' : ''}`;
 
       const nameEl = document.createElement('span');
+      if (hasTrack) btn.setAttribute("aria-label", pl.name + ", текущий трек добавлен");
       nameEl.className = 'playlist-name';
       nameEl.dataset.fullName = pl.name;
 
@@ -4562,7 +4563,7 @@
       info.className = 'playlist-track-info';
       const title = document.createElement('span');
       title.className = 'playlist-track-title';
-      title.textContent = track.title || 'Без названия';
+      title.textContent = coverQueue.displayTitle(track.title) || 'Без названия';
       const meta = document.createElement('span');
       meta.className = 'playlist-track-meta';
       const durStr = formatDurationLabel(track.duration);
@@ -5016,7 +5017,7 @@
     const nativeStorage = getNativeLibraryStoragePlugin();
     if (!nativeStorage || typeof nativeStorage.addListener !== 'function') return;
     nativeStorage.addListener('backupProgress', (data) => {
-      if (!data || !el.backupStatusText) return;
+      if (!backupTransferBusy || !data || !el.backupStatusText) return;
       const cur = Number(data.current) || 0;
       const tot = Number(data.total) || 0;
       if (data.phase === 'export') {
@@ -5037,6 +5038,13 @@
     return `${mb.toFixed(1)} МБ`;
   }
 
+  const cancelExport = document.getElementById("cancelExport");
+  cancelExport.onclick = async () => {
+    cancelExport.disabled = true;
+    try { await getNativeLibraryStoragePlugin().cancelExport(); }
+    catch (_) { cancelExport.disabled = false; showToast("Не удалось остановить сборку"); }
+  };
+
   async function handleExportBackup(target = 'share') {
     if (backupTransferBusy) return;
     const nativeStorage = getNativeLibraryStoragePlugin();
@@ -5049,7 +5057,10 @@
         hasTracks ? `Собираем архив (${pluralTracks(tracks.length)})...` : 'Подготавливаем копию...'
       );
       try {
+        cancelExport.disabled = false;
+        cancelExport.hidden = !tracks.length;
         const res = await nativeStorage.exportBackup({ json, target, includeTracks: true });
+        if (res?.cancelled) return showToast("Сборка отменена");
         if (res && res.isBundle) {
           const sizeStr = formatSizeMb(res.fileSizeBytes);
           showToast(
@@ -5063,6 +5074,7 @@
       } catch (_) {
         showToast('Не удалось собрать архив с треками');
       } finally {
+        cancelExport.hidden = true;
         setBackupTransferBusy(false);
       }
       return;

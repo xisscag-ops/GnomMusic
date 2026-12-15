@@ -398,12 +398,11 @@ body {
   opacity: 0 !important;
 }
 
-.app:not(.no-covers) .track-cover:not(.is-vinyl) :is(.vinyl-disc-wrap, .vinyl-tonearm, .vinyl-tonearm-base) {
-  display: none;
-}
-
-.app:not(.no-covers) .track-cover:not(.is-vinyl) .vinyl-stage {
-  width: 100%;
+.turntable { position:absolute; inset:0; }
+.app:not(.no-covers) .track-cover:not(.is-vinyl) .vinyl-stage { width:100%; height:100%; max-height:none; }
+.app:not(.no-covers) .track-cover:not(.is-vinyl) .turntable {
+  inset:auto auto 0 -3%; width:min(42%, 114px); aspect-ratio:220/206;
+  filter:drop-shadow(0 2px 4px #0009);
 }
 
 .app:not(.no-covers) .track-cover:not(.is-vinyl) .speed-control {
@@ -446,7 +445,7 @@ body {
   -webkit-backface-visibility: hidden;
 }
 
-.feed-card.is-active .track-cover.is-vinyl .vinyl-disc-wrap,
+.feed-card.is-active .vinyl-disc-wrap,
 .app.no-covers .feed-card.is-active .vinyl-disc-wrap {
   pointer-events: auto;
   touch-action: none;
@@ -544,7 +543,7 @@ body {
   /* Ось вращения точно в центре шарнира (190, 164) внутри viewBox 220x206 */
   transform-origin: 86.3636% 79.6116%;
   transform: rotate(-28deg) translateZ(0);
-  transition: transform 0.78s cubic-bezier(0.28, 1.08, 0.45, 1);
+  transition: transform 1.35s cubic-bezier(.42, 0, .22, 1);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -1211,6 +1210,14 @@ body.is-bg .vinyl-tonearm {
   transition: opacity 0.25s ease;
 }
 
+.has-track .playlist-thumb::after {
+  content:"✓"; position:absolute; right:2px; top:2px; z-index:3;
+  display:grid; place-items:center; width:17px; height:17px;
+  border-radius:50%; background:var(--accent-neon); color:var(--surface-dark);
+  font:bold 13px/1 sans-serif; box-shadow:0 0 0 1.5px #181810, 0 2px 4px #0006;
+}
+#cancelExport {grid-column:1/-1}
+#cancelExport[hidden]{display:none}
 .playlist-playing-dot {
   position: absolute;
   left: 4px;

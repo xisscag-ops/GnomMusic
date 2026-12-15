@@ -4,7 +4,9 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
   const http = window.Capacitor?.Plugins?.CapacitorHttp;
   const pending = new Set();
   const running = new Set();
-  const keyOf = t => JSON.stringify([t.id, t.title]);
+  const site = /(?:https?:\/\/)?(?:www\.)?(?:[\p{L}\d-]+\.)+(?:ru|su|com|net|org|me|cc|uz|kz|ua|рф|pro|fm|to|club|info|xyz|biz|io|online|site)(?![\p{L}\d])(?:\/[^\s)\]]*)?|(?:^|[^\p{L}\d])muzmo(?:[.\s_-]+ru)?(?![\p{L}\d])/iu;
+  const sites = new RegExp(site.source, 'giu');
+  const keyOf = t => JSON.stringify([t.id, t.title]) + (site.test(t.title) ? ':clean' : '');
   const active = () => enabled() && !document.hidden;
   let catalog, length = -1, generation = 0, restoring = false;
   let found = 0, timer = null, lastStart = 0, offline = false;
@@ -14,6 +16,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     return String(value || '').toLowerCase().replace(/ё/g, 'е')
       .replace(/\.(mp3|wav|flac|m4a|ogg|aac|opus)$/i, '')
       .replace(/[\[(][^\])]*(?:official|audio|video|lyrics|клип|текст|kbps|кбит|\.ru|\.com)[^\])]*[\])]/gi, ' ')
+      .replace(sites, ' ')
       .replace(/\b(?:128|192|256|320)\s*(?:kbps|kbit|kb\/s)\b|@\w+/gi, ' ')
       .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 140);
   }
@@ -22,6 +25,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     const words = new Set(query.split(' '));
     let bestScore = 0, url = '';
     for (const row of rows) {
+      if (site.test([row.title, row.trackName, row.artist?.name, row.artistName, row.album?.title, row.collectionName].join(' '))) continue;
       const title = normalize(row.title_short || row.title || row.trackName);
       if (!title) continue;
       const titleWords = title.split(' ');
@@ -51,7 +55,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
   }
 
   async function load(track, key, valid) {
-    if (native) {
+    if (native && !site.test(track.title)) {
       const file = await native.loadCover({ key, path: track.nativePath || '', contentUri: track.contentUri || '' });
       if (file.path) return window.Capacitor.convertFileSrc(file.path);
     }
@@ -186,5 +190,10 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
   }
 
   window.addEventListener('online', () => sync(true));
-  return { sync, forget };
+  function displayTitle(title) {
+    if (!site.test(title)) return title;
+    return title.replace(sites, ' ').replace(/\(\s*\)|\[\s*\]/g, ' ')
+      .replace(/^[\s_–|\-]+|[\s_–|\-]+$/g, '').replace(/\s+/g, ' ') || title;
+  }
+  return { sync, forget, displayTitle };
 }

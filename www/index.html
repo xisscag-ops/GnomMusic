@@ -468,6 +468,7 @@
               <span id="backupStatusText" role="status"></span>
               <button type="button" class="ghost-btn" id="btnExportTelegram">В Telegram</button>
               <button type="button" class="ghost-btn" id="btnExportBackup">Поделиться</button>
+              <button type="button" class="ghost-btn" id="cancelExport" hidden>Отменить сборку</button>
               <button type="button" class="ghost-btn" id="btnImportBackup">Импортировать копию</button>
               <input id="backupImportInput" type="file" accept=".zip,.json,application/zip,application/json,*/*" hidden />
             </div>
@@ -485,12 +486,16 @@
         <!-- Вращающаяся пластинка + звукосниматель + шкала темпа прямо над иглой -->
         <div class="cover-vinyl-wrap">
           <div class="vinyl-stage">
+            <div class="turntable">
             <div class="vinyl-disc-wrap" aria-label="Вращайте пластинку, чтобы менять темп">
               <div class="vinyl-press-layer">
                 <div class="vinyl-disc"></div>
               </div>
             </div>
 
+            <div class="vinyl-tonearm-base" aria-hidden="true"></div>
+            <div class="vinyl-tonearm" aria-hidden="true"></div>
+            </div>
             <!-- Вертикальная шкала темпа (прямо над основанием иглы) -->
             <div class="speed-control" aria-label="Темп песни">
               <button type="button" class="speed-readout" title="Нажмите, чтобы сбросить темп к 0%">0%</button>
@@ -511,8 +516,6 @@
               </div>
             </div>
 
-            <div class="vinyl-tonearm-base" aria-hidden="true"></div>
-            <div class="vinyl-tonearm" aria-hidden="true"></div>
           </div>
         </div>
 

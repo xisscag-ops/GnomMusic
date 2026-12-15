@@ -301,6 +301,14 @@ public class LibraryStoragePlugin extends Plugin {
      * - tracks/<hash>_<name>.mp3 (сами аудиофайлы треков!)
      * Упаковка выполняется потоково в фоновом потоке с нулевым сжатием MP3 (максимальная скорость и минимум RAM).
      */
+    private volatile boolean exportCancelled;
+
+    @PluginMethod
+    public void cancelExport(PluginCall call) {
+        exportCancelled = true;
+        call.resolve();
+    }
+
     @PluginMethod
     public void exportBackup(PluginCall call) {
         Context ctx = getContext();
@@ -313,6 +321,7 @@ public class LibraryStoragePlugin extends Plugin {
             return;
         }
 
+        exportCancelled = false;
         ioExecutor.execute(() -> {
             try {
                 JSONObject snap = new JSONObject(json);
@@ -334,6 +343,7 @@ public class LibraryStoragePlugin extends Plugin {
                         zos.setLevel(Deflater.NO_COMPRESSION);
 
                         for (int i = 0; i < totalTracks; i++) {
+                            if (exportCancelled) break;
                             JSONObject tObj = tracksArr.optJSONObject(i);
                             if (tObj == null) continue;
 
@@ -354,6 +364,7 @@ public class LibraryStoragePlugin extends Plugin {
                                     zos.putNextEntry(new ZipEntry(entryName));
                                     int n;
                                     while ((n = is.read(buffer)) != -1) {
+                                        if (exportCancelled) break;
                                         zos.write(buffer, 0, n);
                                     }
                                     zos.closeEntry();
@@ -373,6 +384,14 @@ public class LibraryStoragePlugin extends Plugin {
                         zos.write(jsonBytes);
                         zos.closeEntry();
                         zos.flush();
+                    }
+
+                    if (exportCancelled) {
+                        if (!zipFile.delete() && zipFile.exists()) throw new java.io.IOException("Cannot remove partial archive");
+                        JSObject cancelled = new JSObject();
+                        cancelled.put("cancelled", true);
+                        call.resolve(cancelled);
+                        return;
                     }
 
                     Uri shareUri = FileProvider.getUriForFile(

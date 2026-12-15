@@ -17,7 +17,6 @@ import android.media.MediaMetadata;
 import android.media.MediaPlayer;
 import android.media.PlaybackParams;
 import android.media.VolumeProvider;
-import android.media.audiofx.BassBoost;
 import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
@@ -90,7 +89,6 @@ public class MediaPlaybackService extends Service {
     private MediaPlayer mediaPlayer;
     private DynamicsProcessing nativeDynamics;
     private Equalizer nativeEqualizer;
-    private BassBoost nativeBassBoost;
     private int attachedEqSessionId = 0;
 
     private final List<QueueItem> queue = new ArrayList<>();
@@ -833,14 +831,6 @@ public class MediaPlaybackService extends Service {
             }
             nativeEqualizer = null;
         }
-        if (nativeBassBoost != null) {
-            try {
-                nativeBassBoost.setEnabled(false);
-                nativeBassBoost.release();
-            } catch (Throwable ignored) {
-            }
-            nativeBassBoost = null;
-        }
         attachedEqSessionId = 0;
     }
 
@@ -891,13 +881,13 @@ public class MediaPlaybackService extends Service {
             if (nativeEqualizer != null) {
                 try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
             }
-            if (nativeBassBoost != null) {
-                try { nativeBassBoost.setEnabled(false); } catch (Throwable ignored) {}
-            }
             return;
         }
 
-        // 1. Android 9+ (API 28+): DynamicsProcessing (точный 5-полосный PreEQ -15..+15 дБ + мягкий Limiter)
+        // Оставляем запас до цифрового потолка при усилении любой полосы.
+        float peak = 0f;
+        for (int db : currentEqBands) peak = Math.max(peak, db);
+        float headroom = peak > 0 ? peak + 1f : 0f;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 if (nativeDynamics == null) {
@@ -924,9 +914,7 @@ public class MediaPlaybackService extends Service {
                     DynamicsProcessing.EqBand band = preEq.getBand(i);
                     band.setEnabled(true);
                     band.setCutoffFrequency(upperCutoffs[i]);
-                    // Масштабируем ползунок -12..+12 в полный выразительный диапазон -15..+15 дБ
-                    float gainDb = Math.max(-15f, Math.min(15f, currentEqBands[i] * 1.25f));
-                    band.setGain(gainDb);
+                    band.setGain(currentEqBands[i] - headroom);
                 }
                 nativeDynamics.setPreEqAllChannelsTo(preEq);
 
@@ -948,12 +936,9 @@ public class MediaPlaybackService extends Service {
                 if (nativeEqualizer != null) {
                     try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
                 }
-                if (nativeBassBoost != null) {
-                    try { nativeBassBoost.setEnabled(false); } catch (Throwable ignored) {}
-                }
                 return;
             } catch (Throwable ignored) {
-                // Если на конкретном устройстве DynamicsProcessing недоступен — откатываемся на Equalizer + BassBoost
+                // Если на конкретном устройстве DynamicsProcessing недоступен — откатываемся на Equalizer
                 if (nativeDynamics != null) {
                     try { nativeDynamics.release(); } catch (Throwable ignored2) {}
                     nativeDynamics = null;
@@ -961,7 +946,7 @@ public class MediaPlaybackService extends Service {
             }
         }
 
-        // 2. Универсальный фоллбэк: высокий приоритет Equalizer + интерполяция на ВСЕ аппаратные полосы + BassBoost
+        // 2. Универсальный фоллбэк: высокий приоритет Equalizer + интерполяция на ВСЕ аппаратные полосы
         try {
             if (nativeEqualizer == null) {
                 nativeEqualizer = new Equalizer(100, sessionId);
@@ -974,7 +959,7 @@ public class MediaPlaybackService extends Service {
 
             for (short i = 0; i < numBands; i++) {
                 float centerHz = nativeEqualizer.getCenterFreq(i) / 1000.0f;
-                float interpDb = interpolateEqGainDb(centerHz, currentEqBands);
+                float interpDb = interpolateEqGainDb(centerHz, currentEqBands) - headroom;
                 float scaledMb = (interpDb >= 0f)
                     ? (interpDb / 12.0f) * maxLevel
                     : (interpDb / 12.0f) * Math.abs(minLevel);
@@ -985,20 +970,6 @@ public class MediaPlaybackService extends Service {
         } catch (Throwable ignored) {
         }
 
-        try {
-            int bassVal = currentEqBands[0];
-            if (bassVal > 0) {
-                if (nativeBassBoost == null) {
-                    nativeBassBoost = new BassBoost(100, sessionId);
-                }
-                short strength = (short) Math.max(0, Math.min(1000, Math.round((bassVal / 12.0f) * 850.0f)));
-                nativeBassBoost.setStrength(strength);
-                nativeBassBoost.setEnabled(true);
-            } else if (nativeBassBoost != null) {
-                nativeBassBoost.setEnabled(false);
-            }
-        } catch (Throwable ignored) {
-        }
     }
 
     private void releaseMediaPlayer() {
