@@ -31,6 +31,7 @@ public class MusicDownloadsPlugin extends NativeFeature {
 
     public void download(NativeCall call) {
         String id = call.getString("id", "");
+        String directUrl = call.getString("url", "");
         AudiusDownload job = new AudiusDownload();
         if (!current.compareAndSet(null, job)) {
             call.reject("Дождитесь завершения загрузки");
@@ -44,13 +45,18 @@ public class MusicDownloadsPlugin extends NativeFeature {
                 File dir = new File(getContext().getFilesDir(), "imported_tracks");
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Не удалось создать папку");
                 temp = File.createTempFile("audio-", ".part", dir);
-                job.copy(id, temp, (bytes, total) -> {
+                AudiusDownload.Progress onProgress = (bytes, total) -> {
                     ResultData progress = new ResultData();
                     progress.put("id", id);
                     progress.put("bytes", bytes);
                     progress.put("total", total);
                     notifyListeners("progress", progress);
-                });
+                };
+                if (directUrl != null && !directUrl.isEmpty()) {
+                    job.copyArchive(directUrl, temp, onProgress);
+                } else {
+                    job.copy(id, temp, onProgress);
+                }
                 MediaMetadataRetriever reader = new MediaMetadataRetriever();
                 String ext;
                 long duration;
@@ -63,7 +69,10 @@ public class MusicDownloadsPlugin extends NativeFeature {
                     reader.release();
                 }
                 job.check();
-                File target = new File(dir, "audius-" + id + "." + ext);
+                String safeId = id.replaceAll("[^A-Za-z0-9._-]", "_");
+                if (safeId.length() > 64) safeId = safeId.substring(0, 64);
+                String prefix = (directUrl != null && !directUrl.isEmpty()) ? "archive-" : "audius-";
+                File target = new File(dir, prefix + safeId + "." + ext);
                 if (!temp.renameTo(target)) throw new IOException("Не удалось сохранить файл");
                 result.put("path", target.getAbsolutePath());
                 result.put("durationMs", duration);

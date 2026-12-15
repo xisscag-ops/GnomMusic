@@ -27,11 +27,25 @@ final class AudiusDownload {
         if (cancelled || Thread.currentThread().isInterrupted()) throw new CancellationException();
     }
 
+    private static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+
     void copy(String id, File temp, Progress progress) throws IOException {
         if (!id.matches("[A-Za-z0-9]{3,30}")) throw new IOException("Некорректный трек");
         // Request the artist-enabled original. Never substitute the streaming endpoint.
-        URL url = new URL("https://api.audius.co/v1/tracks/" + id + "/download");
-        for (int hop = 0; hop < 5; hop++) {
+        copyFrom(new URL("https://api.audius.co/v1/tracks/" + id + "/download"), temp, progress);
+    }
+
+    void copyArchive(String rawUrl, File temp, Progress progress) throws IOException {
+        URL parsed = new URL(rawUrl);
+        if (!"https".equals(parsed.getProtocol()) || !"archive.org".equalsIgnoreCase(parsed.getHost())
+            || parsed.getPath() == null || !parsed.getPath().startsWith("/download/")) {
+            throw new IOException("Недопустимый адрес файла");
+        }
+        copyFrom(parsed, temp, progress);
+    }
+
+    private void copyFrom(URL url, File temp, Progress progress) throws IOException {
+        for (int hop = 0; hop < 6; hop++) {
             check();
             if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null || url.getPort() != -1) {
                 throw new IOException("Недопустимый адрес файла");
@@ -43,6 +57,8 @@ final class AudiusDownload {
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(12000);
                 conn.setReadTimeout(20000);
+                conn.setRequestProperty("User-Agent", USER_AGENT);
+                conn.setRequestProperty("Accept", "*/*");
                 conn.setRequestProperty("Accept-Encoding", "identity");
                 int code = conn.getResponseCode();
                 if (code >= 300 && code < 400 && conn.getHeaderField("Location") != null) {

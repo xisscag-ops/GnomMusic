@@ -475,37 +475,44 @@ internal fun GnomCloseButton(onClick: () -> Unit, size: Dp = 36.dp) {
 /* ---------- Custom crisp v1.5 vector icons ---------- */
 
 @Composable
-internal fun IconSearch15(color: Color, modifier: Modifier = Modifier.size(21.dp)) {
-    Canvas(modifier) {
-        val sw = size.minDimension * 0.12f
-        val r = size.minDimension * 0.26f
-        val c = Offset(size.width * 0.44f, size.height * 0.44f)
-        drawCircle(color, r, c, style = Stroke(sw))
-        drawLine(color, Offset(size.width * 0.64f, size.height * 0.64f), Offset(size.width * 0.85f, size.height * 0.85f), sw, StrokeCap.Round)
-    }
-}
-
-@Composable
-internal fun IconEq15(color: Color, modifier: Modifier = Modifier.size(21.dp)) {
+internal fun IconSearch15(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        val barW = w * 0.14f
-        val cr = CornerRadius(barW * 0.35f, barW * 0.35f)
-        val specs = listOf(0.12f to (0.43f to 0.36f), 0.33f to (0.21f to 0.58f), 0.54f to (0.50f to 0.29f), 0.74f to (0.32f to 0.47f))
-        specs.forEach { (x, yh) ->
-            drawRoundRect(color, Offset(w * x, h * yh.first), Size(barW, h * yh.second), cr)
-        }
-        drawRoundRect(color, Offset(w * 0.08f, h * 0.85f), Size(w * 0.84f, h * 0.09f), cr)
+        val sw = size.minDimension * 0.12f
+        val r = size.minDimension * 0.25f
+        val c = Offset(w * 0.43f, h * 0.43f)
+        drawCircle(color, r, c, style = Stroke(sw))
+        drawLine(color, Offset(w * 0.62f, h * 0.62f), Offset(w * 0.84f, h * 0.84f), sw, StrokeCap.Round)
     }
 }
 
 @Composable
-internal fun IconGear15(color: Color, holeColor: Color, modifier: Modifier = Modifier.size(21.dp)) {
+internal fun IconEq15(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val barW = w * 0.125f
+        val cr = CornerRadius(barW * 0.35f, barW * 0.35f)
+        val specs = listOf(
+            0.15f to (0.40f to 0.34f),
+            0.345f to (0.18f to 0.56f),
+            0.54f to (0.48f to 0.26f),
+            0.735f to (0.28f to 0.46f),
+        )
+        specs.forEach { (x, yh) ->
+            drawRoundRect(color, Offset(w * x, h * yh.first), Size(barW, h * yh.second), cr)
+        }
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.80f), Size(w * 0.76f, h * 0.08f), cr)
+    }
+}
+
+@Composable
+internal fun IconGear15(color: Color, holeColor: Color, modifier: Modifier = Modifier.size(20.dp)) {
     Canvas(modifier) {
         val c = center
-        val outerR = size.minDimension * 0.42f
-        val innerR = size.minDimension * 0.30f
+        val outerR = size.minDimension * 0.36f
+        val innerR = size.minDimension * 0.27f
         val teeth = 6
         val path = Path()
         for (i in 0 until teeth * 2) {
@@ -516,9 +523,9 @@ internal fun IconGear15(color: Color, holeColor: Color, modifier: Modifier = Mod
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         path.close()
-        drawPath(path, color, style = Stroke(width = size.minDimension * 0.16f, join = StrokeJoin.Round))
-        drawCircle(color, innerR * 0.92f, c)
-        drawCircle(holeColor, size.minDimension * 0.17f, c)
+        drawPath(path, color, style = Stroke(width = size.minDimension * 0.13f, join = StrokeJoin.Round))
+        drawCircle(color, innerR * 0.94f, c)
+        drawCircle(holeColor, size.minDimension * 0.145f, c)
     }
 }
 

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -172,6 +173,22 @@ private fun EmptyFeedCard(m: PlayerModel) {
 @Composable
 private fun Sidebar(m: PlayerModel) {
     val p = LocalPalette.current
+    var draggingVol by remember { mutableStateOf(false) }
+    var targetVol by remember { mutableFloatStateOf(if (m.maxVolume > 0) m.volume.toFloat() / m.maxVolume else 0f) }
+
+    LaunchedEffect(m.volume, draggingVol) {
+        if (!draggingVol && m.maxVolume > 0) {
+            targetVol = (m.volume.toFloat() / m.maxVolume).coerceIn(0f, 1f)
+        }
+    }
+
+    val animatedVol by animateFloatAsState(
+        targetValue = targetVol,
+        animationSpec = if (draggingVol) snap() else tween(140, easing = FastOutSlowInEasing),
+        label = "smoothVol",
+    )
+    val displayVol = if (draggingVol) targetVol else animatedVol
+
     Column(
         Modifier.width(46.dp).fillMaxHeight(),
         verticalArrangement = Arrangement.spacedBy(9.dp),
@@ -179,26 +196,26 @@ private fun Sidebar(m: PlayerModel) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(104.dp)
+                .height(112.dp)
                 .glassPanel(p, 24.dp)
-                .padding(vertical = 6.dp),
+                .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.SpaceEvenly,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable { m.sheet = "search" },
+                Modifier.size(32.dp).clip(CircleShape).clickable { m.sheet = "search" },
                 contentAlignment = Alignment.Center,
             ) {
                 IconSearch15(p.iconDark)
             }
             Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable { m.sheet = "eq" },
+                Modifier.size(32.dp).clip(CircleShape).clickable { m.sheet = "eq" },
                 contentAlignment = Alignment.Center,
             ) {
                 IconEq15(p.iconDark)
             }
             Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable { m.sheet = "settings" },
+                Modifier.size(32.dp).clip(CircleShape).clickable { m.sheet = "settings" },
                 contentAlignment = Alignment.Center,
             ) {
                 IconGear15(p.iconDark, if (p.glass) p.ink else p.surface)
@@ -214,18 +231,20 @@ private fun Sidebar(m: PlayerModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val pct = if (m.maxVolume > 0) (100f * m.volume / m.maxVolume).roundToInt() else 0
             Text(
-                pct.toString(),
+                (displayVol * 100f).roundToInt().coerceIn(0, 100).toString(),
                 color = p.textLight,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
             VolumeRail15(
-                value = if (m.maxVolume > 0) m.volume.toFloat() / m.maxVolume else 0f,
+                value = displayVol,
+                dragging = draggingVol,
+                onDragState = { draggingVol = it },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { frac ->
+                targetVol = frac
                 val level = (frac * m.maxVolume).roundToInt().coerceIn(0, m.maxVolume)
                 if (level != m.volume) {
                     m.audio.setStreamVolume(3, level, 0)
@@ -237,16 +256,23 @@ private fun Sidebar(m: PlayerModel) {
 }
 
 @Composable
-private fun VolumeRail15(value: Float, modifier: Modifier, onChange: (Float) -> Unit) {
+private fun VolumeRail15(
+    value: Float,
+    dragging: Boolean,
+    onDragState: (Boolean) -> Unit,
+    modifier: Modifier,
+    onChange: (Float) -> Unit,
+) {
     val p = LocalPalette.current
     val latest by rememberUpdatedState(onChange)
-    var dragging by remember { mutableStateOf(false) }
+    val latestDrag by rememberUpdatedState(onDragState)
 
     Canvas(
         modifier.pointerInput(Unit) {
             awaitEachGesture {
-                val down = awaitFirstDown()
-                dragging = true
+                val down = awaitFirstDown(requireUnconsumed = false)
+                down.consume()
+                latestDrag(true)
                 fun update(y: Float) {
                     val pad = 14.dp.toPx()
                     val span = (size.height - pad * 2).coerceAtLeast(1f)
@@ -259,7 +285,7 @@ private fun VolumeRail15(value: Float, modifier: Modifier, onChange: (Float) -> 
                         it.consume()
                     }
                 } finally {
-                    dragging = false
+                    latestDrag(false)
                 }
             }
         }
@@ -401,17 +427,10 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
     val p = LocalPalette.current
     val art by cover(m, s)
     val showArt = art != null && !m.options.optBoolean("noCovers")
-    var confirmDelete by remember(s.id, active) { mutableStateOf(false) }
     var heartTick by remember(s.id) { mutableIntStateOf(0) }
     val heartScale = remember { Animatable(0.35f) }
     val heartAlpha = remember { Animatable(0f) }
 
-    LaunchedEffect(confirmDelete) {
-        if (confirmDelete) {
-            delay(3000)
-            confirmDelete = false
-        }
-    }
     LaunchedEffect(heartTick) {
         if (heartTick > 0) {
             heartScale.snapTo(0.35f)
@@ -480,12 +499,18 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                         )
                     }
             ) {
+                val armOnRecord = active && m.playing
+                val spinning = active && m.playing && m.sheet.isEmpty()
+
                 if (showArt) {
                     Image(art!!, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     // Mini spinning vinyl turntable in bottom-left above caption (exact v1.5)
                     Record(
-                        playing = active && m.playing && m.sheet.isEmpty(),
-                        speed = m.speed,
+                        armOnRecord = armOnRecord,
+                        spinning = spinning,
+                        speed = m.liveSpeed,
+                        interactive = active,
+                        onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
                         mod = Modifier
                             .align(Alignment.BottomStart)
                             .padding(bottom = 38.dp)
@@ -501,8 +526,11 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Record(
-                            playing = active && m.playing && m.sheet.isEmpty(),
-                            speed = m.speed,
+                            armOnRecord = armOnRecord,
+                            spinning = spinning,
+                            speed = m.liveSpeed,
+                            interactive = active,
+                            onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
                             mod = Modifier
                                 .fillMaxHeight(0.86f)
                                 .heightIn(max = 260.dp)
@@ -511,46 +539,35 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                     }
                 }
 
-                // Top-left 2-step Delete pill button (exact v1.5 .track-delete-btn)
+                // Top-left Track Actions button (⋮ — share, rename, cover, playlist, delete)
                 if (active) {
-                    val delBg = if (confirmDelete) Color(0xFFA82924) else Color(0xB8070F17)
-                    val delBorder = if (confirmDelete) Color(0xFFFF9A94) else Color.White.copy(alpha = 0.28f)
-                    val delFg = if (confirmDelete) Color(0xFFFFF5F5) else p.textSoft
-                    Row(
+                    Box(
                         Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
-                            .height(30.dp)
-                            .widthIn(min = 30.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
-                            .background(delBg)
-                            .border(1.dp, delBorder, CircleShape)
-                            .clickable {
-                                if (confirmDelete) {
-                                    confirmDelete = false
-                                    m.remove(s)
-                                } else {
-                                    confirmDelete = true
-                                }
-                            }
-                            .padding(horizontal = if (confirmDelete) 10.dp else 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            .background(if (p.glass) Color(0xB8070F17) else p.raised.copy(alpha = 0.92f))
+                            .border(1.dp, Color.White.copy(alpha = if (p.glass) 0.28f else 0.12f), CircleShape)
+                            .clickable { m.sheet = "track" },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        IconTrash15(delFg)
-                        if (confirmDelete) {
-                            Text("Удалить?", color = delFg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = "Действия с треком",
+                            tint = p.textSoft,
+                            modifier = Modifier.size(19.dp),
+                        )
                     }
 
-                    // Right-side vertical speed control above the tonearm (exact v1.5 .speed-control)
+                    // Right-side vertical speed & pitch control above the tonearm
                     SpeedControl15(
                         m = m,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .padding(end = 10.dp, bottom = 52.dp, top = 16.dp)
+                            .padding(end = 6.dp, bottom = 52.dp, top = 16.dp)
                             .fillMaxHeight(0.62f)
-                            .width(40.dp),
+                            .width(44.dp),
                     )
                 }
 
@@ -617,16 +634,11 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
 @Composable
 private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
-    var value by remember(m.speed) { mutableFloatStateOf(m.speed) }
     var dragging by remember { mutableStateOf(false) }
+    val value = m.liveSpeed
     val pct = ((value - 1f) * 100f).roundToInt()
     val modified = pct != 0
     val label = if (pct > 0) "+$pct%" else "$pct%"
-
-    LaunchedEffect(value) {
-        delay(90)
-        if (abs(value - m.speed) > 0.005f) m.set("playbackRate", value)
-    }
 
     Column(
         modifier,
@@ -635,15 +647,12 @@ private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
     ) {
         Box(
             Modifier
-                .widthIn(min = 36.dp)
+                .widthIn(min = 38.dp)
                 .height(22.dp)
                 .clip(CircleShape)
                 .background(if (p.glass) Color(0xB8070F17) else p.well)
                 .border(1.dp, if (modified) p.accent else Color.White.copy(alpha = 0.28f), CircleShape)
-                .clickable {
-                    value = 1f
-                    m.set("playbackRate", 1f)
-                }
+                .clickable { m.setLiveSpeed(1f, persist = true) }
                 .padding(horizontal = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -662,14 +671,17 @@ private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
                 .fillMaxWidth()
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        val down = awaitFirstDown()
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
                         dragging = true
+                        var latestRate = m.liveSpeed
                         fun update(y: Float) {
                             val pad = 10.dp.toPx()
                             val span = (size.height - pad * 2).coerceAtLeast(1f)
                             val frac = (1f - (y - pad) / span).coerceIn(0f, 1f)
-                            val snapped = (frac * 100f).roundToInt() / 100f + 0.5f
-                            value = if (abs(snapped - 1f) < 0.025f) 1f else snapped
+                            val raw = 0.5f + frac
+                            latestRate = if (abs(raw - 1f) < 0.018f) 1f else raw
+                            m.setLiveSpeed(latestRate, persist = false)
                         }
                         update(down.position.y)
                         try {
@@ -679,6 +691,7 @@ private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
                             }
                         } finally {
                             dragging = false
+                            m.setLiveSpeed(latestRate, persist = true)
                         }
                     }
                 }
@@ -777,38 +790,146 @@ internal fun VinylDiscBadge(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun Record(playing: Boolean, speed: Float, mod: Modifier) {
+internal fun Record(
+    armOnRecord: Boolean,
+    spinning: Boolean,
+    speed: Float,
+    mod: Modifier,
+    interactive: Boolean = false,
+    onScratchSpeed: ((Float, Boolean) -> Unit)? = null,
+) {
     val v = LocalPalette.current.vinyl
     val lifecycle = LocalLifecycleOwner.current
     var angle by remember { mutableFloatStateOf(0f) }
-    val arm by animateFloatAsState(
-        targetValue = if (playing) 0f else -28f,
-        animationSpec = tween(1400, easing = CubicBezierEasing(0.38f, 0f, 0.24f, 1f)),
-        label = "needle",
+    var scratching by remember { mutableStateOf(false) }
+    var pressed by remember { mutableStateOf(false) }
+    val latestSpeed by rememberUpdatedState(speed)
+    val latestScratch by rememberUpdatedState(onScratchSpeed)
+
+    // Initialize arm directly in its current state so opening/closing Settings never replays the drop animation
+    val arm = remember { Animatable(if (armOnRecord) 0f else -28f) }
+    LaunchedEffect(armOnRecord) {
+        val target = if (armOnRecord) 0f else -28f
+        if (abs(arm.value - target) > 0.1f) {
+            arm.animateTo(target, tween(1350, easing = CubicBezierEasing(0.38f, 0f, 0.24f, 1f)))
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
+        label = "vinylPress",
     )
 
-    LaunchedEffect(playing, speed, lifecycle) {
-        if (playing) {
+    LaunchedEffect(spinning, scratching, lifecycle) {
+        if (spinning && !scratching) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var time = android.os.SystemClock.elapsedRealtime()
                 while (isActive) {
                     delay(32)
                     val now = android.os.SystemClock.elapsedRealtime()
-                    angle = (angle + (now - time) * 0.04f * speed) % 360f
+                    angle = (angle + (now - time) * 0.04f * latestSpeed) % 360f
                     time = now
                 }
             }
         }
     }
 
+    val scratchModifier = if (interactive && onScratchSpeed != null) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val sx = size.width / 220f
+                val sy = size.height / 206f
+                val s = min(sx, sy)
+                val cx = 100f * sx
+                val cy = 94f * sy
+                val discR = 74f * s
+                val startRx = down.position.x - cx
+                val startRy = down.position.y - cy
+                val startR = hypot(startRx, startRy)
+                if (startR > discR * 1.10f) return@awaitEachGesture
+
+                pressed = true
+                var activeScratch = false
+                var prevAngle = atan2(startRy, startRx)
+                var smoothedDTheta = 0f
+                var rawRate = latestSpeed
+                val slopPx = 7.dp.toPx()
+                val minStartR = 14.dp.toPx()
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+
+                        val rx = change.position.x - cx
+                        val ry = change.position.y - cy
+                        val r = hypot(rx, ry)
+
+                        if (!activeScratch) {
+                            val dx = change.position.x - down.position.x
+                            val dy = change.position.y - down.position.y
+                            if (hypot(dx, dy) >= slopPx) {
+                                val r0 = startR.coerceAtLeast(1f)
+                                val radial = abs(dx * startRx + dy * startRy) / r0
+                                val tangential = abs(-dx * startRy + dy * startRx) / r0
+                                if (startR >= minStartR && tangential >= radial * 0.85f) {
+                                    activeScratch = true
+                                    scratching = true
+                                    prevAngle = atan2(ry, rx)
+                                    rawRate = latestSpeed
+                                    smoothedDTheta = 0f
+                                    change.consume()
+                                } else {
+                                    // Vertical/radial swipe — let VerticalPager handle it
+                                    break
+                                }
+                            }
+                        } else {
+                            change.consume()
+                            if (r >= 14.dp.toPx()) {
+                                val curAngle = atan2(ry, rx)
+                                var dTheta = curAngle - prevAngle
+                                if (dTheta > PI) dTheta -= (PI * 2).toFloat()
+                                if (dTheta < -PI) dTheta += (PI * 2).toFloat()
+                                prevAngle = curAngle
+
+                                dTheta = dTheta.coerceIn(-0.32f, 0.32f)
+                                smoothedDTheta = smoothedDTheta * 0.35f + dTheta * 0.65f
+                                angle = (angle + smoothedDTheta * (180f / PI.toFloat())) % 360f
+
+                                // Clockwise (+) speeds up; counter-clockwise (-) slows down (1 full turn = 32%)
+                                val deltaRate = (smoothedDTheta / (PI.toFloat() * 2f)) * 0.32f
+                                rawRate = (rawRate + deltaRate).coerceIn(0.5f, 1.5f)
+                                latestScratch?.invoke(rawRate, false)
+                            }
+                        }
+                    }
+                } finally {
+                    pressed = false
+                    if (activeScratch) {
+                        scratching = false
+                        latestScratch?.invoke(rawRate, true)
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
     // Exact v1.5 220x206 turntable coordinates
-    Box(mod) {
+    Box(mod.then(scratchModifier)) {
         // Spinning Vinyl Disc positioned at left=11.82%, top=9.71%, w=67.27%, h=71.84%
         Canvas(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0.4545f, 0.4563f)
+                    scaleX = pressScale
+                    scaleY = pressScale
                     rotationZ = angle
                 }
         ) {
@@ -865,7 +986,7 @@ internal fun Record(playing: Boolean, speed: Float, mod: Modifier) {
             drawCircle(v.armBaseStroke, 15f * s, pivot, style = Stroke(2.6f * s))
             drawCircle(v.armBaseInner, 10f * s, pivot)
 
-            rotate(arm, pivot) {
+            rotate(arm.value, pivot) {
                 val shadowPath = Path().apply {
                     moveTo(190f * sx, 166f * sy)
                     cubicTo(174f * sx, 170f * sy, 164f * sx, 176f * sy, 152f * sx, 174f * sy)

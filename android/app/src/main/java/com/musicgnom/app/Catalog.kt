@@ -72,9 +72,10 @@ internal class CloudControls(private val m: PlayerModel) {
     }
 }
 
-internal data class Remote(val id: String, val title: String, val format: String)
+internal data class Remote(val id: String, val title: String, val format: String, val source: String = "audius")
 internal class Catalog(private val model: PlayerModel) {
-    private val http = OkHttpClient.Builder().callTimeout(15,TimeUnit.SECONDS).build()
+    private val http = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
+    private val userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     var songs by mutableStateOf(emptyList<Remote>())
     var query by mutableStateOf("")
     var link by mutableStateOf("")
@@ -85,8 +86,24 @@ internal class Catalog(private val model: PlayerModel) {
     private var task: Job? = null
 
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
-        http.newCall(Request.Builder().url(url).build()).execute().use {
-            if (!it.isSuccessful) error("Сервис недоступен · HTTP " + it.code)
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
+            .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
+        if (url.contains("api.music.yandex.net")) {
+            req.header("Referer", "https://music.yandex.ru/")
+        }
+        http.newCall(req.build()).execute().use {
+            if (!it.isSuccessful) {
+                val msg = when (it.code) {
+                    401, 403 -> "Сервис ограничил доступ (HTTP ${it.code}). Проверьте публичность ссылки или вставьте список текстом."
+                    429 -> "Слишком много запросов. Повторите позже."
+                    451 -> "Сервис недоступен в этом регионе."
+                    else -> "Сервис недоступен · HTTP ${it.code}"
+                }
+                error(msg)
+            }
             it.body!!.string()
         }
     }
@@ -112,17 +129,48 @@ internal class Catalog(private val model: PlayerModel) {
         return ""
     }
 
-    private suspend fun find(term: String): List<Remote> {
-        val raw = get("https://api.audius.co/v1/tracks/search?limit=40&is_downloadable=true&query="+Uri.encode(term.replace(" - "," ")))
+    private suspend fun findAudius(term: String): List<Remote> {
+        val raw = get("https://api.audius.co/v1/tracks/search?limit=40&is_downloadable=true&app_name=GnomMusic&query=" + Uri.encode(term.replace(" - ", " ")))
         return JSONObject(raw).list("data").rows().mapNotNull { item ->
             val format = item.text("orig_filename").substringAfterLast('.').lowercase()
             val artist = item.optJSONObject("user")?.text("name").orEmpty()
             val title = item.text("title")
             if (!item.optBoolean("is_downloadable") || item.optBoolean("is_download_gated") || item.optBoolean("is_unlisted")
                 || !item.isNull("download_conditions") || item.optJSONObject("download")?.text("url").isNullOrEmpty()
-                || format !in listOf("mp3","wav","flac","m4a","aac","ogg")) null
-            else Remote(item.text("id"),if (title.startsWith("$artist - ",true)) title else "$artist - $title",format)
+                || format !in listOf("mp3", "wav", "flac", "m4a", "aac", "ogg")) null
+            else Remote(item.text("id"), if (title.startsWith("$artist - ", true)) title else "$artist - $title", format, "audius")
         }
+    }
+
+    private suspend fun findArchive(term: String): List<Remote> {
+        val words = term.replace(" - ", " ").trim().split(Regex("\\s+")).filter { it.length >= 2 }.take(6)
+        if (words.isEmpty()) return emptyList()
+        val q = "mediatype:audio AND (" + words.joinToString(" AND ") { w ->
+            val esc = w.replace("\"", "")
+            "(title:(\"$esc\") OR creator:(\"$esc\"))"
+        } + ")"
+        val url = "https://archive.org/advancedsearch.php?q=" + Uri.encode(q) + "&fl[]=identifier,title,creator&rows=25&output=json"
+        val docs = JSONObject(get(url)).optJSONObject("response")?.list("docs")?.rows().orEmpty()
+        return docs.mapNotNull { doc ->
+            val id = doc.text("identifier")
+            val title = doc.text("title")
+            val creator = when (val c = doc.opt("creator")) {
+                is JSONArray -> c.optString(0)
+                is String -> c
+                else -> ""
+            }
+            if (id.isBlank() || title.isBlank()) null
+            else {
+                val label = if (creator.isBlank() || title.startsWith("$creator - ", true)) title else "$creator - $title"
+                Remote(id, label, "mp3", "archive")
+            }
+        }
+    }
+
+    private suspend fun find(term: String): Pair<List<Remote>, String> {
+        val audius = runCatching { findAudius(term) }.getOrNull()
+        if (audius != null) return audius to "Audius"
+        return findArchive(term) to "Archive.org"
     }
 
     fun run(block: suspend () -> Unit) {
@@ -130,36 +178,55 @@ internal class Catalog(private val model: PlayerModel) {
         busy = true
         info = ""
         task = model.job {
-            try { block() } finally { busy=false; model.progress="" }
+            try { block() } finally { busy = false; model.progress = "" }
         }
     }
     fun search() = run {
-        songs = find(query)
-        info = "Открыто для скачивания · " + songs.size
+        val (found, source) = find(query)
+        songs = found
+        info = "$source · открыто для скачивания · ${found.size}"
     }
     fun cancel() {
         task?.cancel()
-        model.job { call(action=model.host.downloads::cancel) }
+        model.job { call(action = model.host.downloads::cancel) }
+    }
+    private suspend fun resolveArchiveUrl(id: String): String {
+        val raw = get("https://archive.org/metadata/" + Uri.encode(id) + "/files")
+        val files = JSONObject(raw).list("result").rows()
+        val preferred = listOf(".mp3", ".m4a", ".ogg", ".flac", ".wav")
+        val match = preferred.firstNotNullOfOrNull { ext ->
+            files.firstOrNull {
+                val name = it.text("name").lowercase()
+                name.endsWith(ext) && !name.contains("_64kb.")
+            } ?: files.firstOrNull { it.text("name").lowercase().endsWith(ext) }
+        } ?: error("В записи нет доступного аудиофайла")
+        val name = match.text("name")
+        val encodedPath = name.split('/').joinToString("/") { Uri.encode(it) }
+        return "https://archive.org/download/${Uri.encode(id)}/$encodedPath"
     }
     private suspend fun download(track: Remote): Song {
-        model.lib.songs.firstOrNull { it.path.contains("/audius-"+track.id+".") }?.let { return it }
-        val row = call(json("id" to track.id),model.host.downloads::download).put("title",track.title)
+        val prefix = if (track.source == "archive") "/archive-" else "/audius-"
+        val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
+        model.lib.songs.firstOrNull { it.path.contains("$prefix$safeId.") }?.let { return it }
+        val args = json("id" to track.id)
+        if (track.source == "archive") args.put("url", resolveArchiveUrl(track.id))
+        val row = call(args, model.host.downloads::download).put("title", track.title)
         val fresh = model.importTracks(json("tracks" to JSONArray().put(row)))
-        return fresh.firstOrNull() ?: model.lib.songs.first { it.path==row.text("path") }
+        return fresh.firstOrNull() ?: model.lib.songs.first { it.path == row.text("path") }
     }
 
     private fun attach(song: Song, requested: String) {
-        val list = model.lib.mixes.find { it.id==target } ?: return
+        val list = model.lib.mixes.find { it.id == target } ?: return
         val entries = JSONArray(list.online)
-        entries.rows().find { it.text("title")==requested }?.put("trackId",song.id)
+        entries.rows().find { it.text("title") == requested }?.put("trackId", song.id)
         val keys = model.lib.songs.associate { it.id to it.key }
         val ordered = entries.rows().mapNotNull { keys[it.text("trackId")] }
-        model.editMix(list.copy(keys=(ordered+list.keys+song.key).distinct(),online=entries.toString()))
+        model.editMix(list.copy(keys = (ordered + list.keys + song.key).distinct(), online = entries.toString()))
     }
     fun save(track: Remote) = run {
         val song = download(track)
         if (target.isNotBlank()) {
-            attach(song,pendingTitle)
+            attach(song, pendingTitle)
             model.sheet = "mix"
         }
         info = "В медиатеке · " + song.title
@@ -169,9 +236,10 @@ internal class Catalog(private val model: PlayerModel) {
         val missing = JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() }
         missing.forEachIndexed { index, row ->
             val title = row.text("title")
-            info = "Поиск " + (index+1) + " из " + missing.size
-            val exact = find(title).singleOrNull { Engine.normalize(it.title)==Engine.normalize(title) }
-            if (exact!=null) attach(download(exact),title)
+            info = "Поиск " + (index + 1) + " из " + missing.size
+            val (results, _) = find(title)
+            val exact = results.singleOrNull { Engine.normalize(it.title) == Engine.normalize(title) }
+            if (exact != null) attach(download(exact), title)
             delay(600)
         }
         info = "Поиск завершён"

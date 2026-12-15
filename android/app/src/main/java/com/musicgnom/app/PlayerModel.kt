@@ -15,6 +15,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 import com.musicgnom.app.MediaPlaybackService as Service
 
 internal suspend fun call(args: JSONObject = JSONObject(), action: (NativeCall) -> Unit): JSONObject =
@@ -54,7 +55,9 @@ internal class PlayerModel(val host: MainActivity) {
     var updateVisible by mutableStateOf(false)
     val prefs = host.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME,Context.MODE_PRIVATE)
     val bands get() = IntArray(5) { options.list("eqBands").optInt(it) }
-    val speed get() = options.optDouble("playbackRate",1.0).toFloat().coerceIn(.5f,1.5f)
+    var liveSpeed by mutableFloatStateOf(1f)
+    val speed get() = liveSpeed
+    private var lastSpeedPushMs = 0L
     val currentMix get() = lib.mixes.find { it.id == mixId }
     val selected get() = lib.mixes.find { it.id == lib.selected }
     val cloud = CloudControls(this)
@@ -76,6 +79,7 @@ internal class PlayerModel(val host: MainActivity) {
         val saved = withContext(Dispatchers.IO) { db.load().also { Engine.index(it.songs) } }
         lib = saved
         options = JSONObject(saved.options)
+        liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
         val active = Service.activeTrackId.ifBlank { prefs.getString("widget_track_id","").orEmpty() }
         val order = if (Service.isUsingNativePlayer) JSONArray(Service.activeQueueIdsJson).strings() else emptyList()
         rebuild(active,order)
@@ -127,8 +131,22 @@ internal class PlayerModel(val host: MainActivity) {
         }
     }
 
+    fun setLiveSpeed(rate: Float, persist: Boolean = false) {
+        val clamped = ((rate.coerceIn(0.5f, 1.5f) * 1000f).roundToInt() / 1000f)
+        liveSpeed = clamped
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (persist) {
+            lastSpeedPushMs = now
+            set("playbackRate", clamped)
+        } else if (now - lastSpeedPushMs >= 45L) {
+            lastSpeedPushMs = now
+            if (Service.isUsingNativePlayer) command(Service.ACTION_SET_SPEED)
+        }
+    }
+
     fun set(key: String, value: Any) {
         options = JSONObject(options.toString()).put(key,value)
+        if (key == "playbackRate") liveSpeed = (value as? Number)?.toFloat()?.coerceIn(0.5f, 1.5f) ?: liveSpeed
         if (key == "volumeKeyControls") Service.volumeKeyControlsEnabled = value == true
         when(key) {
             "shuffle" -> rebuild()
@@ -288,6 +306,7 @@ internal class PlayerModel(val host: MainActivity) {
         if (playing) command(Service.ACTION_PAUSE_NATIVE)
         lib = restored
         options = JSONObject(restored.options)
+        liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
         rebuild()
         save()
         toast("Восстановлено треков · " + restored.songs.size)
