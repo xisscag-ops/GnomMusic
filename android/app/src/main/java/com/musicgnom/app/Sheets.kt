@@ -1,105 +1,302 @@
 package com.musicgnom.app
 
-import androidx.compose.animation.core.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.pager.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.*
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
-import org.json.JSONArray
-import org.json.JSONObject
-import kotlin.math.*
-
-import java.util.UUID
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-@Composable internal fun UpdateRow(m:PlayerModel) {
-    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(18.dp)).padding(9.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(m.updateText,Modifier.weight(1f),fontSize=13.sp)
-        Button({m.install()},contentPadding=PaddingValues(10.dp)) { Text(when {
-            m.updateBusy -> "Отмена"
-            m.update.optBoolean("ready") -> "Установить"
-            else -> "Скачать"
-        }) }
-        IconButton({ m.prefs.edit().putLong("later"+m.update.text("version"),System.currentTimeMillis()+86400000).apply();m.updateVisible=false }) {
-            Icon(Icons.Default.Close,"Позже")
+@Composable
+internal fun UpdateRow(m: PlayerModel) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (p.glass) p.ink else p.surfaceDark)
+            .then(
+                if (p.glass) Modifier.background(Brush.linearGradient(listOf(p.accent.copy(alpha = 0.16f), Color.Transparent)))
+                else Modifier
+            )
+            .border(1.dp, if (p.glass) Color.White.copy(0.28f) else p.borderSoft, shape)
+            .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("GnomMusic", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(m.updateText, color = p.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        GnomPrimaryButton(
+            text = when {
+                m.updateBusy -> "Отмена"
+                m.update.optBoolean("ready") -> "Установить"
+                else -> "Скачать"
+            },
+            onClick = { m.install() },
+            minHeight = 38.dp,
+            radius = 12.dp,
+        )
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable {
+                    m.prefs.edit().putLong("later" + m.update.text("version"), System.currentTimeMillis() + 86400000).apply()
+                    m.updateVisible = false
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("×", color = p.textMuted, fontSize = 22.sp)
         }
     }
 }
 
-@Composable private fun Option(name:String, action:()->Unit) {
-    Surface(action,Modifier.fillMaxWidth(),shape=RoundedCornerShape(15.dp),color=Color.White.copy(.07f)) {
-        Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(name,Modifier.weight(1f),color=Color.White,fontSize=15.sp)
-            Icon(Icons.Default.KeyboardArrowRight,null,tint=accent)
+@Composable
+private fun SectionHeader(title: String, first: Boolean = false) {
+    val p = LocalPalette.current
+    Text(
+        title,
+        color = p.textMuted,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = if (first) 0.dp else 14.dp, bottom = 6.dp, start = 2.dp),
+    )
+}
+
+@Composable
+private fun SheetDivider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.09f)))
+}
+
+@Composable
+private fun SettingRow15(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String = "",
+    icon: ImageVector? = null,
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = p.accent, modifier = Modifier.size(20.dp))
         }
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.textLight, fontSize = 14.sp, lineHeight = 18.sp)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = p.textMuted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        GnomSwitch(checked, onCheckedChange)
     }
 }
 
-@Composable private fun Toggle(name:String,checked:Boolean, action:(Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth().clickable {action(!checked)}.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text(name,Modifier.weight(1f),fontSize=15.sp)
-        Switch(checked,action)
+@Composable
+private fun LibraryActionRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        Icon(icon, null, tint = p.accent, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, color = p.textMuted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        Icon(Icons.Default.KeyboardArrowRight, null, tint = p.textDim, modifier = Modifier.size(18.dp))
     }
-}
-@Composable private fun Header(name:String) {
-    Text(name,color=accent,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=10.dp))
 }
 
-@Composable internal fun Sheets(m:PlayerModel) {
-    val page=m.sheet
-    val title=when(page) {
-        "settings"->"Настройки"
-        "eq"->"Эквалайзер"
-        "mix"->m.currentMix?.name.orEmpty()
-        "add"->"Медиатека"
-        "search"->"Поиск треков"
-        "net"->"Музыка из сети"
-        "track"->"Текущий трек"
-        "import"->"Импорт плейлиста"
-        else->"GnomMusic"
+@Composable
+private fun GnomTextInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else 4,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val p = LocalPalette.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .sheetGroupSurface(p, 14.dp)
+            .padding(horizontal = 12.dp, vertical = if (singleLine) 12.dp else 10.dp),
+        verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (leading != null) leading()
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(placeholder, color = p.textDim, fontSize = 14.5.sp, lineHeight = 20.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                maxLines = maxLines,
+                textStyle = TextStyle(color = p.textLight, fontSize = 14.5.sp, lineHeight = 20.sp),
+                cursorBrush = SolidColor(p.accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (trailing != null) trailing()
     }
-    Dialog({m.sheet=""},DialogProperties(usePlatformDefaultWidth=false)) {
-        Surface(Modifier.fillMaxWidth().padding(12.dp).heightIn(max=760.dp).imePadding(),shape=RoundedCornerShape(26.dp)) {
-            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text(title,Modifier.weight(1f),fontSize=22.sp,fontWeight=FontWeight.Bold,maxLines=2)
-                    IconButton({m.sheet=""}){Icon(Icons.Default.Close,"Закрыть")}
+}
+
+@Composable
+internal fun Sheets(m: PlayerModel) {
+    val p = LocalPalette.current
+    val page = m.sheet
+    val isTopAligned = page == "search" || page == "net" || page == "import"
+    val isMusicDialog = page == "settings" || page == "add"
+
+    Dialog(
+        onDismissRequest = { m.sheet = "" },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(if (p.glass) Color(0x7802050C) else Color(0x99080B0F))
+                .clickable(onClick = { m.sheet = "" })
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            contentAlignment = if (isTopAligned) Alignment.TopCenter else Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 760.dp)
+                    .modalSheetSurface(p, 28.dp)
+                    .clickable(enabled = false) {},
+            ) {
+                // Header
+                val customHeader = page == "mix" || page == "mixEdit"
+                if (!customHeader) {
+                    val title = when (page) {
+                        "settings" -> "Настройки"
+                        "eq" -> "Эквалайзер"
+                        "add" -> "Новый плейлист"
+                        "search" -> "Поиск треков"
+                        "net", "import" -> "Музыка из сети"
+                        "track" -> "Переименовать трек"
+                        else -> "GnomMusic"
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = if (isMusicDialog) 20.dp else 16.dp,
+                                end = 14.dp,
+                                top = if (isMusicDialog) 14.dp else 14.dp,
+                                bottom = if (isMusicDialog) 12.dp else 8.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            title,
+                            Modifier.weight(1f),
+                            color = if (isMusicDialog) p.textLight else p.accent,
+                            fontSize = if (isMusicDialog) 22.sp else 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        GnomCloseButton({ m.sheet = "" }, size = if (isMusicDialog) 38.dp else 32.dp)
+                    }
+                    if (isMusicDialog) SheetDivider()
                 }
-                if(m.progress.isNotBlank()) Text(m.progress,color=accent)
-                key(page) {
-                    if(page=="search" || page=="mix") Songs(m,page=="mix")
-                    else Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                        when(page) {
-                            "settings" -> Settings(m)
-                            "eq" -> Equalizer(m)
-                            "net","import" -> Internet(m,page=="import")
-                            "add" -> Add(m)
-                            "track" -> TrackActions(m)
+
+                if (m.progress.isNotBlank()) {
+                    Text(
+                        m.progress,
+                        color = p.accent,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+
+                key(page, m.mixId) {
+                    when (page) {
+                        "search" -> SearchSheet(m)
+                        "mix" -> MixSheet(m)
+                        "mixEdit" -> MixEditSheet(m)
+                        "net", "import" -> InternetSheet(m, page == "import")
+                        else -> Column(
+                            Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            when (page) {
+                                "settings" -> SettingsSheet(m)
+                                "eq" -> EqualizerSheet(m)
+                                "add" -> AddSheet(m)
+                                "track" -> TrackActionsSheet(m)
+                            }
                         }
                     }
                 }
@@ -108,217 +305,1168 @@ import androidx.compose.ui.window.DialogProperties
     }
 }
 
-@Composable private fun ColumnScope.Songs(m:PlayerModel,mixMode:Boolean) {
-    val mix=if(mixMode) m.currentMix else null
+private fun formatDuration(seconds: Double): String {
+    val total = seconds.roundToInt().coerceAtLeast(0)
+    return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
+}
+
+@Composable
+private fun TrackRow15(
+    m: PlayerModel,
+    song: Song,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .sheetGroupSurface(p, 14.dp, highlighted = isCurrent)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = if (onRemove != null) 6.dp else 10.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        val bitmap by cover(m, song)
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.well),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null && !m.options.optBoolean("noCovers")) {
+                Image(bitmap!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                VinylDiscBadge(Modifier.size(30.dp))
+            }
+        }
+
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                song.title,
+                color = if (isCurrent) p.accent else p.textLight,
+                fontSize = 13.5.sp,
+                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (song.seconds > 0) {
+                Text(formatDuration(song.seconds), color = p.textDim, fontSize = 11.5.sp)
+            }
+        }
+
+        if (onRemove != null) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x38A82924))
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("✕", color = Color(0xFFFFB8B3), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.SearchSheet(m: PlayerModel) {
+    val p = LocalPalette.current
     var query by remember { mutableStateOf("") }
-    var editing by remember { mutableStateOf(false) }
-    val tracks=m.lib.songs
-    val all=remember(tracks,mix) {
-        if (mix==null) tracks else {
-            val byKey=tracks.associateBy { it.key }
-            mix.keys.mapNotNull { byKey[it] }
+    val tracks = m.lib.songs
+    val visible by produceState(tracks, tracks, query) {
+        value = if (query.isBlank()) tracks else withContext(Dispatchers.Default) {
+            Engine.search(query).map { tracks.getOrNull(it) }.filterNotNull()
         }
     }
-    val visible by produceState(all,all,query) {
-        value=if(query.isBlank()) all else withContext(Dispatchers.Default) {
-            val ids=Engine.search(query).mapNotNullSafe(tracks)
-            if(mix==null) ids else ids.filter { it.key in mix.keys }
-        }
-    }
-    if(mix==null) {
-        OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("Название или исполнитель")},singleLine=true)
-        Option("Поиск в интернете") {m.catalog.query=query;m.catalog.target="";m.sheet="net"}
-        Option("Импорт плейлиста") {m.sheet="import"}
-    } else {
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-            Button({m.select(mix.id,all.firstOrNull())},enabled=all.isNotEmpty()){Text("Играть")}
-            TextButton({editing=!editing}){Text(if(editing) "Готово" else "Изменить")}
-        }
-        if(editing && mix.id !in listOf(LIKES,DOWNLOADS)) {
-            var name by remember {mutableStateOf(mix.name)}
-            var art by remember(mix.id) { mutableStateOf(mix.art) }
-            OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),singleLine=true)
-            ArtPicker(m,art) { art=it }
-            Row {
-                TextButton({m.editMix(mix.copy(name=name.trim(),art=art));editing=false},enabled=name.isNotBlank()){Text("Сохранить")}
-                TextButton({m.editMix(mix,true);m.sheet=""}){Text("Удалить плейлист")}
+
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        GnomTextInput(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = "Название трека или исполнитель...",
+            leading = { IconSearch15(p.textDim, Modifier.size(18.dp)) },
+            trailing = if (query.isNotEmpty()) {
+                {
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { query = "" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("✕", color = p.textLight, fontSize = 11.sp)
+                    }
+                }
+            } else null,
+        )
+
+        GnomGhostButton(
+            text = "Поиск в интернете и импорт плейлиста",
+            onClick = {
+                m.catalog.query = query
+                m.catalog.target = ""
+                m.sheet = "net"
+            },
+            modifier = Modifier.fillMaxWidth(),
+            minHeight = 38.dp,
+        )
+
+        Text("${visible.size} треков", color = p.textMuted, fontSize = 12.sp)
+
+        if (visible.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceSubtle).padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Ничего не найдено", color = p.textMuted, fontSize = 13.sp)
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f, fill = false).heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(visible, key = { it.id }) { song ->
+                    TrackRow15(m, song, isCurrent = m.song?.id == song.id, onClick = { m.select("", song) })
+                }
             }
         }
-        if(mix.online.isNotBlank()) {
-            val missing=JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() }
-            if(missing.isNotEmpty()) {
-                Option(if(m.catalog.busy) "Остановить" else "Скачать совпадения · "+missing.size) {
-                    if(m.catalog.busy) m.catalog.cancel() else m.catalog.batch(mix)
+    }
+}
+
+@Composable
+private fun ColumnScope.MixSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    val mix = m.currentMix ?: return
+    val isBuiltIn = mix.id == LIKES || mix.id == DOWNLOADS
+    var confirmDelete by remember(mix.id) { mutableStateOf(false) }
+
+    LaunchedEffect(confirmDelete) {
+        if (confirmDelete) {
+            delay(3000)
+            confirmDelete = false
+        }
+    }
+
+    val tracks = m.lib.songs
+    val songs = remember(tracks, mix) {
+        val byKey = tracks.associateBy { it.key }
+        mix.keys.mapNotNull { byKey[it] }
+    }
+    val art by produceState<ImageBitmap?>(null, mix.art) {
+        value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
+    }
+
+    Column(
+        Modifier.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Header with cover thumbnail
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.accent.copy(alpha = 0.14f))
+                    .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (art != null && !m.options.optBoolean("noCovers")) {
+                    Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else if (mix.id == LIKES) {
+                    Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
+                } else {
+                    VinylDiscBadge(Modifier.size(34.dp))
                 }
-                if(m.catalog.info.isNotBlank()) Text(m.catalog.info)
-                LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            }
+            Column(Modifier.weight(1f)) {
+                Text(mix.name, color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${songs.size} треков", color = p.textMuted, fontSize = 12.sp)
+            }
+            GnomCloseButton({ m.sheet = "" }, size = 32.dp)
+        }
+
+        // Action row: Play, All tracks, Edit, Delete
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            GnomPrimaryButton(
+                text = "▶ Слушать",
+                onClick = { m.select(mix.id, songs.firstOrNull()) },
+                enabled = songs.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+                minHeight = 40.dp,
+            )
+            if (m.lib.selected == mix.id) {
+                GnomGhostButton(
+                    text = "Все треки",
+                    onClick = { m.select("", m.song) },
+                    minHeight = 40.dp,
+                )
+            }
+            GnomGhostButton(
+                text = "✎",
+                onClick = { m.sheet = "mixEdit" },
+                minHeight = 40.dp,
+            )
+            if (!isBuiltIn) {
+                GnomDangerButton(
+                    text = if (confirmDelete) "Точно?" else "🗑",
+                    onClick = {
+                        if (confirmDelete) {
+                            m.editMix(mix, remove = true)
+                            m.sheet = ""
+                        } else {
+                            confirmDelete = true
+                        }
+                    },
+                    confirming = confirmDelete,
+                    minHeight = 40.dp,
+                )
+            }
+        }
+
+        // Online missing tracks (if imported)
+        if (mix.online.isNotBlank()) {
+            val missing = remember(mix.online) {
+                runCatching { JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() } }.getOrDefault(emptyList())
+            }
+            if (missing.isNotEmpty()) {
+                GnomGhostButton(
+                    text = if (m.catalog.busy) "Остановить" else "Скачать совпадения · ${missing.size}",
+                    onClick = { if (m.catalog.busy) m.catalog.cancel() else m.catalog.batch(mix) },
+                    modifier = Modifier.fillMaxWidth(),
+                    accentText = true,
+                )
+                if (m.catalog.info.isNotBlank()) {
+                    Text(m.catalog.info, color = p.accent, fontSize = 12.sp)
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(missing) { row ->
-                        OutlinedButton({ m.catalog.target=mix.id;m.catalog.pendingTitle=row.text("title")
-                            m.catalog.query=row.text("title");m.sheet="net";m.catalog.search() }) {
-                            Text("Найти · "+row.text("title"))
+                        GnomGhostButton(
+                            text = "Найти · ${row.text("title")}",
+                            onClick = {
+                                m.catalog.target = mix.id
+                                m.catalog.pendingTitle = row.text("title")
+                                m.catalog.query = row.text("title")
+                                m.sheet = "net"
+                                m.catalog.search()
+                            },
+                            minHeight = 34.dp,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (songs.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceSubtle).padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("В плейлисте пока нет треков", color = p.textMuted, fontSize = 13.sp)
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f, fill = false).heightIn(max = 400.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(songs, key = { it.id }) { song ->
+                    TrackRow15(
+                        m = m,
+                        song = song,
+                        isCurrent = m.song?.id == song.id,
+                        onClick = { m.select(mix.id, song) },
+                        onRemove = { m.include(mix, song) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.MixEditSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    val mix = m.currentMix ?: return
+    val pos = m.lib.mixes.indexOfFirst { it.id == mix.id }
+    val total = m.lib.mixes.size
+    val isBuiltIn = mix.id == LIKES || mix.id == DOWNLOADS
+
+    var name by remember(mix.id) { mutableStateOf(mix.name) }
+    val selectedKeys = remember(mix.id) { mutableStateListOf<String>() }
+
+    val songs = remember(m.lib.songs, mix) {
+        val byKey = m.lib.songs.associateBy { it.key }
+        mix.keys.mapNotNull { byKey[it] }
+    }
+    val art by produceState<ImageBitmap?>(null, mix.art) {
+        value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            m.job {
+                val encoded = withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver, uri) }
+                m.editMix(mix.copy(art = encoded))
+            }
+        }
+    }
+
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.accent.copy(alpha = 0.14f))
+                    .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
+                else VinylDiscBadge(Modifier.size(34.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(mix.name, color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Позиция: ${pos + 1} из $total", color = p.textMuted, fontSize = 12.sp)
+            }
+            GnomCloseButton({ m.sheet = "" }, size = 32.dp)
+        }
+
+        if (!isBuiltIn) {
+            Text("Название плейлиста", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GnomTextInput(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    placeholder = "Название",
+                    modifier = Modifier.weight(1f),
+                )
+                GnomPrimaryButton(
+                    text = "OK",
+                    onClick = { if (name.isNotBlank()) m.editMix(mix.copy(name = name.trim())) },
+                    enabled = name.isNotBlank() && name.trim() != mix.name,
+                )
+            }
+        }
+
+        // Cover section
+        Text("Обложка плейлиста", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GnomPrimaryButton(
+                text = "Выбрать обложку",
+                onClick = { picker.launch("image/*") },
+                modifier = Modifier.weight(1f),
+            )
+            GnomGhostButton(
+                text = "Сбросить",
+                onClick = { m.editMix(mix.copy(art = "")) },
+                enabled = mix.art.isNotBlank(),
+            )
+        }
+
+        // Reorder section
+        Text("Передвинуть плейлист", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GnomGhostButton(
+                text = "← Влево",
+                onClick = { m.moveMix(mix.id, -1) },
+                enabled = pos > 0,
+                modifier = Modifier.weight(1f),
+            )
+            GnomGhostButton(
+                text = "Вправо →",
+                onClick = { m.moveMix(mix.id, +1) },
+                enabled = pos in 0 until total - 1,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        SheetDivider()
+
+        // Multi-select remove tracks
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Удалить лишние треки", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            if (songs.isNotEmpty()) {
+                val allSelected = selectedKeys.size == songs.size
+                GnomGhostButton(
+                    text = if (allSelected) "Снять все" else "Выбрать все",
+                    onClick = {
+                        if (allSelected) selectedKeys.clear()
+                        else {
+                            selectedKeys.clear()
+                            selectedKeys.addAll(songs.map { it.key })
+                        }
+                    },
+                    minHeight = 30.dp,
+                    radius = 10.dp,
+                )
+            }
+        }
+
+        if (songs.isEmpty()) {
+            Text("В плейлисте нет треков", color = p.textMuted, fontSize = 12.5.sp)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                songs.take(80).forEach { song ->
+                    val checked = song.key in selectedKeys
+                    val rowShape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(rowShape)
+                            .background(if (checked) Color(0x3DA82924) else if (p.glass) Color.White.copy(0.06f) else p.well)
+                            .border(1.dp, if (checked) Color(0xFFFF8E88) else p.borderSoft, rowShape)
+                            .clickable {
+                                if (checked) selectedKeys.remove(song.key) else selectedKeys.add(song.key)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (checked) Color(0xFFD6453F) else p.pillDark)
+                                .border(1.8.dp, if (checked) Color(0xFFFF8E88) else p.accent.copy(0.55f), RoundedCornerShape(6.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (checked) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(song.title, color = p.textLight, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (song.seconds > 0) {
+                                Text(formatDuration(song.seconds), color = p.textDim, fontSize = 11.sp)
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    Text("Треков · "+visible.size,color=accent)
-    LazyColumn(Modifier.weight(1f,false)) {
-        items(visible,key={it.id}) { song ->
-            Row(Modifier.fillMaxWidth().clickable{m.select(mix?.id.orEmpty(),song)}.padding(vertical=7.dp),verticalAlignment=Alignment.CenterVertically) {
-                val bitmap by cover(m,song)
-                if(bitmap!=null) Image(bitmap!!,null,Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)),contentScale=ContentScale.Crop)
-                else Record(false,1f,Modifier.size(42.dp))
-                Text(song.title,Modifier.weight(1f).padding(horizontal=9.dp),fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                if(editing && mix!=null) IconButton({m.include(mix,song)}){Icon(Icons.Default.Close,"Убрать")}
-            }
-        }
-    }
-}
-private fun IntArray.mapNotNullSafe(rows:List<Song>) = mapNotNullIndex(rows)
-private fun IntArray.mapNotNullIndex(rows:List<Song>) = map {rows.getOrNull(it)}.filterNotNull()
 
-@Composable private fun ArtPicker(m:PlayerModel,art:String,change:(String)->Unit) {
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if(uri!=null) m.job { change(withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver,uri) }) }
-    }
-    Row {
-        TextButton({picker.launch("image/*")}) { Text(if(art.isBlank()) "Выбрать обложку" else "Заменить обложку") }
-        if(art.isNotBlank()) TextButton({change("")}) { Text("Убрать") }
+        GnomDangerButton(
+            text = "Удалить выбранные (${selectedKeys.size})",
+            onClick = {
+                m.removeKeysFromMix(mix, selectedKeys.toSet())
+                selectedKeys.clear()
+            },
+            confirming = selectedKeys.isNotEmpty(),
+            enabled = selectedKeys.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
-@Composable private fun Add(m:PlayerModel) {
-    var name by remember {mutableStateOf("")}
-    var include by remember {mutableStateOf(m.song!=null)}
-    OutlinedTextField(name,{name=it.take(40)},Modifier.fillMaxWidth(),label={Text("Название плейлиста")},singleLine=true)
+@Composable
+private fun AddSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    var name by remember { mutableStateOf("") }
+    var include by remember { mutableStateOf(m.song != null) }
     var art by remember { mutableStateOf("") }
-    ArtPicker(m,art) { art=it }
-    if(m.song!=null) Toggle("Добавить текущий трек",include){include=it}
-    Button({m.editMix(Mix(UUID.randomUUID().toString(),name.trim(),if(include) listOfNotNull(m.song?.key) else emptyList(),art));m.sheet=""},Modifier.fillMaxWidth(),enabled=name.isNotBlank()){Text("Создать плейлист")}
-    Option("Выбрать аудиофайлы") {m.job{ val res=call(action=m.host.files::pickAudioFiles);m.importTracks(res);m.sheet="" }}
-    Option("Найти все MP3") {m.job {m.scan();m.sheet=""}}
-    Option("Импорт из интернета"){m.sheet="import"}
-    if(m.song!=null) Option("Поделиться треком"){share(m)}
-    if(m.selected!=null) Option("Показать все треки"){m.select("",m.song)}
-}
-private fun share(m:PlayerModel) {
-    val s=m.song?:return
-    m.job {call(json("path" to s.path,"contentUri" to s.uri,"title" to s.title,"target" to "share"),m.host.files::shareTrack)}
-}
-
-@Composable private fun TrackActions(m:PlayerModel) {
-    val song=m.song?:return
-    var name by remember(song){ mutableStateOf(song.title) }
-    var confirm by remember { mutableStateOf(false) }
-    OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),label={Text("Название")})
-    Button({m.rename(song,name);m.sheet=""}){Text("Сохранить")}
-    Option("Поделиться треком"){share(m)}
-    Option("Добавить в плейлист"){m.sheet="";m.adding=true}
-    Option(if(confirm) "Подтвердить удаление из медиатеки" else "Убрать из медиатеки") {
-        if(confirm){m.remove(song);m.sheet=""} else confirm=true
+    val artBitmap by produceState<ImageBitmap?>(null, art) {
+        value = withContext(Dispatchers.Default) { mixThumbnail(art) }
     }
-}
-
-@Composable private fun Equalizer(m:PlayerModel) {
-    val presets=mapOf("Сброс" to listOf(0,0,0,0,0),"Бас" to listOf(9,5,-1,-2,2),"Панк" to listOf(6,3,-3,5,7),"Вокал" to listOf(-4,1,7,5,1))
-    LazyRow { items(presets.keys.toList()){name-> TextButton({m.set("eqBands",JSONArray(presets[name]))}){Text(name)}} }
-    listOf("60 Гц","230 Гц","910 Гц","3,6 кГц","14 кГц").forEachIndexed { i,label ->
-        val bands=m.bands
-        var gain by remember(bands[i]) {mutableFloatStateOf(bands[i].toFloat())}
-        Text(label+"  ·  "+gain.roundToInt()+" дБ")
-        Slider(gain,{gain=it},valueRange=-12f..12f,onValueChangeFinished={
-            bands[i]=gain.roundToInt();m.set("eqBands",JSONArray(bands.toList()))
-        })
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            m.job { art = withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver, uri) } }
+        }
     }
-}
 
-@Composable private fun Settings(m:PlayerModel) {
-    val options=m.options
-    val cloud=m.cloud
-    var exporting by remember {mutableStateOf(false)}
-    Header("Оформление")
-    Toggle("Жидкое стекло",options.text("appearance")!="plain"){m.set("appearance",if(it)"glass" else "plain")}
-    Row(Modifier.fillMaxWidth(),Arrangement.SpaceEvenly) {
-        listOf("green" to 0xFF73E9C9,"taupe" to 0xFFDABAA6,"sand" to 0xFFFFC384,"lavender" to 0xFFD1B1FF).forEach { (id,color) ->
-            Box(Modifier.size(46.dp).clip(CircleShape).background(Color(color)).clickable{m.set("theme",id)},Alignment.Center) {
-                if(options.text("theme").ifBlank{"green"}==id) Icon(Icons.Default.Check,id,tint=Color.Black)
+    // Vinyl Sleeve Cover Stage (exact v1.5 .cover-stage with vinyl peeking out to the right!)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawRect(
+                    Brush.radialGradient(
+                        listOf(p.accent.copy(alpha = 0.14f), Color.Transparent),
+                        center = center,
+                        radius = size.minDimension * 0.9f,
+                    )
+                )
+            }
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .width(140.dp)
+                .height(100.dp)
+                .clickable { picker.launch("image/*") },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Peeking vinyl disc on the right
+            VinylDiscBadge(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(92.dp)
+            )
+            // Square album sleeve on the left
+            Box(
+                Modifier
+                    .size(96.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (p.glass) p.ink.copy(0.88f) else p.well)
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (artBitmap != null) {
+                    Image(artBitmap!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Icon(Icons.Default.Add, null, tint = p.textDim, modifier = Modifier.size(28.dp))
+                }
+            }
+            // Accent edit badge at bottom-right of sleeve
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = 68.dp, y = 4.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(p.accent)
+                    .border(2.5.dp, if (p.glass) p.ink else p.surface, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Edit, "Выбрать обложку", tint = p.pillDark, modifier = Modifier.size(16.dp))
             }
         }
-    }
-    Header("Плеер и лента")
-    Toggle("Винил вместо обложек",options.optBoolean("noCovers")){m.set("noCovers",it)}
-    Toggle("Обложки из интернета",options.optBoolean("onlineCovers")){m.set("onlineCovers",it)}
-    Toggle("Автозапуск при прокрутке",options.optBoolean("autoPlayOnScroll",true)){m.set("autoPlayOnScroll",it)}
-    Toggle("Смена трека кнопками громкости",options.optBoolean("volumeKeyControls",true)){m.set("volumeKeyControls",it)}
-    Header("Медиатека")
-    val auto=options.optBoolean("autoImportMp3")
-    Toggle("Автодобавление MP3",auto){m.set("autoImportMp3",it)}
-    Text((if(auto)"Активно" else "Выключено")+" · треков "+m.lib.songs.size,fontSize=13.sp)
-    Option("Найти MP3"){m.job{m.scan()}}
-    Option("Показать все треки"){m.select("",m.song)}
-    Header("Личное облако · Nextcloud")
-    if(cloud.busy) Option("Отменить"){cloud.run("cancel")}
-    else if(cloud.user.isBlank()) {
-        OutlinedTextField(cloud.server,{cloud.server=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Адрес сервера HTTPS")})
-        Row { Button({cloud.run("connect")}){Text("Войти")};TextButton({cloud.run("signup")}){Text("Регистрация")} }
-    } else {
-        Text(cloud.user)
-        Toggle("Автосохранение",cloud.enabled){cloud.run("auto")}
-        Text(cloud.status,fontSize=13.sp)
-        if(cloud.confirm.isNotBlank()) {
-            Text(if(cloud.confirm=="backup")"Заменить копию в облаке?" else "Заменить медиатеку на телефоне?")
-            Row { Button({cloud.run("yes")}){Text("Продолжить")};TextButton({cloud.confirm=""}){Text("Отмена")} }
-        } else {
-            Option("Сохранить"){cloud.run("backup")}
-            Option("Восстановить"){cloud.run("restore")}
-            TextButton({cloud.run("logout")}){Text("Выйти из аккаунта")}
+
+        if (art.isNotBlank()) {
+            Text(
+                "Сбросить обложку",
+                color = p.textMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.clickable { art = "" }.padding(4.dp),
+            )
         }
     }
-    Header("Резервная копия")
-    if(exporting) Option("Отменить сборку"){m.job {call(action=m.host.files::cancelExport)}}
-    else {
-        for(target in listOf("share","telegram")) Option(if(target=="share") "Поделиться" else "В Telegram"){
+
+    // Name input with 0 / 40 counter
+    GnomTextInput(
+        value = name,
+        onValueChange = { name = it.take(40) },
+        placeholder = "Название плейлиста",
+        trailing = {
+            Text("${name.length} / 40", color = p.textDim, fontSize = 12.sp)
+        },
+    )
+
+    if (m.song != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            SettingRow15(
+                title = "Добавить текущий трек",
+                subtitle = m.song?.title.orEmpty(),
+                checked = include,
+                onCheckedChange = { include = it },
+                icon = Icons.Default.PlayArrow,
+            )
+        }
+    }
+
+    GnomPrimaryButton(
+        text = "Создать плейлист",
+        onClick = {
+            m.editMix(Mix(UUID.randomUUID().toString(), name.trim(), if (include) listOfNotNull(m.song?.key) else emptyList(), art))
+            m.sheet = ""
+        },
+        enabled = name.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+        minHeight = 48.dp,
+        radius = 15.dp,
+    )
+
+    SectionHeader("Музыка")
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        LibraryActionRow("Выбрать файлы", "MP3, WAV, OGG и другие форматы", Icons.Default.Add) {
             m.job {
-                exporting=true
-                try {
-                    val raw=withContext(Dispatchers.IO){m.lib.copy(options=m.options.toString()).export()}
-                    call(json("json" to raw,"target" to target),m.host.files::exportBackup)
-                } finally {exporting=false;m.progress=""}
+                val res = call(action = m.host.files::pickAudioFiles)
+                m.importTracks(res)
+                m.sheet = ""
             }
         }
-        Option("Импортировать копию"){m.job {
-            val res=call(action=m.host.files::importBackupFile)
-            if(!res.optBoolean("cancelled")) m.restore(res.getString("json"))
-            m.progress=""
-        }}
+        SheetDivider()
+        LibraryActionRow("Найти все MP3", "Собрать треки в «downloads»", Icons.Default.Search) {
+            m.job { m.scan(); m.sheet = "" }
+        }
+        SheetDivider()
+        LibraryActionRow("Импорт из интернета", "Плейлист по ссылке или трек по названию", Icons.Default.List) {
+            m.sheet = "import"
+        }
+        if (m.song != null) {
+            SheetDivider()
+            LibraryActionRow("Отправить в Telegram", "Текущий трек", Icons.Default.Share) {
+                share(m)
+            }
+        }
     }
-    Header("GnomMusic 2.0.0")
-    if(m.update.text("version").isNotEmpty()) UpdateRow(m)
-    else {Text(m.updateText);Option("Проверить обновления"){m.checkUpdate(true)}}
+
+    if (m.selected != null) {
+        GnomGhostButton(
+            text = "Показать все треки",
+            onClick = { m.select("", m.song) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
-@Composable private fun Internet(m:PlayerModel,importing:Boolean) {
-    val c=m.catalog
-    val file=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if(uri!=null) m.job { c.link=withContext(Dispatchers.IO) {
-            m.host.contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
-                val chars=CharArray(500001);val size=reader.read(chars);require(size in 1..500000)
-                String(chars,0,size)
-            }
-        } }
+private fun share(m: PlayerModel) {
+    val s = m.song ?: return
+    m.job {
+        call(json("path" to s.path, "contentUri" to s.uri, "title" to s.title, "target" to "share"), m.host.files::shareTrack)
     }
-    if(importing) {
-        OutlinedTextField(c.link,{c.link=it},Modifier.fillMaxWidth(),label={Text("Ссылка или список песен")},maxLines=5)
-        Text("Яндекс Музыка, Deezer, Spotify или по одной песне на строку.",fontSize=13.sp)
-        TextButton({file.launch(arrayOf("*/*"))}){Text("TXT / M3U")}
-        Button({if(c.busy)c.cancel() else c.importList()}){Text(if(c.busy)"Остановить" else "Импортировать")}
-        Option("Поиск трека"){c.target="";m.sheet="net"}
-    } else {
-        OutlinedTextField(c.query,{c.query=it},Modifier.fillMaxWidth(),singleLine=true,label={Text("Исполнитель или трек")})
-        Text("Полные записи с открытым скачиванием на Audius",fontSize=13.sp)
-        Button({if(c.busy)c.cancel() else c.search()}){Text(if(c.busy)"Остановить" else "Найти")}
-        Text(c.info)
-        c.songs.forEach { track -> Option(track.title+" · "+track.format+" ↓"){c.save(track)} }
+}
+
+@Composable
+private fun TrackActionsSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    val song = m.song ?: return
+    var name by remember(song.id) { mutableStateOf(song.title) }
+    var confirm by remember(song.id) { mutableStateOf(false) }
+
+    Text("Новое название трека", color = p.textSoft, fontSize = 13.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        GnomTextInput(
+            value = name,
+            onValueChange = { name = it.take(80) },
+            placeholder = "Исполнитель - Название",
+            modifier = Modifier.weight(1f),
+        )
+        GnomPrimaryButton(
+            text = "Сохранить",
+            onClick = {
+                m.rename(song, name)
+                m.sheet = ""
+            },
+            enabled = name.isNotBlank(),
+        )
+    }
+
+    SheetDivider()
+
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        LibraryActionRow("Найти обложку в интернете", "Обновить обложку через Deezer / iTunes", Icons.Default.Refresh) {
+            m.job {
+                val url = m.catalog.image(song.title)
+                if (url.isNotBlank()) {
+                    val key = JSONArray(listOf(song.id, song.title)).toString()
+                    call(json("key" to key, "path" to song.path, "contentUri" to song.uri, "url" to url), m.host.covers::loadCover)
+                    evictArtCache(song)
+                    m.toast("Обложка обновлена")
+                } else {
+                    m.toast("Обложка не найдена")
+                }
+                m.sheet = ""
+            }
+        }
+        SheetDivider()
+        LibraryActionRow("Добавить в плейлист", "Выбрать плейлист в нижней панели", Icons.Default.Add) {
+            m.sheet = ""
+            m.adding = true
+        }
+        SheetDivider()
+        LibraryActionRow("Поделиться треком", "Отправить аудиофайл", Icons.Default.Share) {
+            share(m)
+        }
+    }
+
+    GnomDangerButton(
+        text = if (confirm) "Подтвердить удаление из медиатеки" else "Удалить трек из медиатеки",
+        onClick = {
+            if (confirm) {
+                m.remove(song)
+                m.sheet = ""
+            } else {
+                confirm = true
+            }
+        },
+        confirming = confirm,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun EqualizerSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    val presets = listOf(
+        "Flat" to listOf(0, 0, 0, 0, 0),
+        "Bass" to listOf(9, 5, -1, -2, 2),
+        "Rock" to listOf(6, 3, -3, 5, 7),
+        "Vocal" to listOf(-4, 1, 7, 5, 1),
+    )
+    val currentBands = m.bands.toList()
+
+    // 4 preset chips row (exact v1.5 .eq-presets)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        presets.forEach { (label, values) ->
+            val active = currentBands == values
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .then(if (active) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
+                    .clickable { m.set("eqBands", JSONArray(values)) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    color = if (active) p.pillDark else p.textLight,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+
+    // 5 vertical EQ sliders side-by-side (exact v1.5 .eq-sliders)
+    val labels = listOf("60 Гц", "230 Гц", "910 Гц", "3.6 кГц", "14 кГц")
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        labels.forEachIndexed { idx, freq ->
+            var gain by remember(currentBands[idx]) { mutableFloatStateOf(currentBands[idx].toFloat()) }
+            val rounded = gain.roundToInt()
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (rounded > 0) "+$rounded" else "$rounded",
+                    color = p.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                VerticalEqSlider15(
+                    value = gain,
+                    onChange = { gain = it },
+                    onFinished = {
+                        val next = m.bands
+                        next[idx] = gain.roundToInt().coerceIn(-12, 12)
+                        m.set("eqBands", JSONArray(next.toList()))
+                    },
+                    modifier = Modifier.height(126.dp).fillMaxWidth(),
+                )
+                Text(freq, color = p.textMuted, fontSize = 11.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerticalEqSlider15(
+    value: Float,
+    onChange: (Float) -> Unit,
+    onFinished: () -> Unit,
+    modifier: Modifier,
+) {
+    val p = LocalPalette.current
+    val latestChange by rememberUpdatedState(onChange)
+    val latestFinish by rememberUpdatedState(onFinished)
+
+    Canvas(
+        modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                fun update(y: Float) {
+                    val pad = 10.dp.toPx()
+                    val span = (size.height - pad * 2).coerceAtLeast(1f)
+                    val frac = (1f - (y - pad) / span).coerceIn(0f, 1f)
+                    latestChange(-12f + frac * 24f)
+                }
+                update(down.position.y)
+                drag(down.id) {
+                    update(it.position.y)
+                    it.consume()
+                }
+                latestFinish()
+            }
+        }
+    ) {
+        val cx = size.width / 2f
+        val pad = 10.dp.toPx()
+        val topY = pad
+        val botY = size.height - pad
+        val midY = (topY + botY) / 2f
+        val frac = ((value + 12f) / 24f).coerceIn(0f, 1f)
+        val thumbY = botY - (botY - topY) * frac
+
+        // Track
+        drawLine(Color.White.copy(alpha = 0.22f), Offset(cx, topY), Offset(cx, botY), 5.dp.toPx(), StrokeCap.Round)
+        // Center 0 dB tick
+        drawLine(Color.White.copy(alpha = 0.35f), Offset(cx - 7.dp.toPx(), midY), Offset(cx + 7.dp.toPx(), midY), 1.5.dp.toPx())
+        // Active fill from center to thumb
+        drawLine(p.accent, Offset(cx, midY), Offset(cx, thumbY), 5.dp.toPx(), StrokeCap.Round)
+        // Thumb
+        val r = 8.5.dp.toPx()
+        if (p.glass) {
+            drawCircle(
+                Brush.radialGradient(listOf(Color.White, p.accent), Offset(cx - r * 0.25f, thumbY - r * 0.3f), r * 1.4f),
+                r,
+                Offset(cx, thumbY),
+            )
+            drawCircle(Color.White.copy(0.75f), r, Offset(cx, thumbY), style = Stroke(1.dp.toPx()))
+        } else {
+            drawCircle(p.accent, r, Offset(cx, thumbY))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    val options = m.options
+    val cloud = m.cloud
+    var exporting by remember { mutableStateOf(false) }
+
+    SectionHeader("Оформление", first = true)
+
+    // Appearance segmented tabs: Жидкое стекло / Обычный
+    GnomSegmentedTabs(
+        leftLabel = "Жидкое стекло",
+        rightLabel = "Обычный",
+        selectedRight = options.text("appearance") == "plain",
+        onSelect = { plain -> m.set("appearance", if (plain) "plain" else "glass") },
+    )
+
+    // 4-column Theme Switcher with mini vinyl swatches (exact v1.5 .theme-switcher)
+    val themes = listOf(
+        Triple("green", "Зелёный", (if (p.glass) Color(0xFF5DF8D0) else Color(0xFFC4F54A)) to (if (p.glass) Color(0xFF165A53) else Color(0xFF566A10))),
+        Triple("taupe", "Камень", Color(0xFFE3C0A2) to Color(0xFF6B5B54)),
+        Triple("sand", "Песок", Color(0xFFFFD3A2) to Color(0xFFAA7A50)),
+        Triple("lavender", "Лаванда", Color(0xFFCBB6FF) to Color(0xFF665C90)),
+    )
+    val activeTheme = options.text("theme").ifBlank { "green" }
+
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        themes.forEach { (id, label, colors) ->
+            val isActive = activeTheme == id
+            Column(
+                Modifier
+                    .weight(1f)
+                    .sheetGroupSurface(p, 16.dp, highlighted = isActive)
+                    .clickable { m.set("theme", id) }
+                    .padding(vertical = 10.dp, horizontal = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    MiniVinylSwatch(colors.first, colors.second, Modifier.size(38.dp))
+                    if (isActive) {
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(17.dp)
+                                .clip(CircleShape)
+                                .background(p.accent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Default.Check, null, tint = p.pillDark, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
+                Text(
+                    label,
+                    color = if (isActive) p.accent else p.textLight,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
+    SectionHeader("Плеер и лента")
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        SettingRow15("Винил вместо обложек", options.optBoolean("noCovers"), { m.set("noCovers", it) }, icon = Icons.Default.Star)
+        SheetDivider()
+        SettingRow15(
+            "Обложки из интернета",
+            options.optBoolean("onlineCovers"),
+            { m.set("onlineCovers", it) },
+            subtitle = "Сохранять обложки всех треков из файлов или искать по названиям в Deezer и iTunes",
+            icon = Icons.Default.Search,
+        )
+        SheetDivider()
+        SettingRow15("Автозапуск при прокрутке", options.optBoolean("autoPlayOnScroll", true), { m.set("autoPlayOnScroll", it) }, icon = Icons.Default.PlayArrow)
+        SheetDivider()
+        SettingRow15("Смена трека кнопками громкости", options.optBoolean("volumeKeyControls", true), { m.set("volumeKeyControls", it) }, icon = Icons.Default.Menu)
+    }
+
+    SectionHeader("Медиатека")
+    val auto = options.optBoolean("autoImportMp3")
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        SettingRow15("Автодобавление MP3", auto, { m.set("autoImportMp3", it) }, icon = Icons.Default.Add)
+        SheetDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "${if (auto) "Активно" else "Выключено"} · треков ${m.lib.songs.size}",
+                color = p.textMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.weight(1f),
+            )
+            GnomGhostButton("Найти MP3", { m.job { m.scan() } }, minHeight = 36.dp)
+        }
+    }
+    GnomGhostButton("Показать все треки", { m.select("", m.song) }, modifier = Modifier.fillMaxWidth())
+
+    SectionHeader("Личное облако")
+    Column(
+        Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            IconNextcloud15(p.accent)
+            Text("Nextcloud", color = p.textLight, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (cloud.busy) {
+            GnomGhostButton("Остановить", { cloud.run("cancel") }, modifier = Modifier.fillMaxWidth())
+        } else if (cloud.user.isBlank()) {
+            Text(
+                "Создайте аккаунт по почте у провайдера Nextcloud. Введите адрес сервера из письма и подтвердите вход в браузере.",
+                color = p.textMuted,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+            )
+            GnomTextInput(cloud.server, { cloud.server = it }, "https://cloud.example.com")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GnomGhostButton("Регистрация", { cloud.run("signup") }, modifier = Modifier.weight(1f))
+                GnomPrimaryButton("Войти", { cloud.run("connect") }, modifier = Modifier.weight(1f))
+            }
+        } else {
+            Text(cloud.user, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            SheetDivider()
+            SettingRow15(
+                "Автосохранение",
+                cloud.enabled,
+                { cloud.run("auto") },
+                subtitle = "Новые треки через Wi-Fi или мобильную сеть. При первой загрузке сохраняется вся медиатека.",
+            )
+            SheetDivider()
+            if (cloud.status.isNotBlank()) {
+                Text(cloud.status, color = p.accent, fontSize = 12.sp)
+            }
+            if (cloud.confirm.isNotBlank()) {
+                Text(
+                    if (cloud.confirm == "backup") "Заменить копию в облаке?" else "Заменить медиатеку на телефоне?",
+                    color = p.textSoft,
+                    fontSize = 13.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomGhostButton("Отмена", { cloud.confirm = "" }, modifier = Modifier.weight(1f))
+                    GnomPrimaryButton("Продолжить", { cloud.run("yes") }, modifier = Modifier.weight(1f))
+                }
+            } else {
+                Text("«Сохранить» обновит всю копию, включая плейлисты и настройки.", color = p.textMuted, fontSize = 12.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomPrimaryButton("Сохранить", { cloud.run("backup") }, modifier = Modifier.weight(1f))
+                    GnomGhostButton("Восстановить", { cloud.run("restore") }, modifier = Modifier.weight(1f))
+                }
+                Text(
+                    "Выйти из аккаунта",
+                    color = p.textSoft,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { cloud.run("logout") }.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+
+    SectionHeader("Обновления")
+    Row(
+        Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("GnomMusic 2.0.0", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
+        }
+        val hasUpdate = m.update.text("version").isNotEmpty()
+        GnomPrimaryButton(
+            text = when {
+                m.updateBusy -> "Отмена"
+                m.update.optBoolean("ready") -> "Установить"
+                hasUpdate -> "Скачать"
+                else -> "Проверить"
+            },
+            onClick = { if (hasUpdate) m.install() else m.checkUpdate(true) },
+            minHeight = 38.dp,
+        )
+    }
+
+    SectionHeader("Копия в файле")
+    Column(
+        Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (exporting) {
+            GnomGhostButton("Отменить сборку", { m.job { call(action = m.host.files::cancelExport) } }, modifier = Modifier.fillMaxWidth())
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GnomGhostButton(
+                    "В Telegram",
+                    {
+                        m.job {
+                            exporting = true
+                            try {
+                                val raw = withContext(Dispatchers.IO) { m.lib.copy(options = m.options.toString()).export() }
+                                call(json("json" to raw, "target" to "telegram"), m.host.files::exportBackup)
+                            } finally {
+                                exporting = false
+                                m.progress = ""
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                GnomGhostButton(
+                    "Поделиться",
+                    {
+                        m.job {
+                            exporting = true
+                            try {
+                                val raw = withContext(Dispatchers.IO) { m.lib.copy(options = m.options.toString()).export() }
+                                call(json("json" to raw, "target" to "share"), m.host.files::exportBackup)
+                            } finally {
+                                exporting = false
+                                m.progress = ""
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            GnomGhostButton(
+                "Импортировать копию",
+                {
+                    m.job {
+                        val res = call(action = m.host.files::importBackupFile)
+                        if (!res.optBoolean("cancelled")) m.restore(res.getString("json"))
+                        m.progress = ""
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.InternetSheet(m: PlayerModel, initialImport: Boolean) {
+    val p = LocalPalette.current
+    val c = m.catalog
+    var importMode by remember(initialImport) { mutableStateOf(initialImport) }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            m.job {
+                c.link = withContext(Dispatchers.IO) {
+                    m.host.contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
+                        val chars = CharArray(500001)
+                        val size = reader.read(chars)
+                        require(size in 1..500000)
+                        String(chars, 0, size)
+                    }
+                }
+            }
+        }
+    }
+
+    Column(
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        GnomSegmentedTabs(
+            leftLabel = "Трек",
+            rightLabel = "Плейлист",
+            selectedRight = importMode,
+            onSelect = { importMode = it },
+        )
+
+        if (!importMode) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GnomTextInput(
+                    value = c.query,
+                    onValueChange = { c.query = it.take(180) },
+                    placeholder = "Исполнитель или трек",
+                    modifier = Modifier.weight(1f),
+                )
+                GnomPrimaryButton(
+                    text = if (c.busy) "Стоп" else "Найти",
+                    onClick = { if (c.busy) c.cancel() else c.search() },
+                    enabled = c.busy || c.query.isNotBlank(),
+                )
+            }
+            Text(
+                "Полные треки, открытые для скачивания на Audius. Файлы сохраняются в «downloads».",
+                color = p.textMuted,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            if (c.info.isNotBlank()) {
+                Text(c.info, color = p.accent, fontSize = 12.5.sp)
+            }
+            LazyColumn(
+                Modifier.weight(1f, fill = false).heightIn(max = 360.dp),
+            ) {
+                items(c.songs, key = { it.id }) { track ->
+                    SheetDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(track.format.uppercase(), color = p.textMuted, fontSize = 11.5.sp)
+                        }
+                        GnomGhostButton("Скачать", { c.save(track) }, minHeight = 36.dp, accentText = true)
+                    }
+                }
+            }
+        } else {
+            GnomTextInput(
+                value = c.link,
+                onValueChange = { c.link = it },
+                placeholder = "Ссылка на плейлист или список песен\nИсполнитель — название",
+                singleLine = false,
+                maxLines = 5,
+            )
+            Text(
+                "Публичные плейлисты Яндекс Музыки, Spotify и Deezer. Можно вставить по одной песне на строку.",
+                color = p.textMuted,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GnomGhostButton("TXT / M3U", { filePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f))
+                GnomPrimaryButton(
+                    text = if (c.busy) "Остановить" else "Разобрать список",
+                    onClick = { if (c.busy) c.cancel() else c.importList() },
+                    enabled = c.busy || c.link.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (c.info.isNotBlank()) {
+                Text(c.info, color = p.accent, fontSize = 12.5.sp)
+            }
+        }
     }
 }

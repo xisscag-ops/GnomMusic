@@ -246,6 +246,20 @@ internal class PlayerModel(val host: MainActivity) {
         editMix(mix.copy(keys=if (track.key in mix.keys) mix.keys-track.key else mix.keys+track.key))
         adding = false
     }
+    fun moveMix(id: String, delta: Int) {
+        val list = lib.mixes.toMutableList()
+        val from = list.indexOfFirst { it.id == id }
+        val to = from + delta
+        if (from < 0 || to !in list.indices) return
+        val item = list.removeAt(from)
+        list.add(to, item)
+        lib = lib.copy(mixes = list)
+        save()
+    }
+    fun removeKeysFromMix(mix: Mix, keys: Set<String>) {
+        if (keys.isEmpty()) return
+        editMix(mix.copy(keys = mix.keys.filterNot { it in keys }))
+    }
     fun select(mix: String, track: Song? = null) {
         lib = lib.copy(selected=mix)
         rebuild(track?.id)
