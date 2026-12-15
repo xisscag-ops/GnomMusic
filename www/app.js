@@ -944,7 +944,6 @@
     });
 
     if (addedCount > 0) {
-      queueMicrotask(() => coverQueue.sync());
       if (hadNoTracks || state.selectedPlaylistId === null || state.selectedPlaylistId === DOWNLOADS_PLAYLIST_ID) {
         const keepCurrentId = getCurrentTrack() ? getCurrentTrack().id : null;
         rebuildFeed({
@@ -954,6 +953,7 @@
           keepTrackId: state.isPlaying ? keepCurrentId : null,
         });
       } else {
+        coverQueue.sync();
         renderPlaylists();
       }
 
@@ -1130,7 +1130,9 @@
   };
 
   let audioCtx = null;
-  let masterGain = null;
+  let eqOutput = null;
+  let eqSliderTimer = null;
+  let webEqTarget = null;
   let eqNodes = [];
   const htmlAudio = new Audio();
   let mediaSourceNode = null;
@@ -1209,15 +1211,12 @@
     const baseGain = state.usingSystemVolume ? 1.0 : state.volume / 100;
     const gainValue = Math.max(0, Math.min(1, baseGain * webDuckFactor * htmlFadeGain));
     htmlAudio.volume = gainValue;
-    if (masterGain && audioCtx) {
-      masterGain.gain.setTargetAtTime(gainValue, audioCtx.currentTime, 0.02);
-    }
   }
 
   // Ленивая инициализация Web Audio API: создаётся ТОЛЬКО если пользователь крутит эквалайзер
   // в веб/blob-режиме (не тратит CPU впустую при плоском EQ и при нативном воспроизведении!)
   function ensureWebAudioEqIfNeeded() {
-    if (isUsingNativePlayback || !hasNonFlatEq()) return;
+    if (isUsingNativePlayback || (!audioCtx && !hasNonFlatEq())) return;
     if (audioCtx) {
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
       return;
@@ -1225,23 +1224,23 @@
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     audioCtx = new Ctx();
-    masterGain = audioCtx.createGain();
-    masterGain.gain.value = (state.usingSystemVolume ? 1.0 : state.volume / 100) * webDuckFactor;
+    // The element already handles user volume, focus and fades at track boundaries.
+    eqOutput = audioCtx.createGain();
 
     eqNodes = EQ_FREQS.map((freq, idx) => {
       const filter = audioCtx.createBiquadFilter();
       filter.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQS.length - 1 ? 'highshelf' : 'peaking';
       filter.frequency.value = freq;
       filter.Q.value = 1.1;
-      filter.gain.value = state.eqBands[idx];
+      filter.gain.value = 0;
       return filter;
     });
 
     for (let i = 0; i < eqNodes.length - 1; i++) {
       eqNodes[i].connect(eqNodes[i + 1]);
     }
-    eqNodes[eqNodes.length - 1].connect(masterGain);
-    masterGain.connect(audioCtx.destination);
+    eqNodes[eqNodes.length - 1].connect(eqOutput);
+    eqOutput.connect(audioCtx.destination);
 
     try {
       mediaSourceNode = audioCtx.createMediaElementSource(htmlAudio);
@@ -1251,28 +1250,46 @@
     }
   }
 
+  function applyWebEq(playing) {
+    if (!audioCtx || !eqOutput) return;
+    if (playing && webEqTarget?.every((v, i) => v === state.eqBands[i])) return;
+    webEqTarget = state.eqBands.slice();
+    const now = audioCtx.currentTime;
+    const gain = eqOutput.gain;
+    if (playing && typeof gain.cancelAndHoldAtTime === 'function') {
+      gain.cancelAndHoldAtTime(now);
+    } else {
+      const currentGain = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(currentGain, now);
+    }
+    const switchTime = playing ? now + 0.184 : now;
+    if (playing) gain.linearRampToValueAtTime(0, now + 0.16);
+    eqNodes.forEach((node, idx) => {
+      node.gain.cancelScheduledValues(now);
+      node.gain.setValueAtTime(webEqTarget[idx], switchTime);
+    });
+    const peak = Math.max(0, ...webEqTarget);
+    const target = peak ? Math.pow(10, -(peak + 1) / 20) : 1;
+    if (playing) {
+      gain.setValueAtTime(0, switchTime + 0.012);
+      gain.linearRampToValueAtTime(target, switchTime + 0.272);
+    } else {
+      gain.setValueAtTime(target, now);
+    }
+  }
+
   function syncEqToActiveEngine(persist = false) {
+    clearTimeout(eqSliderTimer);
     const bgPlugin = getNativeBackgroundMediaPlugin();
     if (bgPlugin && typeof bgPlugin.setEqualizer === 'function') {
       bgPlugin.setEqualizer({ bands: state.eqBands.slice() }).catch(() => {});
     }
     if (!isUsingNativePlayback) {
-      if (hasNonFlatEq()) {
-        ensureWebAudioEqIfNeeded();
-      }
-      eqNodes.forEach((node, idx) => {
-        if (node) {
-          if (audioCtx) {
-            node.gain.setTargetAtTime(state.eqBands[idx] * 1.25, audioCtx.currentTime, 0.02);
-          } else {
-            node.gain.value = state.eqBands[idx] * 1.25;
-          }
-        }
-      });
+      if (!htmlAudio.paused) ensureWebAudioEqIfNeeded();
+      applyWebEq(!htmlAudio.paused);
     }
-    if (persist) {
-      saveSettings();
-    }
+    if (persist) saveSettings();
   }
 
   // ==========================================================================
@@ -1760,6 +1777,7 @@
     if (!track || !track.src) return;
     isUsingNativePlayback = false;
     ensureWebAudioEqIfNeeded();
+    applyWebEq(false);
     if (htmlAudio.src !== track.src) {
       htmlAudio.src = track.src;
     }
@@ -1828,9 +1846,6 @@
         clearNativePlayWatchdog();
         startHtmlAudioFallback();
       });
-      if (hasNonFlatEq() && typeof bgPlugin.setEqualizer === 'function') {
-        bgPlugin.setEqualizer({ bands: state.eqBands }).catch(() => {});
-      }
       syncVinylSpinState();
       return;
     }
@@ -2299,15 +2314,65 @@
   const coverPreference = 'music_gnom_online_covers';
   let onlineCovers = false;
   try { onlineCovers = localStorage.getItem(coverPreference) === 'on'; } catch (_) {}
+  // Update thumbnails in place without rebuilding lists or losing the scroll position.
+  const listCovers = new Map();
+  const visibleCovers = new Set();
+  const coverObserver = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const track = entry.target.coverTrack;
+      if (listCovers.get(track) !== entry.target) continue;
+      if (entry.isIntersecting) visibleCovers.add(track);
+      else visibleCovers.delete(track);
+    }
+    if (visibleCovers.size) coverQueue.sync();
+  });
+
+  function clearListCovers() {
+    coverObserver?.disconnect();
+    visibleCovers.clear();
+    listCovers.clear();
+  }
+
+  function paintThumbnail(track, thumb) {
+    const art = trackArtwork(track);
+    if (!art) {
+      thumb.innerHTML = MINI_VINYL_SVG;
+      return;
+    }
+    const image = document.createElement('span');
+    image.className = 'playlist-track-thumb-art';
+    image.style.backgroundImage = art;
+    thumb.replaceChildren(image);
+  }
+
+  function createThumbnail(track) {
+    const thumb = document.createElement('span');
+    thumb.className = 'playlist-track-thumb';
+    paintThumbnail(track, thumb);
+    thumb.coverTrack = track;
+    listCovers.set(track, thumb);
+    coverObserver?.observe(thumb);
+    return thumb;
+  }
+
   const coverQueue = createCoverQueue({
     enabled: () => onlineCovers && !state.noCovers,
     current: getCurrentTrack,
+    nearby: () => {
+      const feed = state.feedTracks;
+      const at = delta => feed[wrapTrackIndex(state.activeIndex + delta, feed.length)];
+      return feed.length
+        ? [at(1), at(-1), ...visibleCovers, at(2), at(-2)]
+        : [...visibleCovers];
+    },
     library: () => tracks,
     status: document.getElementById('coverStatus'),
     changed: (track) => {
+      const thumb = listCovers.get(track);
+      if (thumb) paintThumbnail(track, thumb);
       if (document.hidden) return;
-      if (!track || feedPool.some(slot => slot.visible && slot.trackId === track.id)) {
-        renderFeedViewport(true);
+      for (const slot of feedPool) {
+        if (slot.visible && slot.trackId === track.id) bindSlotToTrack(slot, track, slot.trackIndex);
       }
     },
   });
@@ -3766,6 +3831,7 @@
     el.btnPlayOpenedPlaylist.disabled = plTracks.length === 0;
     el.btnExitPlaylistMode.hidden = state.selectedPlaylistId === null;
 
+    clearListCovers();
     el.playlistTracksList.innerHTML = '';
     if (plTracks.length === 0) {
       const empty = document.createElement('div');
@@ -3785,16 +3851,7 @@
         mainBtn.type = 'button';
         mainBtn.className = 'playlist-track-main';
 
-        const thumb = document.createElement('span');
-        thumb.className = 'playlist-track-thumb';
-        if (trackArtwork(track)) {
-          const thumbArt = document.createElement('span');
-          thumbArt.className = 'playlist-track-thumb-art';
-          thumbArt.style.backgroundImage = trackArtwork(track);
-          thumb.appendChild(thumbArt);
-        } else {
-          thumb.innerHTML = MINI_VINYL_SVG;
-        }
+        const thumb = createThumbnail(track);
 
         const info = document.createElement('span');
         info.className = 'playlist-track-info';
@@ -4319,11 +4376,7 @@
     el.volumeTrack.setAttribute('aria-valuenow', String(shownValue));
 
     if (!state.usingSystemVolume) {
-      const gainValue = volMotion.visual / 100;
-      htmlAudio.volume = gainValue;
-      if (masterGain && audioCtx) {
-        masterGain.gain.setTargetAtTime(gainValue, audioCtx.currentTime, 0.04);
-      }
+      htmlAudio.volume = Math.min(1, volMotion.visual / 100 * webDuckFactor * htmlFadeGain);
     }
 
     if (Math.abs(volMotion.target - volMotion.visual) >= 0.08) {
@@ -4469,6 +4522,7 @@
     }
   }
   function closeAllModals() {
+    clearListCovers();
     if (!el.modalAdd.hidden || !el.modalSettings.hidden) {
       [...el.app.children].forEach((child) => { child.inert = false; });
     }
@@ -4531,6 +4585,7 @@
       ? `Всего в библиотеке: ${pluralTracks(tracks.length)}`
       : `Найдено: ${pluralTracks(matched.length)}`;
 
+    clearListCovers();
     el.searchResultsList.innerHTML = '';
 
     if (tracks.length === 0) {
@@ -4564,16 +4619,7 @@
       mainBtn.type = 'button';
       mainBtn.className = 'playlist-track-main';
 
-      const thumb = document.createElement('span');
-      thumb.className = 'playlist-track-thumb';
-      if (trackArtwork(track)) {
-        const thumbArt = document.createElement('span');
-        thumbArt.className = 'playlist-track-thumb-art';
-        thumbArt.style.backgroundImage = trackArtwork(track);
-        thumb.appendChild(thumbArt);
-      } else {
-        thumb.innerHTML = MINI_VINYL_SVG;
-      }
+      const thumb = createThumbnail(track);
 
       const info = document.createElement('span');
       info.className = 'playlist-track-info';
@@ -4760,7 +4806,9 @@
         state.eqBands[idx] = val;
         valEl.textContent = formatDbVal(val);
         el.eqPresets.querySelectorAll('.preset-chip').forEach((c) => c.classList.remove('active'));
-        syncEqToActiveEngine(false);
+        // Coalesce a slider drag into a single dip instead of muting on every pixel.
+        clearTimeout(eqSliderTimer);
+        eqSliderTimer = setTimeout(() => syncEqToActiveEngine(false), 140);
       });
       input.addEventListener('change', () => {
         syncEqToActiveEngine(true);

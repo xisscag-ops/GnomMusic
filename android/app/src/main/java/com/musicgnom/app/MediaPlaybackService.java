@@ -234,13 +234,76 @@ public class MediaPlaybackService extends Service {
 
     private void applyEffectiveNativeVolume(float fadeGain) {
         currentFadeGain = Math.max(0.0f, Math.min(1.0f, fadeGain));
-        float finalVol = currentFadeGain * (isDucked ? DUCK_FACTOR : 1.0f);
+        float finalVol = currentFadeGain * eqGain * (isDucked ? DUCK_FACTOR : 1.0f);
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.setVolume(finalVol, finalVol);
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    // Independent of the track envelope and audio focus. All callbacks run on mainHandler.
+    private float eqGain = 1f;
+    private float eqStartGain;
+    private long eqRampStart;
+    private boolean fadingToEq;
+    private boolean eqMuted;
+
+    private void changeEqualizer(int[] bands) {
+        if (java.util.Arrays.equals(currentEqBands, bands)) return;
+        currentEqBands = bands;
+        activeEqBands = bands.clone();
+        if (!isUsingNativePlayer || !isPlayingNow || mediaPlayer == null) {
+            cancelEqFade();
+            // The latest settings are applied before start() on prepare/resume.
+            return;
+        }
+        // While fading out, just replace the target. During fade-in, reverse from here.
+        if (fadingToEq) return;
+        mainHandler.removeCallbacks(eqFadeStep);
+        fadingToEq = true;
+        eqMuted = false;
+        eqStartGain = eqGain;
+        eqRampStart = SystemClock.uptimeMillis();
+        mainHandler.post(eqFadeStep);
+    }
+
+    private final Runnable eqFadeStep = new Runnable() {
+        @Override public void run() {
+            if (!isUsingNativePlayer || !isPlayingNow || mediaPlayer == null) {
+                cancelEqFade();
+                return;
+            }
+            long elapsed = SystemClock.uptimeMillis() - eqRampStart;
+            if (fadingToEq) {
+                float duration = Math.max(12f, 160f * eqStartGain);
+                eqGain = eqStartGain * (1f - smoothstep(elapsed / duration));
+                applyEffectiveNativeVolume(currentFadeGain);
+                if (elapsed >= duration) {
+                    // Let the player reach silence before reconfiguring hardware effects.
+                    if (!eqMuted) {
+                        eqMuted = true;
+                        mainHandler.postDelayed(this, 24L);
+                        return;
+                    }
+                    applyNativeEqualizer();
+                    fadingToEq = false;
+                    eqRampStart = SystemClock.uptimeMillis();
+                }
+            } else {
+                eqGain = smoothstep(elapsed / 260f);
+                applyEffectiveNativeVolume(currentFadeGain);
+                if (elapsed >= 260L) return;
+            }
+            mainHandler.postDelayed(this, 12L);
+        }
+    };
+
+    private void cancelEqFade() {
+        mainHandler.removeCallbacks(eqFadeStep);
+        fadingToEq = false;
+        eqGain = 1f;
     }
 
     private void startFadeScheduler() {
@@ -251,6 +314,7 @@ public class MediaPlaybackService extends Service {
     }
 
     private void stopFadeScheduler() {
+        cancelEqFade();
         mainHandler.removeCallbacks(fadeTicker);
         resumeMicroFadeStartUptime = 0L;
     }
@@ -549,13 +613,13 @@ public class MediaPlaybackService extends Service {
                 requestAudioFocus();
                 resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
                 applyEffectiveNativeVolume(0.2f);
+                applyNativeEqualizer();
                 mediaPlayer.start();
                 applyNativePlaybackSpeed(false);
                 isUsingNativePlayer = true;
                 isPlayingNow = true;
                 currentPositionMs = mediaPlayer.getCurrentPosition();
                 activePositionMs = currentPositionMs;
-                applyNativeEqualizer();
                 updateMediaSessionState();
                 applyVolumeRoutingMode();
                 updateNotification();
@@ -1027,6 +1091,7 @@ public class MediaPlaybackService extends Service {
 
         try {
             if (mediaPlayer != null && sourceKey.equals(currentSourceKey)) {
+                cancelEqFade();
                 long targetSeek = Math.max(0L, seekMs);
                 mediaPlayer.seekTo((int) targetSeek);
                 if (targetSeek < FADE_IN_MS) {
@@ -1035,6 +1100,7 @@ public class MediaPlaybackService extends Service {
                     resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
                     applyEffectiveNativeVolume(0.2f);
                 }
+                applyNativeEqualizer();
                 mediaPlayer.start();
                 applyNativePlaybackSpeed(false);
                 isUsingNativePlayer = true;
@@ -1044,7 +1110,6 @@ public class MediaPlaybackService extends Service {
                 if (dur > 0) currentDurationMs = dur;
                 activePositionMs = currentPositionMs;
                 activeDurationMs = currentDurationMs;
-                applyNativeEqualizer();
                 updateMediaSessionState();
                 applyVolumeRoutingMode();
                 updateNotification();
@@ -1093,6 +1158,7 @@ public class MediaPlaybackService extends Service {
                         : 1.0f;
                     applyEffectiveNativeVolume(initGain);
 
+                    applyNativeEqualizer();
                     preparedPlayer.start();
                     applyNativePlaybackSpeed(false);
                     isUsingNativePlayer = true;
@@ -1100,7 +1166,6 @@ public class MediaPlaybackService extends Service {
                     currentPositionMs = preparedPlayer.getCurrentPosition();
                     activePositionMs = currentPositionMs;
                     activeDurationMs = currentDurationMs;
-                    applyNativeEqualizer();
                     updateMediaSessionState();
                     applyVolumeRoutingMode();
                     updateNotification();
@@ -1628,9 +1693,7 @@ public class MediaPlaybackService extends Service {
             } else if (ACTION_SET_EQ.equals(action)) {
                 int[] bands = intent.getIntArrayExtra("bands");
                 if (bands != null && bands.length == 5) {
-                    currentEqBands = bands;
-                    activeEqBands = bands.clone();
-                    applyNativeEqualizer();
+                    changeEqualizer(bands);
                 }
                 return START_STICKY;
             } else if (ACTION_SET_SPEED.equals(action)) {

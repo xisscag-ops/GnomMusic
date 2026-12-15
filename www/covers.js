@@ -1,7 +1,9 @@
 // Сначала локальные файлы. Сеть используется только при включённой настройке.
-function createCoverQueue({ enabled, current, library, changed, status }) {
+function createCoverQueue({ enabled, current, nearby, library, changed, status }) {
   const native = window.Capacitor?.Plugins?.CoverArt;
   const http = window.Capacitor?.Plugins?.CapacitorHttp;
+  const local = new Set();
+  let reading = null;
   const pending = new Set();
   const running = new Set();
   const site = /(?:https?:\/\/)?(?:www\.)?(?:[\p{L}\d-]+\.)+(?:ru|su|com|net|org|me|cc|uz|kz|ua|рф|pro|fm|to|club|info|xyz|biz|io|online|site)(?![\p{L}\d])(?:\/[^\s)\]]*)?|(?:^|[^\p{L}\d])muzmo(?:[.\s_-]+ru)?(?![\p{L}\d])/iu;
@@ -55,10 +57,6 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
   }
 
   async function load(track, key, valid, refresh = false) {
-    if (!refresh && native && !site.test(track.title)) {
-      const file = await native.loadCover({ key, path: track.nativePath || '', contentUri: track.contentUri || '' });
-      if (file.path) return window.Capacitor.convertFileSrc(file.path);
-    }
     const query = normalize(track.title.replace(/^\d{1,2}[._ -]+(?=\D)/, ''));
     if (!query || !navigator.onLine) return '';
     const term = encodeURIComponent(query);
@@ -103,24 +101,61 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     status.hidden = !enabled() || !length;
     if (status.hidden) return;
     const count = 'Обложки: ' + found + ' из ' + length;
-    status.textContent = restoring ? 'Читаем сохранённые обложки…'
+    const message = restoring ? 'Читаем сохранённые обложки…'
       : !navigator.onLine ? count + ' · Нет сети'
       : offline ? count + ' · Каталог недоступен'
-      : pending.size || running.size ? count + ' · Идёт поиск' : count;
+      : local.size || reading || pending.size || running.size ? count + ' · Идёт поиск' : count;
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function preferred(queue) {
+    const first = current();
+    if (queue.has(first)) return first;
+    return nearby().find(track => queue.has(track));
+  }
+
+  function show(track, src) {
+    if (!track.savedArt) found++;
+    track.savedArt = 'url("' + src + '")';
+    changed(track);
+  }
+
+  // Read tags independently of remote searches and their rate limits.
+  async function readLocal() {
+    if (reading || !local.size || !active()) return;
+    const track = preferred(local) || local.values().next().value;
+    local.delete(track);
+    reading = track;
+    const version = generation;
+    const key = keyOf(track);
+    try {
+      const file = await native.loadCover({ key, path: track.nativePath || '', contentUri: track.contentUri || '' });
+      if (version === generation && keyOf(track) === key && file.path) {
+        show(track, window.Capacitor.convertFileSrc(file.path));
+      }
+    } catch (_) {
+      // Unreadable tags still allow a catalog lookup.
+    } finally {
+      reading = null;
+      if (version === generation && !track.savedArt) pending.add(track);
+      pump();
+    }
   }
 
   function pump() {
     clearTimeout(timer);
     report();
-    if (!active() || restoring || !pending.size || running.size >= 2) return;
-    const selected = current();
-    const priority = pending.has(selected);
-    const wait = lastStart + (priority ? 100 : offline ? 3500 : 550) - Date.now();
+    if (!active()) return;
+    readLocal();
+    if (!pending.size || running.size >= 2 || !navigator.onLine) return;
+    const selected = preferred(pending);
+    const wait = lastStart + (offline ? 3500 : selected ? 250 : 550) - Date.now();
     if (wait > 0) {
       timer = setTimeout(pump, wait);
       return;
     }
-    const track = priority ? selected : pending.values().next().value;
+    const track = selected || pending.values().next().value;
+    if (running.has(track)) return;
     pending.delete(track);
     running.add(track);
     lastStart = Date.now();
@@ -129,9 +164,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     const valid = () => active() && version === generation && keyOf(track) === key;
     load(track, key, valid).then(src => {
       if (src && generation === version && keyOf(track) === key) {
-        track.savedArt = 'url("' + src + '")';
-        found++;
-        changed(track);
+        show(track, src);
       }
     }).catch(() => { offline = true; }).finally(() => {
       running.delete(track);
@@ -146,28 +179,34 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     catalog = library();
     length = catalog.length;
     pending.clear();
+    local.clear();
     found = 0;
     restoring = true;
     report();
+    const front = new Set([current(), ...nearby()].filter(Boolean));
+    const priority = [];
     const missing = [];
     for (const track of catalog) {
       if (track.savedArt || track.art) found++;
+      else if (front.has(track)) priority.push(track);
       else missing.push(track);
     }
-    if (native) {
-      for (let i = 0; i < missing.length; i += 300) {
-        const batch = missing.slice(i, i + 300);
-        const saved = await native.savedCovers({ keys: batch.map(keyOf) }).catch(() => ({}));
-        if (version !== generation) return;
-        for (const [index, path] of Object.entries(saved)) {
-          batch[index].savedArt = 'url("' + window.Capacitor.convertFileSrc(path) + '")';
-          found++;
-        }
-      }
+    // Paint the viewport first; don't wait for the rest of a large library to restore.
+    const batches = priority.length ? [priority] : [];
+    for (let i = 0; i < missing.length; i += 300) batches.push(missing.slice(i, i + 300));
+    for (const batch of batches) {
+      const saved = native
+        ? await native.savedCovers({ keys: batch.map(keyOf) }).catch(() => ({}))
+        : {};
+      if (version !== generation) return;
+      batch.forEach((track, index) => {
+        if (saved[index]) show(track, window.Capacitor.convertFileSrc(saved[index]));
+        else if (native && (track.nativePath || track.contentUri) && !site.test(track.title)) local.add(track);
+        else pending.add(track);
+      });
+      pump();
     }
-    for (const track of missing) if (!track.savedArt) pending.add(track);
     restoring = false;
-    changed();
     pump();
   }
 
@@ -184,9 +223,10 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
   // A manual retry bypasses both local sources. Only replace after a successful download.
   async function refresh(track) {
     if (!active() || !navigator.onLine) return 'Нет подключения к интернету';
-    if (running.has(track) || restoring) return 'Поиск уже идёт';
+    if (running.has(track) || reading === track || restoring) return 'Поиск уже идёт';
     const key = keyOf(track);
     const valid = () => active() && keyOf(track) === key && library().includes(track);
+    local.delete(track);
     pending.delete(track);
     running.add(track);
     report();
@@ -194,9 +234,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
       const src = await load(track, key, valid, true);
       if (!valid()) return '';
       if (!src) return offline ? 'Каталог недоступен' : 'Обложка не найдена';
-      if (!track.savedArt) found++;
-      track.savedArt = 'url("' + src + '")';
-      changed(track);
+      show(track, src);
       return 'Обложка обновлена';
     } finally {
       running.delete(track);
@@ -208,6 +246,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
     generation++;
     length = -1;
     pending.clear();
+    local.clear();
     track.savedArt = '';
     native?.removeCover({ key: keyOf(track) }).catch(() => {});
   }

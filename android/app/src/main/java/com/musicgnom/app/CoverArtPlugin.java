@@ -17,6 +17,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONArray;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,6 +25,11 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "CoverArt")
 public class CoverArtPlugin extends Plugin {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    // Network latency must not block reading local tags or restoring the disk cache.
+    private final ExecutorService downloads = Executors.newFixedThreadPool(2);
+    // Owned by worker; deleting a track also invalidates a late download.
+    private final HashMap<String, PluginCall> downloading = new HashMap<>();
+
     private File coverFile(String key, String suffix) {
         File dir = new File(getContext().getFilesDir(), "covers");
         return new File(dir, UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)) + suffix);
@@ -75,6 +81,7 @@ public class CoverArtPlugin extends Plugin {
     public void removeCover(PluginCall call) {
         worker.execute(() -> {
             String key = call.getString("key", "");
+            downloading.remove(key);
             coverFile(key, ".jpg").delete();
             coverFile(key, ".v2.jpg").delete();
             call.resolve();
@@ -93,7 +100,12 @@ public class CoverArtPlugin extends Plugin {
                 boolean refresh = !url.isEmpty() && Boolean.TRUE.equals(call.getBoolean("refresh", false));
                 boolean ready = file.isFile();
                 if (refresh || !ready) {
-                    byte[] data = url.isEmpty() ? embedded(call) : download(url);
+                    if (!url.isEmpty()) {
+                        downloading.put(key, call);
+                        downloads.execute(() -> fetchCover(call, key, file, url));
+                        return;
+                    }
+                    byte[] data = embedded(call);
                     ready = data != null && saveThumbnail(data, file);
                 }
                 if (ready) {
@@ -104,6 +116,33 @@ public class CoverArtPlugin extends Plugin {
             }
             call.resolve(result);
         });
+    }
+
+    private void fetchCover(PluginCall call, String key, File file, String url) {
+        byte[] bytes;
+        try {
+            bytes = download(url);
+        } catch (Exception ignored) {
+            bytes = null;
+        }
+        final byte[] data = bytes;
+        try {
+            worker.execute(() -> {
+                JSObject result = new JSObject();
+                if (downloading.remove(key, call)) {
+                    try {
+                        if (data != null && saveThumbnail(data, file)) {
+                            result.put("path", file.getAbsolutePath());
+                        }
+                    } catch (Exception ignored) {
+                        result.put("failed", true);
+                    }
+                }
+                call.resolve(result);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // The WebView was destroyed while the request was in flight.
+        }
     }
 
     private byte[] embedded(PluginCall call) throws Exception {
@@ -171,6 +210,7 @@ public class CoverArtPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        downloads.shutdownNow();
         worker.shutdownNow();
         super.handleOnDestroy();
     }
