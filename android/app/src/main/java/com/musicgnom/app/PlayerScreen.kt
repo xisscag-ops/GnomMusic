@@ -1182,7 +1182,7 @@ private fun decodeSampledCover(path: String): ImageBitmap? {
     BitmapFactory.decodeFile(path, opts)
     if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
     var sample = 1
-    while (maxOf(opts.outWidth, opts.outHeight) / sample > 720) sample *= 2
+    while (maxOf(opts.outWidth, opts.outHeight) / sample > 720 && sample < 64) sample *= 2
     opts.inSampleSize = sample
     opts.inJustDecodeBounds = false
     return BitmapFactory.decodeFile(path, opts)?.asImageBitmap()

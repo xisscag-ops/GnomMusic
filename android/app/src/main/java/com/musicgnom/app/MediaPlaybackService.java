@@ -1265,19 +1265,26 @@ public class MediaPlaybackService extends Service {
 
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private ExoPlayer buildExoPlayerWithSpectrum() {
-        androidx.media3.exoplayer.DefaultRenderersFactory factory = new androidx.media3.exoplayer.DefaultRenderersFactory(this) {
-            @Override
-            protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
-                Context context,
-                boolean enableFloatOutput,
-                boolean enableAudioTrackPlaybackParams
-            ) {
-                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { SpectrumAudioProcessor.INSTANCE })
-                    .build();
-            }
-        };
-        return new ExoPlayer.Builder(this, factory).build();
+        try {
+            androidx.media3.exoplayer.DefaultRenderersFactory factory = new androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+                @Override
+                protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
+                    Context context,
+                    boolean enableFloatOutput,
+                    boolean enableAudioTrackPlaybackParams
+                ) {
+                    return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SpectrumAudioProcessor() })
+                        .build();
+                }
+            };
+            return new ExoPlayer.Builder(this, factory).build();
+        } catch (Throwable error) {
+            android.util.Log.w("MediaPlaybackService", "Spectrum AudioSink fallback to default ExoPlayer", error);
+            return new ExoPlayer.Builder(this).build();
+        }
     }
 
     private void loadLockscreenArtworkAsync(String trackId, String title, String path, String contentUri) {
@@ -1285,59 +1292,71 @@ public class MediaPlaybackService extends Service {
         if (key.equals(currentArtKey) && currentArtBitmap != null) return;
         currentArtKey = key;
         currentArtBitmap = null;
-        artWorker.execute(() -> {
-            Bitmap bmp = null;
-            try {
-                // 1. Check cached cover saved by CoverArtPlugin
-                org.json.JSONArray arr = new org.json.JSONArray();
-                arr.put(trackId != null ? trackId : "");
-                arr.put(title != null ? title : "");
-                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-                byte[] dig = md.digest(arr.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                StringBuilder hex = new StringBuilder(64);
-                for (byte b : dig) hex.append(String.format("%02x", b));
-                java.io.File coverFile = new java.io.File(new java.io.File(getFilesDir(), "cover_art"), hex.toString() + ".jpg");
-                if (coverFile.isFile()) {
-                    BitmapFactory.Options opts = new BitmapFactory.Options();
-                    opts.inJustDecodeBounds = true;
-                    BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
-                    opts.inSampleSize = 1;
-                    while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512) opts.inSampleSize *= 2;
-                    opts.inJustDecodeBounds = false;
-                    bmp = BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
-                }
-                // 2. Fallback to embedded picture inside audio file
-                if (bmp == null && ((path != null && !path.isEmpty()) || (contentUri != null && !contentUri.isEmpty()))) {
-                    android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
-                    try {
-                        if (contentUri != null && !contentUri.isEmpty()) mmr.setDataSource(this, Uri.parse(contentUri));
-                        else mmr.setDataSource(path);
-                        byte[] pic = mmr.getEmbeddedPicture();
-                        if (pic != null && pic.length > 0) {
-                            BitmapFactory.Options opts = new BitmapFactory.Options();
-                            opts.inJustDecodeBounds = true;
-                            BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+        if (artWorker.isShutdown()) return;
+        try {
+            artWorker.execute(() -> {
+                Bitmap bmp = null;
+                try {
+                    // 1. Check cached cover saved by CoverArtPlugin
+                    org.json.JSONArray arr = new org.json.JSONArray();
+                    arr.put(trackId != null ? trackId : "");
+                    arr.put(title != null ? title : "");
+                    java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                    byte[] dig = md.digest(arr.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    StringBuilder hex = new StringBuilder(64);
+                    for (byte b : dig) hex.append(String.format("%02x", b));
+                    java.io.File coverFile = new java.io.File(new java.io.File(getFilesDir(), "cover_art"), hex.toString() + ".jpg");
+                    if (coverFile.isFile()) {
+                        BitmapFactory.Options opts = new BitmapFactory.Options();
+                        opts.inJustDecodeBounds = true;
+                        BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
+                        if (opts.outWidth > 0 && opts.outHeight > 0) {
                             opts.inSampleSize = 1;
-                            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512) opts.inSampleSize *= 2;
+                            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512 && opts.inSampleSize < 64) {
+                                opts.inSampleSize *= 2;
+                            }
                             opts.inJustDecodeBounds = false;
-                            bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                            bmp = BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
                         }
-                    } finally {
-                        try { mmr.release(); } catch (Throwable ignored) {}
                     }
+                    // 2. Fallback to embedded picture inside audio file
+                    if (bmp == null && ((path != null && !path.isEmpty()) || (contentUri != null && !contentUri.isEmpty()))) {
+                        android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
+                        try {
+                            if (contentUri != null && !contentUri.isEmpty()) mmr.setDataSource(this, Uri.parse(contentUri));
+                            else mmr.setDataSource(path);
+                            byte[] pic = mmr.getEmbeddedPicture();
+                            if (pic != null && pic.length > 0) {
+                                BitmapFactory.Options opts = new BitmapFactory.Options();
+                                opts.inJustDecodeBounds = true;
+                                BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                                    opts.inSampleSize = 1;
+                                    while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512 && opts.inSampleSize < 64) {
+                                        opts.inSampleSize *= 2;
+                                    }
+                                    opts.inJustDecodeBounds = false;
+                                    bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                                }
+                            }
+                        } finally {
+                            try { mmr.release(); } catch (Throwable ignored) {}
+                        }
+                    }
+                } catch (Throwable ignored) {
                 }
-            } catch (Throwable ignored) {
-            }
-            if (bmp != null && key.equals(currentArtKey)) {
-                currentArtBitmap = bmp;
-                mainHandler.post(() -> {
-                    if (key.equals(currentArtKey)) {
-                        updateMediaSessionState();
-                        updateNotification();
-                    }
-                });
-            }
-        });
+                if (bmp != null && key.equals(currentArtKey)) {
+                    currentArtBitmap = bmp;
+                    mainHandler.post(() -> {
+                        if (key.equals(currentArtKey)) {
+                            updateMediaSessionState();
+                            updateNotification();
+                        }
+                    });
+                }
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     private void pauseNativeInternal(boolean abandonFocus) {

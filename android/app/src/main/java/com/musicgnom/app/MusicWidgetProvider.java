@@ -24,15 +24,20 @@ public class MusicWidgetProvider extends AppWidgetProvider {
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
     private static volatile boolean hasWidgets;
 
-    @Override
-    public void onDisabled(Context context) {
+    static void refreshHasWidgets(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         if (manager != null) {
+            int[] mainIds = manager.getAppWidgetIds(new ComponentName(context, MusicWidgetProvider.class));
             int[] compactIds = manager.getAppWidgetIds(new ComponentName(context, CompactMusicWidgetProvider.class));
-            hasWidgets = compactIds != null && compactIds.length > 0;
+            hasWidgets = (mainIds != null && mainIds.length > 0) || (compactIds != null && compactIds.length > 0);
         } else {
             hasWidgets = false;
         }
+    }
+
+    @Override
+    public void onDisabled(Context context) {
+        refreshHasWidgets(context);
     }
 
     static void refreshProgress(Context context) {
@@ -68,9 +73,11 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         hasWidgets = true;
         SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
         String theme = prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME, "green");
+        if (theme == null) theme = "green";
         boolean plain = "plain".equals(prefs.getString(KEY_ACTIVE_APPEARANCE, "glass"));
         String title = MediaPlaybackService.activeTitle;
-        if (title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+        if (title == null || title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+        if (title == null) title = "";
 
         Intent intent = new Intent(context, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -101,9 +108,11 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         hasWidgets = true;
         SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
         String theme = prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME, "green");
+        if (theme == null) theme = "green";
         boolean plain = "plain".equals(prefs.getString(KEY_ACTIVE_APPEARANCE, "glass"));
         String title = MediaPlaybackService.activeTitle;
-        if (title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+        if (title == null || title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+        if (title == null) title = "";
 
         Intent intent = new Intent(context, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);

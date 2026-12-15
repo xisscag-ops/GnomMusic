@@ -14,12 +14,9 @@ import java.nio.ByteBuffer;
 public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     public static final int BANDS = 24;
     private static final int WINDOW = 512;
+    private static final float[] ZERO_LEVELS = new float[BANDS];
 
-    public static final SpectrumAudioProcessor INSTANCE = new SpectrumAudioProcessor();
-    public static volatile boolean observing = false;
-    public static volatile float[] levels = new float[BANDS];
-
-    // Log-spaced center frequencies from 65 Hz to 11.5 kHz
+    // Log-spaced center frequencies from 65 Hz to 11.8 kHz (must be declared before any instance creation)
     private static final double[] FREQS = {
         65, 85, 110, 145, 190, 245, 315, 400,
         510, 650, 820, 1050, 1340, 1700, 2150, 2700,
@@ -33,6 +30,10 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
         }
     }
 
+    public static volatile boolean observing = false;
+    public static volatile float[] levels = ZERO_LEVELS;
+    private static volatile int clearVersion = 0;
+
     private final float[] mono = new float[WINDOW];
     private final float[] coeffs = new float[BANDS];
     private final float[] smoothed = new float[BANDS];
@@ -42,23 +43,26 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     private int monoPos = 0;
     private int sampleRate = 44100;
     private int channels = 2;
+    private int encoding = C.ENCODING_PCM_16BIT;
+    private int seenClearVersion = clearVersion;
 
-    private SpectrumAudioProcessor() {
+    public SpectrumAudioProcessor() {
         updateCoeffs(44100);
     }
 
     public static void clear() {
-        INSTANCE.resetState();
+        clearVersion++;
+        levels = ZERO_LEVELS;
     }
 
-    private void resetState() {
+    private void resetLocal() {
         monoPos = 0;
         for (int i = 0; i < BANDS; i++) {
             smoothed[i] = 0f;
             bufA[i] = 0f;
             bufB[i] = 0f;
         }
-        levels = bufA;
+        seenClearVersion = clearVersion;
     }
 
     private void updateCoeffs(int sr) {
@@ -72,9 +76,11 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
 
     @Override
     protected AudioFormat onConfigure(AudioFormat inputAudioFormat) throws UnhandledAudioFormatException {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT
+            && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             return AudioFormat.NOT_SET;
         }
+        encoding = inputAudioFormat.encoding;
         channels = Math.max(1, inputAudioFormat.channelCount);
         updateCoeffs(inputAudioFormat.sampleRate);
         monoPos = 0;
@@ -86,23 +92,44 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
         int remaining = inputBuffer.remaining();
         if (remaining == 0) return;
 
+        if (seenClearVersion != clearVersion) {
+            resetLocal();
+        }
+
         if (observing) {
             int pos = inputBuffer.position();
             int limit = inputBuffer.limit();
-            int frameBytes = channels * 2;
-            int idx = pos;
-            while (idx + frameBytes <= limit) {
-                int sum = 0;
-                for (int c = 0; c < channels; c++) {
-                    short sample = inputBuffer.getShort(idx + c * 2);
-                    sum += sample;
+            if (encoding == C.ENCODING_PCM_FLOAT) {
+                int frameBytes = channels * 4;
+                int idx = pos;
+                while (idx + frameBytes <= limit) {
+                    float sum = 0f;
+                    for (int c = 0; c < channels; c++) {
+                        sum += inputBuffer.getFloat(idx + c * 4);
+                    }
+                    mono[monoPos++] = sum / (float) channels;
+                    if (monoPos >= WINDOW) {
+                        computeSpectrum();
+                        monoPos = 0;
+                    }
+                    idx += frameBytes;
                 }
-                mono[monoPos++] = (sum / (float) channels) * (1f / 32768f);
-                if (monoPos >= WINDOW) {
-                    computeSpectrum();
-                    monoPos = 0;
+            } else {
+                int frameBytes = channels * 2;
+                int idx = pos;
+                while (idx + frameBytes <= limit) {
+                    int sum = 0;
+                    for (int c = 0; c < channels; c++) {
+                        short sample = inputBuffer.getShort(idx + c * 2);
+                        sum += sample;
+                    }
+                    mono[monoPos++] = (sum / (float) channels) * (1f / 32768f);
+                    if (monoPos >= WINDOW) {
+                        computeSpectrum();
+                        monoPos = 0;
+                    }
+                    idx += frameBytes;
                 }
-                idx += frameBytes;
             }
         } else {
             monoPos = 0;
@@ -120,7 +147,6 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
         for (int b = 0; b < BANDS; b++) {
             float coeff = coeffs[b];
             float s0 = 0f, s1 = 0f, s2 = 0f;
-            // Step by 2 on low bands or full window for crisp response (512 * 24 = ~12k FMAs -> <0.08ms on ARM)
             for (int i = 0; i < WINDOW; i++) {
                 s0 = mono[i] * HANN[i] + coeff * s1 - s2;
                 s2 = s1;
@@ -144,11 +170,13 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
 
     @Override
     protected void onFlush() {
-        resetState();
+        resetLocal();
+        levels = ZERO_LEVELS;
     }
 
     @Override
     protected void onReset() {
-        resetState();
+        resetLocal();
+        levels = ZERO_LEVELS;
     }
 }

@@ -13,6 +13,11 @@ public class CompactMusicWidgetProvider extends AppWidgetProvider {
     }
 
     @Override
+    public void onDisabled(Context context) {
+        MusicWidgetProvider.refreshHasWidgets(context);
+    }
+
+    @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
         MusicWidgetProvider.updateCompact(context, manager, new int[] { id });
     }
