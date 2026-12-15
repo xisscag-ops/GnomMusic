@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft ambient shadow beneath the vinyl disc -->
+    <path android:pathData="M51.4,29.3 A24.8,24.8 0 1,0 51.4,78.9 A24.8,24.8 0 1,0 51.4,29.3 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="51.4"
+                android:centerY="54.1"
+                android:gradientRadius="24.8"
+                android:type="radial">
+                <item android:color="#66040C0F" android:offset="0.65" />
+                <item android:color="#00040C0F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Minimalist dark emerald vinyl disc -->
+    <path
+        android:pathData="M51.4,30.4 A22.2,22.2 0 1,0 51.4,74.8 A22.2,22.2 0 1,0 51.4,30.4 Z"
+        android:strokeColor="#FF5DDCC0"
+        android:strokeWidth="1.65">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="46.5"
+                android:centerY="45.8"
+                android:gradientRadius="27"
+                android:type="radial">
+                <item android:color="#FF173D41" android:offset="0.0" />
+                <item android:color="#FF0D2327" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner hairline groove -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M51.4,40.4 A12.2,12.2 0 1,0 51.4,64.8 A12.2,12.2 0 1,0 51.4,40.4 Z"
+        android:strokeAlpha="0.50"
+        android:strokeColor="#FF2D8579"
+        android:strokeWidth="0.9" />
+
+    <!-- Single minimalist light-catch groove arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M36.24,45.85 A16.6,16.6 0 0,1 47.38,36.49"
+        android:strokeAlpha="0.65"
+        android:strokeColor="#FF88F5DC"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.65" />
+
+    <!-- Luminous mint center label -->
+    <path android:pathData="M51.4,44.6 A8.0,8.0 0 1,0 51.4,60.6 A8.0,8.0 0 1,0 51.4,44.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="44.5"
+                android:startY="44.8"
+                android:endX="58.3"
+                android:endY="60.4"
+                android:type="linear">
+                <item android:color="#FFBCFFED" android:offset="0.0" />
+                <item android:color="#FF73E9C9" android:offset="0.55" />
+                <item android:color="#FF46C2A4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center spindle hole -->
+    <path
+        android:fillColor="#FF0B1C20"
+        android:pathData="M51.4,50.1 A2.5,2.5 0 1,0 51.4,55.1 A2.5,2.5 0 1,0 51.4,50.1 Z" />
+
+    <!-- Minimalist tonearm shadow -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74.0,68.5 C69.6,72.2 65.2,72.5 59.8,66.6"
+        android:strokeAlpha="0.45"
+        android:strokeColor="#FF050E11"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.0" />
+
+    <!-- Minimalist curved tonearm -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74.0,67.4 C69.6,71.1 65.2,71.4 59.8,65.5"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.05">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="74.5"
+                android:startY="67.4"
+                android:endX="59"
+                android:endY="64.5"
+                android:type="linear">
+                <item android:color="#FF6ADEC0" android:offset="0.0" />
+                <item android:color="#FFBAFFED" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sleek minimalist stylus tip -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M61.2,66.9 L58.9,64.4"
+        android:strokeColor="#FFA8FFE9"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.95" />
+
+    <!-- Tonearm pivot ring -->
+    <path
+        android:fillColor="#FF0C2125"
+        android:pathData="M74.0,64.2 A3.2,3.2 0 1,0 74.0,70.6 A3.2,3.2 0 1,0 74.0,64.2 Z"
+        android:strokeColor="#FF73E9C9"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#FFB8FFEC"
+        android:pathData="M74.0,66.35 A1.05,1.05 0 1,0 74.0,68.45 A1.05,1.05 0 1,0 74.0,66.35 Z" />
+</vector>

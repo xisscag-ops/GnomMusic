@@ -1781,9 +1781,7 @@ public class MediaPlaybackService extends Service {
             ? new Notification.Builder(this, CHANNEL_ID)
             : new Notification.Builder(this);
 
-        int smallIcon = getApplicationInfo().icon != 0
-            ? getApplicationInfo().icon
-            : android.R.drawable.ic_media_play;
+        int smallIcon = R.drawable.ic_stat_gnom;
 
         String notifTitle = currentTitle != null ? currentTitle : "Music Gnom";
         String notifSub = isPlayingNow ? "Воспроизведение" : "На паузе";
