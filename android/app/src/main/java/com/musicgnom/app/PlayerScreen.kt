@@ -30,7 +30,10 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -625,28 +628,34 @@ private fun TrackCard(
                             .width(116.dp)
                             .aspectRatio(220f / 206f),
                     )
-                    // Speed control along right edge when cover art is shown (exact v1.5)
+                    // Speed control along right edge when cover art is shown (always clear of TopEnd ExpandButton and bottom caption)
                     if (active) {
-                        SpeedControl15(
-                            m = m,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .padding(end = 4.dp, top = 44.dp, bottom = 54.dp)
-                                .fillMaxHeight(0.64f)
-                                .width(40.dp),
-                        )
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(top = 56.dp, bottom = 58.dp, end = 4.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            SpeedControl15(
+                                m = m,
+                                modifier = Modifier
+                                    .width(52.dp)
+                                    .fillMaxHeight(0.84f)
+                                    .heightIn(max = 216.dp),
+                            )
+                        }
                     }
                 } else {
-                    // Full centered vinyl stage with speed slider positioned directly above the tonearm pivot (exact v1.5: left=86.36%, top=7%, bottom=30%)
+                    // Full centered vinyl stage with guaranteed clearance below TopEnd ExpandButton and above bottom spectrum/caption
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .padding(bottom = 40.dp, start = 4.dp, end = 4.dp),
+                            .padding(top = 48.dp, bottom = 52.dp, start = 4.dp, end = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         BoxWithConstraints(
                             Modifier
-                                .fillMaxHeight(0.88f)
+                                .fillMaxHeight(0.94f)
                                 .heightIn(max = 260.dp)
                                 .aspectRatio(220f / 206f)
                         ) {
@@ -664,14 +673,14 @@ private fun TrackCard(
                                 mod = Modifier.fillMaxSize(),
                             )
                             if (active) {
-                                val sliderW = 40.dp
+                                val sliderW = 52.dp
                                 val pivotX = stageW * 0.8636f
                                 SpeedControl15(
                                     m = m,
                                     modifier = Modifier
-                                        .offset(x = (pivotX - sliderW / 2f).coerceIn(0.dp, (stageW - sliderW).coerceAtLeast(0.dp)), y = stageH * 0.05f)
+                                        .offset(x = (pivotX - sliderW / 2f).coerceIn(0.dp, (stageW - sliderW).coerceAtLeast(0.dp)), y = stageH * 0.03f)
                                         .width(sliderW)
-                                        .height(stageH * 0.65f),
+                                        .height(stageH * 0.67f),
                                 )
                             }
                         }
@@ -888,21 +897,31 @@ private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
     ) {
         Box(
             Modifier
-                .widthIn(min = 38.dp)
+                .width(48.dp)
                 .height(22.dp)
                 .clip(CircleShape)
-                .background(if (p.glass) Color(0xB8070F17) else p.well)
+                .background(if (p.glass) Color(0xC8070F17) else p.well)
                 .border(1.dp, if (modified) p.accent else Color.White.copy(alpha = 0.28f), CircleShape)
-                .clickable { m.setLiveSpeed(1f, persist = true) }
-                .padding(horizontal = 5.dp),
+                .clickable { m.setLiveSpeed(1f, persist = true) },
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                label,
-                color = if (modified) p.accent else p.textSoft,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
+                text = label,
                 maxLines = 1,
+                softWrap = false,
+                style = TextStyle(
+                    color = if (modified) p.accent else p.textSoft,
+                    fontSize = 10.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both,
+                    ),
+                ),
             )
         }
 
