@@ -943,10 +943,12 @@ private fun TrackActionsSheet(m: PlayerModel) {
             m.job {
                 val url = m.catalog.image(song.title)
                 if (url.isNotBlank()) {
-                    val key = JSONArray(listOf(song.id, song.title)).toString()
-                    call(json("key" to key, "path" to song.path, "contentUri" to song.uri, "url" to url), m.host.covers::loadCover)
-                    evictArtCache(song)
-                    m.toast("Обложка обновлена")
+                    val result = call(json("key" to song.id, "title" to song.title, "url" to url,
+                        "refresh" to true), m.host.covers::loadCover)
+                    if (result.text("path").isNotBlank()) {
+                        coverChanged(song)
+                        m.toast("Обложка сохранена на телефоне")
+                    } else m.toast("Не удалось заменить обложку")
                 } else {
                     m.toast("Обложка не найдена")
                 }
@@ -983,10 +985,10 @@ private fun TrackActionsSheet(m: PlayerModel) {
 private fun EqualizerSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val presets = listOf(
-        "Flat" to listOf(0, 0, 0, 0, 0),
-        "Bass" to listOf(9, 5, -1, -2, 2),
-        "Rock" to listOf(6, 3, -3, 5, 7),
-        "Vocal" to listOf(-4, 1, 7, 5, 1),
+        "Flat" to listOf(0, 0, 0, 0, 0, 0, 0),
+        "Bass" to listOf(9, 9, 5, -1, -2, 2, 2),
+        "Rock" to listOf(6, 6, 3, -3, 5, 7, 7),
+        "Vocal" to listOf(-4, -4, 1, 7, 5, 1, 1),
     )
     val currentBands = m.bands.toList()
 
@@ -1012,11 +1014,11 @@ private fun EqualizerSheet(m: PlayerModel) {
         }
     }
 
-    // 5 vertical EQ sliders side-by-side (exact v1.5 .eq-sliders)
-    val labels = listOf("60 Гц", "230 Гц", "910 Гц", "3.6 кГц", "14 кГц")
+    val labels = listOf("30", "60", "230", "910", "3,6к", "14к", "18к")
+    Text("Частота в Гц · усиление в дБ", color = p.textMuted, fontSize = 12.sp)
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         labels.forEachIndexed { idx, freq ->
             var gain by remember(currentBands[idx]) { mutableFloatStateOf(currentBands[idx].toFloat()) }
@@ -1179,7 +1181,7 @@ private fun SettingsSheet(m: PlayerModel) {
             "Обложки из интернета",
             options.optBoolean("onlineCovers"),
             { m.set("onlineCovers", it) },
-            subtitle = "Сохранять обложки всех треков из файлов или искать по названиям в Deezer и iTunes",
+            subtitle = "Искать в Deezer и iTunes. Сохранённые обложки доступны без интернета даже после отключения поиска.",
             icon = Icons.Default.Search,
         )
         SheetDivider()
@@ -1211,6 +1213,7 @@ private fun SettingsSheet(m: PlayerModel) {
 
     SectionHeader("Аккаунт по почте")
     val sb = m.supabase
+    var byPassword by remember { mutableStateOf(false) }
     var showPassword by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(14.dp),
@@ -1231,7 +1234,7 @@ private fun SettingsSheet(m: PlayerModel) {
             GnomTextInput(
                 value = sb.otpInput,
                 onValueChange = { sb.otpInput = it.filter { ch -> ch.isDigit() }.take(8) },
-                placeholder = "Код из письма (6 цифр)",
+                placeholder = "Код из письма",
                 keyboardType = KeyboardType.Number,
                 imeAction = ImeAction.Done,
                 onImeAction = { sb.verifyOtp() },
@@ -1239,11 +1242,18 @@ private fun SettingsSheet(m: PlayerModel) {
             GnomPrimaryButton(
                 text = "Подтвердить код",
                 onClick = { sb.verifyOtp() },
-                enabled = !sb.busy && sb.otpInput.length >= 6,
+                enabled = !sb.busy && EmailCode.valid(sb.otpInput),
                 modifier = Modifier.fillMaxWidth(),
             )
+            val wait by produceState(0, sb.nextCodeAt) {
+                do {
+                    val left = (sb.nextCodeAt - System.currentTimeMillis()).coerceIn(0L, 60000L)
+                    value = ((left + 999L) / 1000L).toInt()
+                    if (value > 0) kotlinx.coroutines.delay(1000)
+                } while (value > 0)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GnomGhostButton("Ещё раз", { sb.resendOtp() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+                GnomGhostButton(if (wait > 0) "Ещё раз · $wait с" else "Ещё раз", { sb.requestCode() }, enabled = !sb.busy && wait == 0, modifier = Modifier.weight(1f))
                 GnomGhostButton("Назад", { sb.cancelOtp() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
             }
         } else if (!sb.isSignedIn) {
@@ -1258,9 +1268,10 @@ private fun SettingsSheet(m: PlayerModel) {
                 onValueChange = { sb.emailInput = it },
                 placeholder = "Почта (email@example.com)",
                 keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next,
+                imeAction = if (byPassword) ImeAction.Next else ImeAction.Done,
+                onImeAction = { if (!byPassword) sb.requestCode() },
             )
-            GnomTextInput(
+            if (byPassword) GnomTextInput(
                 value = sb.passwordInput,
                 onValueChange = { sb.passwordInput = it },
                 placeholder = "Пароль (от 6 символов)",
@@ -1278,10 +1289,18 @@ private fun SettingsSheet(m: PlayerModel) {
                     )
                 },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GnomGhostButton("Регистрация", { sb.signUp() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
-                GnomPrimaryButton("Войти", { sb.signIn() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
-            }
+            if (!byPassword) Text("Для нового адреса мы создадим аккаунт после подтверждения почты.",
+                color = p.textMuted, fontSize = 12.sp)
+            GnomPrimaryButton(
+                if (byPassword) "Войти" else "Получить код",
+                { if (byPassword) sb.signIn() else sb.requestCode() },
+                enabled = !sb.busy && sb.emailInput.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+            )
+            GnomGhostButton(if (byPassword) "Войти по коду" else "Уже есть пароль? Войти", {
+                byPassword = !byPassword
+                sb.passwordInput = ""
+                sb.status = ""
+            }, enabled = !sb.busy, modifier = Modifier.fillMaxWidth())
         } else {
             Text(sb.signedInEmail, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             if (sb.remoteSummary.isNotBlank()) {
@@ -1393,7 +1412,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.9", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.11", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

@@ -57,7 +57,11 @@ public class AppUpdatesPlugin extends NativeFeature {
     public void check(NativeCall call) {
         worker.execute(() -> {
             try {
-                String current = installed().versionName;
+                PackageInfo local = installed();
+                String current = local.versionName;
+                boolean compat = local.signatures != null && local.signatures.length == 1
+                    && "b30f38bb00dc2d7cb3f7adecdf5ff6f30d6cc9d94cf5236ebfec20bd5848e112".equals(
+                        ByteString.of(local.signatures[0].toByteArray()).sha256().hex());
                 android.content.SharedPreferences prefs = getContext().getSharedPreferences("app_updates", 0);
                 String cached = prefs.getString("latest", null);
                 long age = System.currentTimeMillis() - prefs.getLong("time", 0);
@@ -75,7 +79,7 @@ public class AppUpdatesPlugin extends NativeFeature {
                     }
                 }
                 if (data.trim().startsWith("[")) {
-                    release = AppRelease.parseList(new org.json.JSONArray(data), current);
+                    release = AppRelease.parseList(new org.json.JSONArray(data), current, compat);
                 } else {
                     release = AppRelease.parse(new JSONObject(data), current);
                 }

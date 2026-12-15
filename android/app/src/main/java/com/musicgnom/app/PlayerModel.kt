@@ -54,7 +54,7 @@ internal class PlayerModel(val host: MainActivity) {
     var updateBusy by mutableStateOf(false)
     var updateVisible by mutableStateOf(false)
     val prefs = host.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME,Context.MODE_PRIVATE)
-    val bands get() = IntArray(5) { options.list("eqBands").optInt(it) }
+    val bands get() = EqualizerBands.read(options.optJSONArray("eqBands"))
     var liveSpeed by mutableFloatStateOf(1f)
     val speed get() = liveSpeed
     private var lastSpeedPushMs = 0L
@@ -425,6 +425,8 @@ internal class PlayerModel(val host: MainActivity) {
     }
     fun rename(track: Song, title: String) {
         if (title.isBlank()) return
+        val filesDir = host.filesDir
+        writes.execute { CoverArtPlugin.trackFile(filesDir, track.id, track.title) }
         lib = lib.copy(songs=lib.songs.map { if(it.id==track.id) it.copy(title=title.trim()) else it })
         rebuild()
         save()

@@ -33,6 +33,21 @@ public class CoverArtPlugin extends NativeFeature {
         return new File(dir, UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)) + suffix);
     }
 
+    // The title was part of the filename through 2.0.10. Migrate once on first use.
+    static synchronized File trackFile(File filesDir, String id, String title) {
+        File target = coverFile(filesDir, id, ".v2.jpg");
+        if (!target.isFile()) {
+            String oldKey = new JSONArray().put(id).put(title).toString();
+            File old = coverFile(filesDir, oldKey, ".v2.jpg");
+            if (old.isFile()) old.renameTo(target);
+            else {
+                File legacy = coverFile(filesDir, oldKey, ".jpg");
+                if (legacy.isFile()) legacy.renameTo(coverFile(filesDir, id, ".jpg"));
+            }
+        }
+        return target;
+    }
+
     // Only the old, unclassified cache needs a one-time thumbnail check.
     private File checkedFile(String key) {
         File checked = coverFile(key, ".v2.jpg");
@@ -90,6 +105,7 @@ public class CoverArtPlugin extends NativeFeature {
             ResultData result = new ResultData();
             try {
                 String key = call.getString("key", "");
+                trackFile(getContext().getFilesDir(), key, call.getString("title", ""));
                 File file = checkedFile(key);
                 String url = call.getString("url", "");
                 boolean refresh = !url.isEmpty() && Boolean.TRUE.equals(call.getBoolean("refresh", false));

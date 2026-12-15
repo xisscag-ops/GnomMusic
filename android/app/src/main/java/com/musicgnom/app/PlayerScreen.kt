@@ -32,7 +32,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import org.json.JSONArray
 import kotlin.math.*
 
 internal val accent @Composable get() = LocalPalette.current.accent
@@ -627,7 +626,7 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                 }
             }
 
-            // Live 24-band reactive audio spectrum sitting flush on top of the title caption bar
+            // Live 26-band reactive audio spectrum sitting flush on top of the title caption bar
             if (active) {
                 AudioSpectrumBar(
                     active = m.playing && m.sheet.isEmpty(),
@@ -1199,30 +1198,39 @@ private fun decodeSampledCover(path: String): ImageBitmap? {
     return BitmapFactory.decodeFile(path, opts)?.also { it.prepareToDraw() }?.asImageBitmap()
 }
 
-internal fun evictArtCache(song: Song) {
-    val key = JSONArray(listOf(song.id, song.title)).toString()
-    artCache.remove(key)
+private val coverRevisions = mutableStateMapOf<String, Int>()
+
+internal fun coverChanged(song: Song) {
+    artCache.remove(song.id)
+    coverRevisions[song.id] = (coverRevisions[song.id] ?: 0) + 1
+    MediaPlaybackService.refreshArtwork(song.id)
 }
 
 @Composable
 internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
     val enabled = !m.options.optBoolean("noCovers")
     val online = m.options.optBoolean("onlineCovers")
-    val key = remember(s.id, s.title) { JSONArray(listOf(s.id, s.title)).toString() }
-    return produceState<ImageBitmap?>(if (enabled) artCache.get(key) else null, key, enabled, online) {
+    val key = s.id
+    val revision = coverRevisions[key]
+    return produceState<ImageBitmap?>(if (enabled) artCache.get(key) else null, key, enabled, online, revision) {
         value = if (enabled) artCache.get(key) else null
         if (!enabled || value != null) return@produceState
-        val args = json("key" to key, "path" to s.path, "contentUri" to s.uri)
+        val args = json("key" to key, "title" to s.title, "path" to s.path, "contentUri" to s.uri)
         try {
             var file = call(args, m.host.covers::loadCover).text("path")
             if (file.isBlank() && online) {
                 delay(480)
                 val url = m.catalog.image(s.title)
-                if (url.isNotBlank()) file = call(args.put("url", url), m.host.covers::loadCover).text("path")
+                if (url.isNotBlank()) {
+                    file = call(args.put("url", url), m.host.covers::loadCover).text("path")
+                    if (file.isNotBlank()) MediaPlaybackService.refreshArtwork(s.id)
+                }
             }
             if (file.isNotBlank()) {
-                value = withContext(Dispatchers.IO) {
-                    decodeSampledCover(file)?.also { artCache.put(key, it) }
+                val decoded = withContext(Dispatchers.IO) { decodeSampledCover(file) }
+                if (decoded != null && revision == coverRevisions[key]) {
+                    artCache.put(key, decoded)
+                    value = decoded
                 }
             }
         } catch (e: CancellationException) {

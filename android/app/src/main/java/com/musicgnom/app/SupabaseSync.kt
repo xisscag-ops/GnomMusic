@@ -30,7 +30,9 @@ internal class SupabaseSync(private val m: PlayerModel) {
     var emailInput by mutableStateOf(prefs.getString("email", "").orEmpty())
     var passwordInput by mutableStateOf("")
     var otpInput by mutableStateOf("")
-    var awaitingOtp by mutableStateOf(false)
+    var awaitingOtp by mutableStateOf(prefs.getString("pending_email", null) != null)
+    var nextCodeAt by mutableLongStateOf(prefs.getLong("next_code", 0L))
+    init { prefs.getString("pending_email", null)?.let { emailInput = it } }
     var signedInEmail by mutableStateOf(prefs.getString("email", "").takeIf { !prefs.getString("refresh_token", "").isNullOrBlank() }.orEmpty())
     var autoSync by mutableStateOf(prefs.getBoolean("auto_sync", true))
     var busy by mutableStateOf(false)
@@ -54,6 +56,7 @@ internal class SupabaseSync(private val m: PlayerModel) {
         refreshToken = refresh
         expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000L
         prefs.edit()
+            .remove("pending_email")
             .putString("email", email)
             .putString("user_id", uid)
             .putString("access_token", access)
@@ -109,7 +112,7 @@ internal class SupabaseSync(private val m: PlayerModel) {
         val lower = msg.lowercase()
         return when {
             "invalid login credentials" in lower -> "Неверная почта или пароль"
-            "email not confirmed" in lower -> "Почта не подтверждена — введите код из письма"
+            "email not confirmed" in lower -> "Почта не подтверждена — выберите вход по коду"
             "token has expired" in lower || "otp" in lower && "invalid" in lower -> "Неверный или истёкший код — запросите новый"
             "user already registered" in lower -> "Эта почта уже зарегистрирована — нажмите «Войти»"
             "password should be at least" in lower -> "Пароль должен быть не короче 6 символов"
@@ -172,64 +175,41 @@ internal class SupabaseSync(private val m: PlayerModel) {
         return nextAccess
     }
 
-    fun signUp() {
+    fun requestCode() {
         val email = emailInput.trim()
-        val pass = passwordInput
-        if (!email.contains("@") || !email.contains(".")) {
-            status = "Введите корректный адрес почты"
-            return
-        }
-        if (pass.length < 6) {
-            status = "Пароль должен быть не короче 6 символов"
-            return
-        }
         if (busy) return
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            status = "Проверьте адрес почты"
+            return
+        }
+        if (nextCodeAt - System.currentTimeMillis() in 1L..60000L) {
+            status = "Подождите немного перед повторной отправкой"
+            return
+        }
         busy = true
-        status = "Регистрирую…"
+        status = "Запрашиваю код…"
         m.job {
             try {
-                val (code, raw) = executeJson(
-                    method = "POST",
-                    path = "/auth/v1/signup",
-                    body = json("email" to email, "password" to pass),
-                )
-                if (code !in 200..299) {
-                    val lower = raw.lowercase()
-                    if ("email not confirmed" in lower) {
-                        awaitingOtp = true
-                    }
-                    error(parseAuthError(code, raw))
-                }
-                val obj = JSONObject(raw)
-                val token = obj.text("access_token")
-                val userObj = obj.optJSONObject("user") ?: obj
-                val uid = userObj.text("id")
-                if (token.isNotBlank() && uid.isNotBlank()) {
-                    persistSession(email, uid, token, obj.text("refresh_token"), obj.optLong("expires_in", 3600L))
-                    passwordInput = ""
-                    awaitingOtp = false
-                    otpInput = ""
-                    status = "Аккаунт создан"
-                    inspectRemote()
-                    if (autoSync) pushNowInternal(silent = true)
-                } else {
-                    awaitingOtp = true
-                    otpInput = ""
-                    status = "Код отправлен на $email. Введите код из письма ниже."
-                }
+                val (code, raw) = executeJson("POST", "/auth/v1/otp", EmailCode.request(email))
+                if (code !in 200..299) error(parseAuthError(code, raw))
+                nextCodeAt = System.currentTimeMillis() + 60000L
+                prefs.edit().putString("pending_email", email).putLong("next_code", nextCodeAt).apply()
+                emailInput = email
+                passwordInput = ""
+                otpInput = ""
+                awaitingOtp = true
+                status = "Проверьте почту и папку «Спам»"
             } catch (e: Exception) {
-                status = e.message ?: "Не удалось зарегистрироваться"
-            } finally {
-                busy = false
-            }
+                status = e.message ?: "Не удалось запросить код"
+            } finally { busy = false }
         }
     }
 
     fun verifyOtp() {
         val email = emailInput.trim()
         val codeStr = otpInput.trim()
-        if (codeStr.length < 6) {
-            status = "Введите код из письма (обычно 6 цифр)"
+        if (!EmailCode.valid(codeStr)) {
+            status = "Введите код из письма целиком"
             return
         }
         if (busy) return
@@ -237,35 +217,20 @@ internal class SupabaseSync(private val m: PlayerModel) {
         status = "Проверяю код…"
         m.job {
             try {
-                var (code, raw) = executeJson(
-                    method = "POST",
-                    path = "/auth/v1/verify",
-                    body = json("email" to email, "token" to codeStr, "type" to "signup"),
-                )
-                if (code !in 200..299) {
-                    val retry = executeJson(
-                        method = "POST",
-                        path = "/auth/v1/verify",
-                        body = json("email" to email, "token" to codeStr, "type" to "email"),
-                    )
-                    if (retry.first in 200..299) {
-                        code = retry.first
-                        raw = retry.second
-                    }
-                }
+                val (code, raw) = executeJson("POST", "/auth/v1/verify", EmailCode.verify(email, codeStr))
                 if (code !in 200..299) error(parseAuthError(code, raw))
                 val obj = JSONObject(raw)
                 val token = obj.text("access_token")
                 val refresh = obj.text("refresh_token")
                 val uid = obj.optJSONObject("user")?.text("id").orEmpty()
-                if (token.isBlank() || uid.isBlank()) error("Не удалось подтвердить вход")
+                if (token.isBlank() || refresh.isBlank() || uid.isBlank()) error("Не удалось подтвердить вход")
                 persistSession(email, uid, token, refresh, obj.optLong("expires_in", 3600L))
                 passwordInput = ""
                 otpInput = ""
                 awaitingOtp = false
                 status = "Почта подтверждена! Вход выполнен."
-                inspectRemote()
-                if (autoSync) pushNowInternal(silent = true)
+                // Logging in on a new phone must not overwrite the remote library.
+                runCatching { inspectRemote() }
             } catch (e: Exception) {
                 status = e.message ?: "Неверный код"
             } finally {
@@ -274,29 +239,8 @@ internal class SupabaseSync(private val m: PlayerModel) {
         }
     }
 
-    fun resendOtp() {
-        val email = emailInput.trim()
-        if (!email.contains("@") || busy) return
-        busy = true
-        status = "Отправляю код повторно…"
-        m.job {
-            try {
-                val (code, raw) = executeJson(
-                    method = "POST",
-                    path = "/auth/v1/resend",
-                    body = json("type" to "signup", "email" to email),
-                )
-                if (code !in 200..299) error(parseAuthError(code, raw))
-                status = "Новый код отправлен на $email"
-            } catch (e: Exception) {
-                status = e.message ?: "Не удалось отправить код"
-            } finally {
-                busy = false
-            }
-        }
-    }
-
     fun cancelOtp() {
+        prefs.edit().remove("pending_email").apply()
         awaitingOtp = false
         otpInput = ""
         status = ""
@@ -320,10 +264,6 @@ internal class SupabaseSync(private val m: PlayerModel) {
                     body = json("email" to email, "password" to pass),
                 )
                 if (code !in 200..299) {
-                    val lower = raw.lowercase()
-                    if ("email not confirmed" in lower) {
-                        awaitingOtp = true
-                    }
                     error(parseAuthError(code, raw))
                 }
                 val obj = JSONObject(raw)
@@ -477,10 +417,6 @@ internal class SupabaseSync(private val m: PlayerModel) {
                     bearer = token,
                 )
                 if (code !in 200..299) {
-                    val lower = raw.lowercase()
-                    if ("email not confirmed" in lower) {
-                        awaitingOtp = true
-                    }
                     error(parseAuthError(code, raw))
                 }
                 val row = JSONArray(raw).rows().firstOrNull() ?: error("В облаке ещё нет сохранённой копии")

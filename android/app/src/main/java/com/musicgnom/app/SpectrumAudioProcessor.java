@@ -6,21 +6,21 @@ import androidx.media3.common.audio.BaseAudioProcessor;
 import java.nio.ByteBuffer;
 
 /**
- * Zero-permission, pass-through Media3 AudioProcessor that computes a 24-band real-time
+ * Zero-permission, pass-through Media3 AudioProcessor that computes a 26-band real-time
  * frequency spectrum directly from ExoPlayer's PCM stream. Skips all DSP work when no UI
  * is observing (background / screen off / modal open).
  */
 @androidx.media3.common.util.UnstableApi
 public final class SpectrumAudioProcessor extends BaseAudioProcessor {
-    public static final int BANDS = 24;
+    public static final int BANDS = 26;
     private static final int WINDOW = 512;
     private static final float[] ZERO_LEVELS = new float[BANDS];
 
-    // Log-spaced center frequencies from 65 Hz to 11.8 kHz (must be declared before any instance creation)
+    // Log-spaced center frequencies from 45 Hz to 14 kHz (must be declared before any instance creation)
     private static final double[] FREQS = {
-        65, 85, 110, 145, 190, 245, 315, 400,
+        45, 65, 85, 110, 145, 190, 245, 315, 400,
         510, 650, 820, 1050, 1340, 1700, 2150, 2700,
-        3400, 4250, 5300, 6600, 8000, 9400, 10600, 11800
+        3400, 4250, 5300, 6600, 8000, 9400, 10600, 11800, 14000
     };
 
     private static final float[] HANN = new float[WINDOW];
