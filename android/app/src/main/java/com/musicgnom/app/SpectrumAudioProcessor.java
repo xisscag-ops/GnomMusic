@@ -144,11 +144,13 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
         float[] target = flip ? bufB : bufA;
         flip = !flip;
 
+        // Every band uses the same window. The next block overwrites all samples.
+        for (int i = 0; i < WINDOW; i++) mono[i] *= HANN[i];
         for (int b = 0; b < BANDS; b++) {
             float coeff = coeffs[b];
             float s0 = 0f, s1 = 0f, s2 = 0f;
             for (int i = 0; i < WINDOW; i++) {
-                s0 = mono[i] * HANN[i] + coeff * s1 - s2;
+                s0 = mono[i] + coeff * s1 - s2;
                 s2 = s1;
                 s1 = s0;
             }

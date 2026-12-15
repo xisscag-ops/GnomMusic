@@ -428,12 +428,14 @@ private fun Deck(m: PlayerModel) {
         VerticalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
+            // Compose the adjacent card before it enters the viewport.
+            beyondViewportPageCount = if (count > 1) 1 else 0,
             pageSpacing = 9.dp,
             contentPadding = PaddingValues(top = peek),
             userScrollEnabled = count > 1,
         ) { page ->
             val song = feed[page % count]
-            TrackCard(m, song, page == pager.currentPage)
+            TrackCard(m, song, page == pager.settledPage)
         }
     }
 }
@@ -478,7 +480,7 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                 .clip(innerShape)
                 .background(if (p.glass) Color.Transparent else p.well)
                 .then(
-                    if (p.glass) {
+                    if (p.glass && !showArt) {
                         Modifier
                             .drawBehind {
                                 drawRect(
@@ -606,7 +608,8 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                 }
 
                 // Double-tap heart burst animation
-                if (heartAlpha.value > 0.01f) {
+                val showHeart by remember { derivedStateOf { heartAlpha.value > 0.01f } }
+                if (showHeart) {
                     Icon(
                         Icons.Default.Favorite,
                         contentDescription = null,
@@ -1017,6 +1020,9 @@ internal fun Record(
                             val dx = change.position.x - down.position.x
                             val dy = change.position.y - down.position.y
                             if (hypot(dx, dy) >= slopPx) {
+                                // Near the left/right rim a vertical swipe is also tangent to
+                                // the disc. Give scrolling priority before claiming the gesture.
+                                if (change.isConsumed || abs(dy) > abs(dx) * 1.6f) break
                                 val r0 = startR.coerceAtLeast(1f)
                                 val radial = abs(dx * startRx + dy * startRy) / r0
                                 val tangential = abs(-dx * startRy + dy * startRx) / r0
@@ -1175,7 +1181,12 @@ internal fun Record(
     }
 }
 
-private val artCache = android.util.LruCache<String, ImageBitmap>(24)
+// Limit decoded pixel memory even for a run of large album covers.
+private val artCache = object : android.util.LruCache<String, ImageBitmap>(
+    (Runtime.getRuntime().maxMemory() / 12).coerceIn(4L shl 20, 20L shl 20).toInt()
+) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
+}
 
 private fun decodeSampledCover(path: String): ImageBitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1185,7 +1196,7 @@ private fun decodeSampledCover(path: String): ImageBitmap? {
     while (maxOf(opts.outWidth, opts.outHeight) / sample > 720 && sample < 64) sample *= 2
     opts.inSampleSize = sample
     opts.inJustDecodeBounds = false
-    return BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+    return BitmapFactory.decodeFile(path, opts)?.also { it.prepareToDraw() }?.asImageBitmap()
 }
 
 internal fun evictArtCache(song: Song) {
@@ -1214,6 +1225,8 @@ internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
                     decodeSampledCover(file)?.also { artCache.put(key, it) }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }

@@ -14,6 +14,33 @@ public class SpectrumAudioProcessorTest {
 
     @Test
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    public void trackSwitchDropsPartialWindowAndKeepsAudioUnchanged() throws Exception {
+        SpectrumAudioProcessor processor = new SpectrumAudioProcessor();
+        SpectrumAudioProcessor.observing = true;
+        try {
+            processor.configure(new AudioProcessor.AudioFormat(44100, 1, C.ENCODING_PCM_16BIT));
+            processor.flush();
+            ByteBuffer input = ByteBuffer.allocateDirect(2 * 768).order(ByteOrder.nativeOrder());
+            for (int i = 0; i < 768; i++) input.putShort((short) (12000 * Math.sin(i * 0.1)));
+            input.flip();
+            ByteBuffer original = input.duplicate();
+            processor.queueInput(input);
+            assertEquals(original, processor.getOutput());
+
+            processor.configure(new AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT));
+            processor.flush();
+            ByteBuffer silence = ByteBuffer.allocateDirect(512 * 8).order(ByteOrder.nativeOrder());
+            processor.queueInput(silence);
+            assertEquals(512 * 8, processor.getOutput().remaining());
+            for (float v : SpectrumAudioProcessor.levels) assertEquals(0f, v, 0f);
+        } finally {
+            SpectrumAudioProcessor.clear();
+            SpectrumAudioProcessor.observing = false;
+        }
+    }
+
+    @Test
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     public void initializesAndComputesPcm16SpectrumPassThrough() throws Exception {
         SpectrumAudioProcessor.clear();
         assertNotNull(SpectrumAudioProcessor.levels);

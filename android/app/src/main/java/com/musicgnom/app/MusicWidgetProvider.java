@@ -40,6 +40,8 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         refreshHasWidgets(context);
     }
 
+    static boolean hasActiveWidgets() { return hasWidgets; }
+
     static void refreshProgress(Context context) {
         if (hasWidgets) updateAllWidgets(context);
     }

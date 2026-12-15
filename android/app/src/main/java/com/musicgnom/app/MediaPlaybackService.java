@@ -123,7 +123,10 @@ public class MediaPlaybackService extends Service {
     private String currentArtist = "Music Gnom";
     private String currentTrackPath = "";
     private String currentTrackUri = "";
-    private String currentArtKey = "";
+    private Player.Listener trackListener;
+    private boolean foregroundStarted;
+    private boolean playWhenPrepared;
+    private volatile String currentArtKey = "";
     private volatile Bitmap currentArtBitmap = null;
     private final java.util.concurrent.ExecutorService artWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private long currentDurationMs = 0L;
@@ -171,8 +174,7 @@ public class MediaPlaybackService extends Service {
                     }
                 } catch (Throwable ignored) {
                 }
-                if (PlaybackEvents.isVisible() || android.appwidget.AppWidgetManager.getInstance(MediaPlaybackService.this)
-                    .getAppWidgetIds(new android.content.ComponentName(MediaPlaybackService.this, MusicWidgetProvider.class)).length > 0) {
+                if (PlaybackEvents.isVisible() || MusicWidgetProvider.hasActiveWidgets()) {
                     mainHandler.postDelayed(this, PlaybackEvents.isVisible() ? 450L : 5000L);
                 }
             }
@@ -493,6 +495,7 @@ public class MediaPlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         runningInstance = this;
+        MusicWidgetProvider.refreshHasWidgets(this);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
@@ -601,7 +604,7 @@ public class MediaPlaybackService extends Service {
                 .apply();
         } catch (Throwable ignored) {
         }
-        MusicWidgetProvider.updateAllWidgets(this);
+        MusicWidgetProvider.refreshProgress(this);
     }
 
     // После выгрузки процесса переключаемся в пределах выбранного плейлиста.
@@ -706,6 +709,7 @@ public class MediaPlaybackService extends Service {
     }
 
     private void resumeNativePlayback() {
+        playWhenPrepared = true;
         if (mediaPlayer != null && currentSourceKey != null) {
             try {
                 pausedByTransientFocus = false;
@@ -821,7 +825,6 @@ public class MediaPlaybackService extends Service {
         activePositionMs = seekMs;
         activeDurationMs = item.durationMs;
 
-        updateNotification();
         PlaybackEvents.dispatchTrackChanged(item.id, index, true, activeQueueIdsJson);
         playNativeTrack(item.id, item.path, item.contentUri, seekMs);
     }
@@ -1111,6 +1114,8 @@ public class MediaPlaybackService extends Service {
         stopSpeedRamp();
         releaseNativeEqualizer();
         if (mediaPlayer != null) {
+            if (trackListener != null) mediaPlayer.removeListener(trackListener);
+            trackListener = null;
             try {
                 if (mediaPlayer.isPlaying()) {
                     mediaPlayer.stop();
@@ -1160,7 +1165,8 @@ public class MediaPlaybackService extends Service {
         acquireTransitionWakeLock();
 
         try {
-            if (mediaPlayer != null && sourceKey.equals(currentSourceKey)) {
+            playWhenPrepared = true;
+            if (mediaPlayer != null && sourceKey.equals(currentSourceKey) && mediaPlayer.getPlaybackState() == Player.STATE_READY) {
                 cancelEqFade();
                 long targetSeek = Math.max(0L, seekMs);
                 mediaPlayer.seekTo((int) targetSeek);
@@ -1190,29 +1196,36 @@ public class MediaPlaybackService extends Service {
                 return;
             }
 
-            releaseMediaPlayer();
-
+            // Keep the playback thread and audio session alive between swipes.
+            stopProgressTicker();
+            stopFadeScheduler();
+            stopSpeedRamp();
+            if (mediaPlayer == null) {
+                mediaPlayer = buildExoPlayerWithSpectrum();
+                mediaPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL);
+                mediaPlayer.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build(), false);
+            } else {
+                if (trackListener != null) mediaPlayer.removeListener(trackListener);
+                mediaPlayer.pause();
+            }
             currentTrackPath = path != null ? path : "";
             currentTrackUri = contentUri != null ? contentUri : "";
             loadLockscreenArtworkAsync(activeTrackId, currentTitle, currentTrackPath, currentTrackUri);
 
-            ExoPlayer preparedPlayer = buildExoPlayerWithSpectrum();
-            mediaPlayer = preparedPlayer;
+            ExoPlayer preparedPlayer = mediaPlayer;
             currentSourceKey = sourceKey;
-            preparedPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL);
-            preparedPlayer.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
-                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build(), false);
             Uri source = contentUri != null && !contentUri.isEmpty() ? Uri.parse(contentUri)
                 : Uri.fromFile(new java.io.File(path));
             preparedPlayer.setMediaItem(MediaItem.fromUri(source));
-            preparedPlayer.addListener(new Player.Listener() {
+            trackListener = new Player.Listener() {
                 boolean ready;
                 @Override public void onAudioSessionIdChanged(int session) {
-                    if (preparedPlayer == mediaPlayer && ready) applyNativeEqualizer();
+                    if (this == trackListener && ready) applyNativeEqualizer();
                 }
                 @Override public void onPlaybackStateChanged(int state) {
-                    if (preparedPlayer != mediaPlayer) return;
+                    if (this != trackListener) return;
                     if (state == Player.STATE_ENDED) {
                         stopProgressTicker();
                         stopFadeScheduler();
@@ -1236,6 +1249,10 @@ public class MediaPlaybackService extends Service {
                     applyEffectiveNativeVolume(initGain);
 
                     applyNativeEqualizer();
+                    if (!playWhenPrepared) {
+                        releaseTransitionWakeLock();
+                        return;
+                    }
                     preparedPlayer.play();
                     applyNativePlaybackSpeed(false);
                     isUsingNativePlayer = true;
@@ -1253,9 +1270,10 @@ public class MediaPlaybackService extends Service {
                     } catch (Throwable t) { handleNativeError(); }
                 }
                 @Override public void onPlayerError(PlaybackException error) {
-                    if (preparedPlayer == mediaPlayer) handleNativeError();
+                    if (this == trackListener) handleNativeError();
                 }
-            });
+            };
+            preparedPlayer.addListener(trackListener);
             isUsingNativePlayer = true;
             preparedPlayer.prepare();
         } catch (Throwable t) {
@@ -1295,17 +1313,14 @@ public class MediaPlaybackService extends Service {
         if (artWorker.isShutdown()) return;
         try {
             artWorker.execute(() -> {
+                if (!key.equals(currentArtKey)) return;
                 Bitmap bmp = null;
                 try {
                     // 1. Check cached cover saved by CoverArtPlugin
                     org.json.JSONArray arr = new org.json.JSONArray();
                     arr.put(trackId != null ? trackId : "");
                     arr.put(title != null ? title : "");
-                    java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-                    byte[] dig = md.digest(arr.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    StringBuilder hex = new StringBuilder(64);
-                    for (byte b : dig) hex.append(String.format("%02x", b));
-                    java.io.File coverFile = new java.io.File(new java.io.File(getFilesDir(), "cover_art"), hex.toString() + ".jpg");
+                    java.io.File coverFile = CoverArtPlugin.coverFile(getFilesDir(), arr.toString(), ".v2.jpg");
                     if (coverFile.isFile()) {
                         BitmapFactory.Options opts = new BitmapFactory.Options();
                         opts.inJustDecodeBounds = true;
@@ -1346,11 +1361,12 @@ public class MediaPlaybackService extends Service {
                 } catch (Throwable ignored) {
                 }
                 if (bmp != null && key.equals(currentArtKey)) {
-                    currentArtBitmap = bmp;
+                    Bitmap decoded = bmp;
                     mainHandler.post(() -> {
-                        if (key.equals(currentArtKey)) {
+                        if (key.equals(currentArtKey) && !artWorker.isShutdown()) {
+                            currentArtBitmap = decoded;
                             updateMediaSessionState();
-                            updateNotification();
+                            postNotification();
                         }
                     });
                 }
@@ -1360,6 +1376,7 @@ public class MediaPlaybackService extends Service {
     }
 
     private void pauseNativeInternal(boolean abandonFocus) {
+        playWhenPrepared = false;
         stopProgressTicker();
         stopFadeScheduler();
         stopSpeedRamp();
@@ -1371,8 +1388,8 @@ public class MediaPlaybackService extends Service {
                 if (mediaPlayer.isPlaying()) {
                     currentPositionMs = mediaPlayer.getCurrentPosition();
                     activePositionMs = currentPositionMs;
-                    mediaPlayer.pause();
                 }
+                mediaPlayer.pause();
             } catch (Throwable ignored) {
             }
         }
@@ -1762,9 +1779,11 @@ public class MediaPlaybackService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
+            foregroundStarted = true;
         } catch (Throwable ignored) {
             try {
                 startForeground(NOTIFICATION_ID, notification);
+                foregroundStarted = true;
             } catch (Throwable ignored2) {
             }
         }
@@ -1772,6 +1791,10 @@ public class MediaPlaybackService extends Service {
 
     private void updateNotification() {
         syncWidgetAndSavedTitle();
+        postNotification();
+    }
+
+    private void postNotification() {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
@@ -1785,7 +1808,7 @@ public class MediaPlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         boolean isSyncOnly = intent != null && ACTION_SYNC_QUEUE.equals(intent.getAction());
         boolean fgLaunch = intent != null && intent.getBooleanExtra("isForegroundLaunch", false);
-        if (!isSyncOnly || fgLaunch || isPlayingNow) {
+        if (!foregroundStarted && (!isSyncOnly || fgLaunch || isPlayingNow)) {
             startInForegroundCompat(buildNotification());
         }
 
@@ -1870,7 +1893,6 @@ public class MediaPlaybackService extends Service {
                     currentEqBands = playBands;
                     activeEqBands = playBands.clone();
                 }
-                updateNotification();
                 playNativeTrack(trackId, path, contentUri, seekMs);
                 return START_STICKY;
             } else if (ACTION_PAUSE_NATIVE.equals(action)) {

@@ -25,7 +25,11 @@ public class CoverArtPlugin extends NativeFeature {
     private final HashMap<String, NativeCall> downloading = new HashMap<>();
 
     private File coverFile(String key, String suffix) {
-        File dir = new File(getContext().getFilesDir(), "covers");
+        return coverFile(getContext().getFilesDir(), key, suffix);
+    }
+
+    static File coverFile(File filesDir, String key, String suffix) {
+        File dir = new File(filesDir, "covers");
         return new File(dir, UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)) + suffix);
     }
 
