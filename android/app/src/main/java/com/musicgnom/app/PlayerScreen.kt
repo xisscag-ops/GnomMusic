@@ -584,20 +584,23 @@ private fun TrackCard(
                     }
                 )
         ) {
+            val likeCurrentTrack = {
+                if (active) {
+                    m.lib.mixes.find { it.id == LIKES }?.let { m.include(it, s, onlyAdd = true) }
+                    heartTick++
+                }
+            }
+            val openTrackMenu = { if (active) m.sheet = "track" }
+
             // Cover or Vinyl area (above the 40dp caption bar)
+            // Single-tap play/pause is handled strictly on the circular vinyl disc inside Record().
             Box(
                 Modifier
                     .fillMaxSize()
                     .pointerInput(s.id, active) {
                         detectTapGestures(
-                            onTap = { if (active) m.toggle() },
-                            onLongPress = { if (active) m.sheet = "track" },
-                            onDoubleTap = {
-                                if (active) {
-                                    m.lib.mixes.find { it.id == LIKES }?.let { m.include(it, s, onlyAdd = true) }
-                                    heartTick++
-                                }
-                            },
+                            onLongPress = { openTrackMenu() },
+                            onDoubleTap = { likeCurrentTrack() },
                         )
                     }
             ) {
@@ -612,6 +615,9 @@ private fun TrackCard(
                         spinning = spinning,
                         speed = m.liveSpeed,
                         interactive = active,
+                        onToggle = { if (active) m.toggle() },
+                        onDoubleTap = likeCurrentTrack,
+                        onLongPress = openTrackMenu,
                         onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
                         mod = Modifier
                             .align(Alignment.BottomStart)
@@ -651,6 +657,9 @@ private fun TrackCard(
                                 spinning = spinning,
                                 speed = m.liveSpeed,
                                 interactive = active,
+                                onToggle = { if (active) m.toggle() },
+                                onDoubleTap = likeCurrentTrack,
+                                onLongPress = openTrackMenu,
                                 onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
                                 mod = Modifier.fillMaxSize(),
                             )
@@ -1028,6 +1037,9 @@ internal fun Record(
     speed: Float,
     mod: Modifier,
     interactive: Boolean = false,
+    onToggle: (() -> Unit)? = null,
+    onDoubleTap: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
     onScratchSpeed: ((Float, Boolean) -> Unit)? = null,
 ) {
     val v = LocalPalette.current.vinyl
@@ -1036,6 +1048,9 @@ internal fun Record(
     var scratching by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
     val latestSpeed by rememberUpdatedState(speed)
+    val latestToggle by rememberUpdatedState(onToggle)
+    val latestDoubleTap by rememberUpdatedState(onDoubleTap)
+    val latestLongPress by rememberUpdatedState(onLongPress)
     val latestScratch by rememberUpdatedState(onScratchSpeed)
 
     // Initialize arm directly in its current state so opening/closing Settings never replays the drop animation
@@ -1084,7 +1099,7 @@ internal fun Record(
                 val startRx = down.position.x - cx
                 val startRy = down.position.y - cy
                 val startR = hypot(startRx, startRy)
-                if (startR > discR * 1.15f) return@awaitEachGesture
+                if (startR > discR * 1.08f) return@awaitEachGesture
 
                 pressed = true
                 var activeScratch = false
@@ -1161,8 +1176,30 @@ internal fun Record(
         Modifier
     }
 
+    val tapModifier = if (interactive && (onToggle != null || onDoubleTap != null || onLongPress != null)) {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { pos ->
+                    val sx = size.width / 220f
+                    val sy = size.height / 206f
+                    val s = min(sx, sy)
+                    val cx = 100f * sx
+                    val cy = 94f * sy
+                    val discR = 74f * s
+                    if (hypot(pos.x - cx, pos.y - cy) <= discR * 1.08f) {
+                        latestToggle?.invoke()
+                    }
+                },
+                onDoubleTap = { latestDoubleTap?.invoke() },
+                onLongPress = { latestLongPress?.invoke() },
+            )
+        }
+    } else {
+        Modifier
+    }
+
     // Exact v1.5 220x206 turntable coordinates
-    Box(mod.then(scratchModifier)) {
+    Box(mod.then(scratchModifier).then(tapModifier)) {
         // Spinning Vinyl Disc positioned at left=11.82%, top=9.71%, w=67.27%, h=71.84%
         Canvas(
             Modifier
