@@ -6,11 +6,6 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -27,8 +22,7 @@ import okhttp3.Response;
 import okio.ByteString;
 import org.json.JSONObject;
 
-@CapacitorPlugin(name = "AppUpdates")
-public class AppUpdatesPlugin extends Plugin {
+public class AppUpdatesPlugin extends NativeFeature {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final OkHttpClient http = new OkHttpClient.Builder().followSslRedirects(false).build();
     private AppRelease release;
@@ -60,7 +54,7 @@ public class AppUpdatesPlugin extends Plugin {
             && Arrays.equals(local.signatures, next.signatures);
     }
 
-    @PluginMethod public void check(PluginCall call) {
+    public void check(NativeCall call) {
         worker.execute(() -> {
             try {
                 String current = installed().versionName;
@@ -81,7 +75,7 @@ public class AppUpdatesPlugin extends Plugin {
                 }
                 release = AppRelease.parse(new JSONObject(data), current);
                 if (refresh) prefs.edit().putString("latest", data).putLong("time", System.currentTimeMillis()).apply();
-                JSObject result = new JSObject();
+                ResultData result = new ResultData();
                 result.put("installed", current);
                 if (release != null) {
                     result.put("version", release.version);
@@ -93,7 +87,7 @@ public class AppUpdatesPlugin extends Plugin {
         });
     }
 
-    @PluginMethod public void download(PluginCall call) {
+    public void download(NativeCall call) {
         worker.execute(() -> {
             File temp = new File(getContext().getCacheDir(), "GnomMusic-part.apk");
             try {
@@ -111,7 +105,7 @@ public class AppUpdatesPlugin extends Plugin {
                             out.write(buffer, 0, n);
                             int percent = (int) (bytes * 100 / release.size);
                             if (percent != last) {
-                                JSObject event = new JSObject();
+                                ResultData event = new ResultData();
                                 event.put("percent", percent);
                                 notifyListeners("progress", event);
                                 last = percent;
@@ -131,13 +125,13 @@ public class AppUpdatesPlugin extends Plugin {
         });
     }
 
-    @PluginMethod public void cancel(PluginCall call) {
+    public void cancel(NativeCall call) {
         Call active = transfer;
         if (active != null) active.cancel();
         call.resolve();
     }
 
-    @PluginMethod public void install(PluginCall call) {
+    public void install(NativeCall call) {
         worker.execute(() -> {
             try {
                 if (!verified(apk())) {
@@ -156,7 +150,7 @@ public class AppUpdatesPlugin extends Plugin {
                 }
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 getContext().startActivity(intent);
-                JSObject result = new JSObject();
+                ResultData result = new ResultData();
                 result.put("permission", permission);
                 call.resolve(result);
             } catch (Exception e) { call.reject("Не удалось открыть установщик Android"); }

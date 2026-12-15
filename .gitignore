@@ -20,3 +20,5 @@ keystore.properties
 local.properties
 google-services.json
 android/app/release/
+engine/target/
+android/.kotlin/

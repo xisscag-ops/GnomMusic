@@ -1,24 +1,17 @@
 package com.musicgnom.app;
 
 import android.media.MediaMetadataRetriever;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
-@CapacitorPlugin(name = "MusicDownloads")
-public class MusicDownloadsPlugin extends Plugin {
+public class MusicDownloadsPlugin extends NativeFeature {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicReference<AudiusDownload> current = new AtomicReference<>();
 
-    @PluginMethod
-    public void cancel(PluginCall call) {
+    public void cancel(NativeCall call) {
         AudiusDownload task = current.get();
         if (task != null) task.cancel();
         call.resolve();
@@ -36,8 +29,7 @@ public class MusicDownloadsPlugin extends Plugin {
         throw new IOException("Формат не поддерживается");
     }
 
-    @PluginMethod
-    public void download(PluginCall call) {
+    public void download(NativeCall call) {
         String id = call.getString("id", "");
         AudiusDownload job = new AudiusDownload();
         if (!current.compareAndSet(null, job)) {
@@ -46,14 +38,14 @@ public class MusicDownloadsPlugin extends Plugin {
         }
         worker.execute(() -> {
             File temp = null;
-            JSObject result = new JSObject();
+            ResultData result = new ResultData();
             String error = null;
             try {
                 File dir = new File(getContext().getFilesDir(), "imported_tracks");
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Не удалось создать папку");
                 temp = File.createTempFile("audio-", ".part", dir);
                 job.copy(id, temp, (bytes, total) -> {
-                    JSObject progress = new JSObject();
+                    ResultData progress = new ResultData();
                     progress.put("id", id);
                     progress.put("bytes", bytes);
                     progress.put("total", total);

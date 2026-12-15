@@ -13,13 +13,6 @@ import android.net.Uri;
 import android.provider.OpenableColumns;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
-import com.getcapacitor.JSArray;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.ActivityCallback;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
@@ -42,8 +35,7 @@ import java.util.zip.ZipOutputStream;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-@CapacitorPlugin(name = "LibraryStorage")
-public class LibraryStoragePlugin extends Plugin {
+public class LibraryStoragePlugin extends NativeFeature {
     public static final String PREFS_NAME = "MusicGnomLibraryPrefs";
     public static final String KEY_STATE_JSON = "library_state_json";
     public static final String KEY_ACTIVE_THEME = "active_theme";
@@ -66,7 +58,7 @@ public class LibraryStoragePlugin extends Plugin {
 
     private void emitBackupProgress(String phase, int current, int total) {
         try {
-            JSObject payload = new JSObject();
+            ResultData payload = new ResultData();
             payload.put("phase", phase);
             payload.put("current", current);
             payload.put("total", total);
@@ -95,6 +87,12 @@ public class LibraryStoragePlugin extends Plugin {
     }
 
     public static String readSavedLibraryJson(Context ctx) {
+        if (ctx == null) return "";
+        String current = LibraryDb.saved(ctx);
+        return current != null ? current : legacy(ctx);
+    }
+
+    static String legacy(Context ctx) {
         if (ctx == null) return "";
         try {
             File target = new File(ctx.getFilesDir(), BACKUP_FILENAME);
@@ -219,8 +217,7 @@ public class LibraryStoragePlugin extends Plugin {
         return name;
     }
 
-    @PluginMethod
-    public void saveState(PluginCall call) {
+    public void saveState(NativeCall call) {
         try {
             Context ctx = getContext();
             String json = call.getString("json");
@@ -250,20 +247,19 @@ public class LibraryStoragePlugin extends Plugin {
             AutoCloudJob.enqueue(ctx, call.getArray("addedIds"));
             MusicWidgetProvider.updateAllWidgets(ctx);
 
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("saved", true);
             res.put("fileOk", fileOk);
             call.resolve(res);
         } catch (Throwable t) {
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("saved", false);
             call.resolve(res);
         }
     }
 
-    @PluginMethod
-    public void loadState(PluginCall call) {
-        JSObject res = new JSObject();
+    public void loadState(NativeCall call) {
+        ResultData res = new ResultData();
         try {
             Context ctx = getContext();
             res.put("json", readSavedLibraryJson(ctx));
@@ -274,8 +270,7 @@ public class LibraryStoragePlugin extends Plugin {
         }
     }
 
-    @PluginMethod
-    public void deleteImportedFile(PluginCall call) {
+    public void deleteImportedFile(NativeCall call) {
         try {
             Context ctx = getContext();
             String path = call.getString("path", "");
@@ -304,14 +299,12 @@ public class LibraryStoragePlugin extends Plugin {
      */
     private volatile boolean exportCancelled;
 
-    @PluginMethod
-    public void cancelExport(PluginCall call) {
+    public void cancelExport(NativeCall call) {
         exportCancelled = true;
         call.resolve();
     }
 
-    @PluginMethod
-    public void exportBackup(PluginCall call) {
+    public void exportBackup(NativeCall call) {
         Context ctx = getContext();
         String json = call.getString("json");
         String target = call.getString("target", "share");
@@ -389,7 +382,7 @@ public class LibraryStoragePlugin extends Plugin {
 
                     if (exportCancelled) {
                         if (!zipFile.delete() && zipFile.exists()) throw new java.io.IOException("Cannot remove partial archive");
-                        JSObject cancelled = new JSObject();
+                        ResultData cancelled = new ResultData();
                         cancelled.put("cancelled", true);
                         call.resolve(cancelled);
                         return;
@@ -410,7 +403,7 @@ public class LibraryStoragePlugin extends Plugin {
                         target
                     );
 
-                    JSObject res = new JSObject();
+                    ResultData res = new ResultData();
                     res.put("shared", true);
                     res.put("isBundle", true);
                     res.put("packedTracks", packedCount);
@@ -443,7 +436,7 @@ public class LibraryStoragePlugin extends Plugin {
                     target
                 );
 
-                JSObject res = new JSObject();
+                ResultData res = new ResultData();
                 res.put("shared", true);
                 res.put("isBundle", false);
                 res.put("packedTracks", 0);
@@ -457,8 +450,7 @@ public class LibraryStoragePlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void importBackupFile(PluginCall call) {
+    public void importBackupFile(NativeCall call) {
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -471,7 +463,7 @@ public class LibraryStoragePlugin extends Plugin {
                 "application/octet-stream",
                 "*/*"
             });
-            startActivityForResult(call, intent, "onImportBackupResult");
+            host.pick(call, intent, true);
         } catch (Throwable t) {
             call.reject("Failed to open file picker: " + t.getMessage());
         }
@@ -487,11 +479,10 @@ public class LibraryStoragePlugin extends Plugin {
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
 
-    @ActivityCallback
-    private void onImportBackupResult(PluginCall call, ActivityResult result) {
+    void onImportBackupResult(NativeCall call, ActivityResult result) {
         if (call == null) return;
         if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("cancelled", true);
             res.put("json", "");
             call.resolve(res);
@@ -501,7 +492,7 @@ public class LibraryStoragePlugin extends Plugin {
         Uri uri = result.getData().getData();
         Context ctx = getContext();
         if (uri == null || ctx == null) {
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("cancelled", true);
             res.put("json", "");
             call.resolve(res);
@@ -526,7 +517,7 @@ public class LibraryStoragePlugin extends Plugin {
                 if (!isZip) {
                     // Обычная старая резервная копия .json
                     String text = readStreamToUtf8(bis);
-                    JSObject res = new JSObject();
+                    ResultData res = new ResultData();
                     res.put("cancelled", false);
                     res.put("isBundle", false);
                     res.put("importedTracksCount", 0);
@@ -644,7 +635,7 @@ public class LibraryStoragePlugin extends Plugin {
                     snap.put("tracks", updatedTracks);
                 }
 
-                JSObject res = new JSObject();
+                ResultData res = new ResultData();
                 res.put("cancelled", false);
                 res.put("isBundle", true);
                 res.put("importedTracksCount", linkedTracks);
@@ -657,8 +648,7 @@ public class LibraryStoragePlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void pickAudioFiles(PluginCall call) {
+    public void pickAudioFiles(NativeCall call) {
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -675,7 +665,7 @@ public class LibraryStoragePlugin extends Plugin {
                 "audio/mp4",
                 "audio/x-m4a"
             });
-            startActivityForResult(call, intent, "onPickAudioResult");
+            host.pick(call, intent, false);
         } catch (Throwable t) {
             call.reject("Failed to open audio picker: " + t.getMessage());
         }
@@ -699,13 +689,12 @@ public class LibraryStoragePlugin extends Plugin {
         return name;
     }
 
-    @ActivityCallback
-    private void onPickAudioResult(PluginCall call, ActivityResult result) {
+    void onPickAudioResult(NativeCall call, ActivityResult result) {
         if (call == null) return;
         if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("cancelled", true);
-            res.put("tracks", new JSArray());
+            res.put("tracks", new org.json.JSONArray());
             call.resolve(res);
             return;
         }
@@ -724,15 +713,15 @@ public class LibraryStoragePlugin extends Plugin {
 
         Context ctx = getContext();
         if (ctx == null || uris.isEmpty()) {
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("cancelled", true);
-            res.put("tracks", new JSArray());
+            res.put("tracks", new org.json.JSONArray());
             call.resolve(res);
             return;
         }
 
         ioExecutor.execute(() -> {
-            JSArray imported = new JSArray();
+            org.json.JSONArray imported = new org.json.JSONArray();
             File importDir = new File(ctx.getFilesDir(), IMPORTED_TRACKS_DIR);
             if (!importDir.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -779,7 +768,7 @@ public class LibraryStoragePlugin extends Plugin {
                         }
                     }
 
-                    JSObject item = new JSObject();
+                    ResultData item = new ResultData();
                     item.put("id", "imp_" + Math.abs(destPath.hashCode()));
                     item.put("path", destPath);
                     item.put("contentUri", "");
@@ -792,15 +781,14 @@ public class LibraryStoragePlugin extends Plugin {
                 }
             }
 
-            JSObject res = new JSObject();
+            ResultData res = new ResultData();
             res.put("cancelled", false);
             res.put("tracks", imported);
             call.resolve(res);
         });
     }
 
-    @PluginMethod
-    public void shareTrack(PluginCall call) {
+    public void shareTrack(NativeCall call) {
         try {
             Context ctx = getContext();
             if (ctx == null) {

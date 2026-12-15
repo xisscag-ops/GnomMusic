@@ -12,15 +12,6 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
-import com.getcapacitor.JSArray;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.PermissionState;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
-import com.getcapacitor.annotation.Permission;
-import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,92 +21,76 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@CapacitorPlugin(
-    name = "LocalMediaScanner",
-    permissions = {
-        @Permission(alias = "mediaAudio", strings = { "android.permission.READ_MEDIA_AUDIO" }),
-        @Permission(alias = "storage", strings = { "android.permission.READ_EXTERNAL_STORAGE" })
-    }
-)
-public class LocalMediaScannerPlugin extends Plugin {
+public class LocalMediaScannerPlugin extends NativeFeature {
     private ContentObserver mediaObserver;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService scanExecutor = Executors.newSingleThreadExecutor();
-    private final Map<String, JSObject> fsMetadataCache = new HashMap<>();
+    private final Map<String, ResultData> fsMetadataCache = new HashMap<>();
     private boolean watching = false;
     private Runnable pendingNotifyTask;
     private long lastResumeScanTime = 0L;
 
-    private String getRequiredPermissionAlias() {
-        return Build.VERSION.SDK_INT >= 33 ? "mediaAudio" : "storage";
+    String permission() {
+        return Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO" : "android.permission.READ_EXTERNAL_STORAGE";
     }
 
     private boolean hasAudioPermission() {
-        try {
-            return getPermissionState(getRequiredPermissionAlias()) == PermissionState.GRANTED;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return getContext().checkSelfPermission(permission()) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
-    private void resolveScanAsync(PluginCall call, boolean granted, boolean includeDeepFolderScan) {
+    private void resolveScanAsync(NativeCall call, boolean granted, boolean includeDeepFolderScan) {
         if (!granted) {
-            JSObject result = new JSObject();
+            ResultData result = new ResultData();
             result.put("granted", false);
-            result.put("tracks", new JSArray());
+            result.put("tracks", new org.json.JSONArray());
             call.resolve(result);
             return;
         }
 
         scanExecutor.execute(() -> {
-            JSArray tracks = queryAllMp3Tracks(includeDeepFolderScan);
-            JSObject result = new JSObject();
+            org.json.JSONArray tracks = queryAllMp3Tracks(includeDeepFolderScan);
+            ResultData result = new ResultData();
             result.put("granted", true);
             result.put("tracks", tracks);
             call.resolve(result);
         });
     }
 
-    @PluginMethod
-    public void requestPermissionsAndScan(PluginCall call) {
+    public void requestPermissionsAndScan(NativeCall call) {
         try {
             if (hasAudioPermission()) {
                 resolveScanAsync(call, true, true);
                 return;
             }
-            requestPermissionForAlias(getRequiredPermissionAlias(), call, "audioPermCallback");
+            host.permission(call);
         } catch (Throwable t) {
             resolveScanAsync(call, false, false);
         }
     }
 
-    @PermissionCallback
-    private void audioPermCallback(PluginCall call) {
+    void audioPermCallback(NativeCall call) {
         resolveScanAsync(call, hasAudioPermission(), true);
     }
 
-    @PluginMethod
-    public void scanMp3(PluginCall call) {
+    public void scanMp3(NativeCall call) {
         resolveScanAsync(call, hasAudioPermission(), false);
     }
 
-    @PluginMethod
-    public void startWatching(PluginCall call) {
+    public void startWatching(NativeCall call) {
         try {
             watching = true;
             registerMediaObserver();
         } catch (Throwable ignored) {
         }
-        JSObject result = new JSObject();
+        ResultData result = new ResultData();
         result.put("watching", watching);
         call.resolve(result);
     }
 
-    @PluginMethod
-    public void stopWatching(PluginCall call) {
+    public void stopWatching(NativeCall call) {
         watching = false;
         unregisterMediaObserver();
-        JSObject result = new JSObject();
+        ResultData result = new ResultData();
         result.put("watching", false);
         call.resolve(result);
     }
@@ -124,8 +99,8 @@ public class LocalMediaScannerPlugin extends Plugin {
         if (!watching || !hasAudioPermission()) return;
         scanExecutor.execute(() -> {
             try {
-                JSArray tracks = queryAllMp3Tracks(false);
-                JSObject payload = new JSObject();
+                org.json.JSONArray tracks = queryAllMp3Tracks(false);
+                ResultData payload = new ResultData();
                 payload.put("tracks", tracks);
                 notifyListeners("newMp3Found", payload);
             } catch (Throwable ignored) {
@@ -192,8 +167,8 @@ public class LocalMediaScannerPlugin extends Plugin {
         }
     }
 
-    private JSArray queryAllMp3Tracks(boolean includeDeepFolderScan) {
-        JSArray list = new JSArray();
+    private org.json.JSONArray queryAllMp3Tracks(boolean includeDeepFolderScan) {
+        org.json.JSONArray list = new org.json.JSONArray();
         if (!hasAudioPermission()) return list;
 
         Context ctx = getContext();
@@ -253,7 +228,7 @@ public class LocalMediaScannerPlugin extends Plugin {
                         ? ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId).toString()
                         : "";
 
-                    JSObject item = new JSObject();
+                    ResultData item = new ResultData();
                     item.put("id", mediaId >= 0 ? String.valueOf(mediaId) : key);
                     item.put("contentUri", contentUri);
                     item.put("title", titleCol >= 0 ? cursor.getString(titleCol) : "");
@@ -294,7 +269,7 @@ public class LocalMediaScannerPlugin extends Plugin {
         return list;
     }
 
-    private void scanDirectoryForMp3(File dir, int depth, Set<String> seenPaths, JSArray list) {
+    private void scanDirectoryForMp3(File dir, int depth, Set<String> seenPaths, org.json.JSONArray list) {
         if (depth > 3 || dir == null) return;
         File[] children;
         try {
@@ -321,7 +296,7 @@ public class LocalMediaScannerPlugin extends Plugin {
                 if (seenPaths.contains(key)) continue;
                 seenPaths.add(key);
 
-                JSObject cached = fsMetadataCache.get(key);
+                ResultData cached = fsMetadataCache.get(key);
                 if (cached != null) {
                     list.put(cached);
                     continue;
@@ -350,7 +325,7 @@ public class LocalMediaScannerPlugin extends Plugin {
                     }
                 }
 
-                JSObject item = new JSObject();
+                ResultData item = new ResultData();
                 item.put("id", "fs_" + Math.abs(key.hashCode()));
                 item.put("contentUri", "");
                 item.put("title", title);

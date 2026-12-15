@@ -2,11 +2,6 @@ package com.musicgnom.app;
 
 import android.content.Intent;
 import android.net.Uri;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -15,24 +10,23 @@ import okhttp3.OkHttpClient;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-@CapacitorPlugin(name = "Nextcloud")
-public class NextcloudPlugin extends Plugin {
+public class NextcloudPlugin extends NativeFeature {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final OkHttpClient http = new OkHttpClient();
     private final AtomicReference<NextcloudClient> current = new AtomicReference<>();
 
     private interface Task {
-        void run(NextcloudClient client, NextcloudAccount account, JSObject result) throws Exception;
+        void run(NextcloudClient client, NextcloudAccount account, ResultData result) throws Exception;
     }
 
-    private void run(PluginCall call, Task task) {
+    private void run(NativeCall call, Task task) {
         NextcloudClient client = new NextcloudClient(http);
         if (!current.compareAndSet(null, client)) {
             call.reject("Дождитесь окончания операции с облаком");
             return;
         }
         worker.execute(() -> {
-            JSObject result = new JSObject();
+            ResultData result = new ResultData();
             String error = null;
             try {
                 task.run(client, new NextcloudAccount(getContext()), result);
@@ -54,28 +48,25 @@ public class NextcloudPlugin extends Plugin {
         getContext().startActivity(browser);
     }
 
-    @PluginMethod
-    public void signup(PluginCall call) {
+    public void signup(NativeCall call) {
         try {
             open("https://nextcloud.com/sign-up/");
             call.resolve();
         } catch (Exception ex) { call.reject("Нужен браузер для регистрации"); }
     }
 
-    private void describe(JSONObject account, JSObject result) throws Exception {
+    private void describe(JSONObject account, ResultData result) throws Exception {
         if (account == null) return;
         result.put("host", Uri.parse(account.getString("server")).getHost());
         result.put("server", account.getString("server"));
         result.put("user", account.getString("login"));
     }
 
-    @PluginMethod
-    public void account(PluginCall call) {
+    public void account(NativeCall call) {
         run(call, (client, store, result) -> describe(store.read(), result));
     }
 
-    @PluginMethod
-    public void connect(PluginCall call) {
+    public void connect(NativeCall call) {
         run(call, (client, store, result) -> {
             JSONObject account = client.connect(call.getString("server", ""), this::open);
             client.check();
@@ -85,8 +76,7 @@ public class NextcloudPlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void logout(PluginCall call) {
+    public void logout(NativeCall call) {
         run(call, (client, store, result) -> {
             AutoCloudJob.configure(getContext(), false);
             boolean revoked = false;
@@ -100,11 +90,10 @@ public class NextcloudPlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void autoSave(PluginCall call) {
+    public void autoSave(NativeCall call) {
         try {
             if (call.getData().has("enabled")) AutoCloudJob.configure(getContext(), call.getBoolean("enabled", true));
-            JSObject result = new JSObject();
+            ResultData result = new ResultData();
             AutoCloudJob.status(getContext(), result);
             call.resolve(result);
         } catch (Exception ex) { call.reject("Не удалось проверить очередь Nextcloud"); }
@@ -116,7 +105,7 @@ public class NextcloudPlugin extends Plugin {
         client.use(session);
         return new CloudLibrary(client, getContext().getCacheDir(), new File(getContext().getFilesDir(), "imported_tracks"),
             (upload, index, total) -> {
-                JSObject event = new JSObject();
+                ResultData event = new ResultData();
                 event.put("upload", upload);
                 event.put("index", index);
                 event.put("total", total);
@@ -124,8 +113,7 @@ public class NextcloudPlugin extends Plugin {
             });
     }
 
-    @PluginMethod
-    public void inspect(PluginCall call) {
+    public void inspect(NativeCall call) {
         run(call, (client, store, result) -> {
             CloudLibrary.Copy copy = library(client, store).inspect();
             result.put("etag", copy.etag);
@@ -137,8 +125,7 @@ public class NextcloudPlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void backup(PluginCall call) {
+    public void backup(NativeCall call) {
         run(call, (client, store, result) -> {
             JSONObject data = new JSONObject(call.getString("json", ""));
             JSONArray tracks = data.getJSONArray("tracks");
@@ -153,8 +140,7 @@ public class NextcloudPlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void restore(PluginCall call) {
+    public void restore(NativeCall call) {
         run(call, (client, store, result) -> {
             JSONObject data = library(client, store).restore(call.getString("etag", ""));
             result.put("count", data.getJSONArray("tracks").length());
@@ -167,7 +153,7 @@ public class NextcloudPlugin extends Plugin {
         if (client != null) client.cancel();
     }
 
-    @PluginMethod public void cancel(PluginCall call) { stop(); call.resolve(); }
+    public void cancel(NativeCall call) { stop(); call.resolve(); }
 
     @Override protected void handleOnDestroy() {
         stop();

@@ -14,8 +14,11 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
-import android.media.MediaPlayer;
-import android.media.PlaybackParams;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
+import androidx.media3.exoplayer.ExoPlayer;
 import android.media.VolumeProvider;
 import android.media.audiofx.DynamicsProcessing;
 import android.media.audiofx.Equalizer;
@@ -86,7 +89,18 @@ public class MediaPlaybackService extends Service {
     private AudioFocusRequest audioFocusRequest;
     private PowerManager.WakeLock transitionWakeLock;
     private MediaSession mediaSession;
-    private MediaPlayer mediaPlayer;
+    private ExoPlayer mediaPlayer;
+    public static volatile List<QueueItem> uiQueue;
+    private void readUiQueue(Intent intent) {
+        List<QueueItem> next = uiQueue;
+        if (intent.getBooleanExtra("nativeQueue", false) && next != null) {
+            queue.clear();
+            queue.addAll(next);
+            queueIndex = Math.max(0, Math.min(queue.size() - 1, intent.getIntExtra("activeIndex", 0)));
+            activeQueueIndex = queueIndex;
+            activeQueueIdsJson = buildQueueIdsJson();
+        }
+    }
     private DynamicsProcessing nativeDynamics;
     private Equalizer nativeEqualizer;
     private int attachedEqSessionId = 0;
@@ -134,12 +148,12 @@ public class MediaPlaybackService extends Service {
                 try {
                     if (mediaPlayer.isPlaying()) {
                         currentPositionMs = mediaPlayer.getCurrentPosition();
-                        if (currentDurationMs <= 0) currentDurationMs = mediaPlayer.getDuration();
+                        if (currentDurationMs <= 0) currentDurationMs = Math.max(0L, mediaPlayer.getDuration());
                         activePositionMs = currentPositionMs;
                         activeDurationMs = currentDurationMs;
                         if (!screenIsOff) {
-                            if (BackgroundMediaPlugin.isVisible()) {
-                                BackgroundMediaPlugin.dispatchProgress(currentPositionMs, currentDurationMs, true);
+                            if (PlaybackEvents.isVisible()) {
+                                PlaybackEvents.dispatchProgress(currentPositionMs, currentDurationMs, true);
                             }
                             long now = SystemClock.elapsedRealtime();
                             if (now - lastWidgetRefresh >= 5000L) {
@@ -150,7 +164,10 @@ public class MediaPlaybackService extends Service {
                     }
                 } catch (Throwable ignored) {
                 }
-                mainHandler.postDelayed(this, BackgroundMediaPlugin.isVisible() ? 450L : 5000L);
+                if (PlaybackEvents.isVisible() || android.appwidget.AppWidgetManager.getInstance(MediaPlaybackService.this)
+                    .getAppWidgetIds(new android.content.ComponentName(MediaPlaybackService.this, MusicWidgetProvider.class)).length > 0) {
+                    mainHandler.postDelayed(this, PlaybackEvents.isVisible() ? 450L : 5000L);
+                }
             }
         }
     };
@@ -163,7 +180,7 @@ public class MediaPlaybackService extends Service {
             try {
                 if (!mediaPlayer.isPlaying()) return;
                 long pos = Math.max(0L, mediaPlayer.getCurrentPosition());
-                int dur = mediaPlayer.getDuration();
+                long dur = mediaPlayer.getDuration();
                 if (dur > 0) currentDurationMs = dur;
                 currentPositionMs = pos;
                 activePositionMs = pos;
@@ -237,7 +254,7 @@ public class MediaPlaybackService extends Service {
         float finalVol = currentFadeGain * eqGain * (isDucked ? DUCK_FACTOR : 1.0f);
         if (mediaPlayer != null) {
             try {
-                mediaPlayer.setVolume(finalVol, finalVol);
+                mediaPlayer.setVolume(finalVol);
             } catch (Throwable ignored) {
             }
         }
@@ -319,27 +336,27 @@ public class MediaPlaybackService extends Service {
             if (isDucked) {
                 isDucked = false;
                 applyEffectiveNativeVolume(currentFadeGain);
-                BackgroundMediaPlugin.dispatchRemoteCommand("unduck");
+                PlaybackEvents.dispatchRemoteCommand("unduck");
             }
             if (pausedByTransientFocus) {
                 pausedByTransientFocus = false;
                 if (isUsingNativePlayer && mediaPlayer != null) {
                     resumeNativePlayback();
                 } else {
-                    BackgroundMediaPlugin.dispatchRemoteCommand("play");
+                    PlaybackEvents.dispatchRemoteCommand("play");
                 }
             }
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             if (isPlayingNow) {
                 isDucked = true;
                 applyEffectiveNativeVolume(currentFadeGain);
-                BackgroundMediaPlugin.dispatchRemoteCommand("duck");
+                PlaybackEvents.dispatchRemoteCommand("duck");
             }
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             if (isPlayingNow) {
                 pausedByTransientFocus = true;
                 pauseNativeInternal(false);
-                BackgroundMediaPlugin.dispatchRemoteCommand("pause");
+                PlaybackEvents.dispatchRemoteCommand("pause");
             }
         } else if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
             hasAudioFocus = false;
@@ -347,7 +364,7 @@ public class MediaPlaybackService extends Service {
             isDucked = false;
             if (isPlayingNow) {
                 pauseNativeInternal(true);
-                BackgroundMediaPlugin.dispatchRemoteCommand("pause");
+                PlaybackEvents.dispatchRemoteCommand("pause");
             }
         }
     };
@@ -361,7 +378,7 @@ public class MediaPlaybackService extends Service {
                 pausedByTransientFocus = false;
                 if (isPlayingNow) {
                     pauseNativeInternal(true);
-                    BackgroundMediaPlugin.dispatchRemoteCommand("pause");
+                    PlaybackEvents.dispatchRemoteCommand("pause");
                 }
             } else if (Intent.ACTION_SCREEN_OFF.equals(act)) {
                 screenIsOff = true;
@@ -375,7 +392,7 @@ public class MediaPlaybackService extends Service {
                     try {
                         currentPositionMs = mediaPlayer.getCurrentPosition();
                         activePositionMs = currentPositionMs;
-                        BackgroundMediaPlugin.dispatchProgress(currentPositionMs, currentDurationMs, isPlayingNow);
+                        PlaybackEvents.dispatchProgress(currentPositionMs, currentDurationMs, isPlayingNow);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -587,7 +604,7 @@ public class MediaPlaybackService extends Service {
     private void handleNativeTogglePlayPause() {
         ensureQueueLoadedFromDisk();
         if (!isUsingNativePlayer && queue.isEmpty()) {
-            BackgroundMediaPlugin.dispatchRemoteCommand("togglePlayPause");
+            PlaybackEvents.dispatchRemoteCommand("togglePlayPause");
             return;
         }
         if (isPlayingNow) {
@@ -608,7 +625,7 @@ public class MediaPlaybackService extends Service {
                 resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
                 applyEffectiveNativeVolume(0.2f);
                 applyNativeEqualizer();
-                mediaPlayer.start();
+                mediaPlayer.play();
                 applyNativePlaybackSpeed(false);
                 isUsingNativePlayer = true;
                 isPlayingNow = true;
@@ -619,7 +636,7 @@ public class MediaPlaybackService extends Service {
                 updateNotification();
                 startProgressTicker();
                 startFadeScheduler();
-                BackgroundMediaPlugin.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                PlaybackEvents.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
                 return;
             } catch (Throwable ignored) {
             }
@@ -628,14 +645,14 @@ public class MediaPlaybackService extends Service {
             int idx = (queueIndex >= 0 && queueIndex < queue.size()) ? queueIndex : 0;
             playQueueItemAt(idx, 0L);
         } else {
-            BackgroundMediaPlugin.dispatchRemoteCommand("play");
+            PlaybackEvents.dispatchRemoteCommand("play");
         }
     }
 
     private void handleNativeNext(boolean fromCompletion) {
         ensureQueueLoadedFromDisk();
         if (queue.isEmpty()) {
-            BackgroundMediaPlugin.dispatchRemoteCommand(fromCompletion ? "ended" : "next");
+            PlaybackEvents.dispatchRemoteCommand(fromCompletion ? "ended" : "next");
             return;
         }
 
@@ -680,7 +697,7 @@ public class MediaPlaybackService extends Service {
     private void handleNativePrev() {
         ensureQueueLoadedFromDisk();
         if (queue.isEmpty()) {
-            BackgroundMediaPlugin.dispatchRemoteCommand("prev");
+            PlaybackEvents.dispatchRemoteCommand("prev");
             return;
         }
 
@@ -716,42 +733,8 @@ public class MediaPlaybackService extends Service {
         activeDurationMs = item.durationMs;
 
         updateNotification();
-        BackgroundMediaPlugin.dispatchTrackChanged(item.id, index, true, activeQueueIdsJson);
+        PlaybackEvents.dispatchTrackChanged(item.id, index, true, activeQueueIdsJson);
         playNativeTrack(item.id, item.path, item.contentUri, seekMs);
-    }
-
-    public static boolean configureMediaPlayerSource(Context ctx, MediaPlayer mp, String path, String contentUri) {
-        if (contentUri != null && !contentUri.isEmpty()) {
-            try {
-                mp.setDataSource(ctx, Uri.parse(contentUri));
-                return true;
-            } catch (Throwable ignored) {
-                try { mp.reset(); } catch (Throwable ignored2) {}
-            }
-        }
-
-        if (path != null && !path.isEmpty()) {
-            FileInputStream fis = null;
-            try {
-                fis = new FileInputStream(path);
-                mp.setDataSource(fis.getFD());
-                return true;
-            } catch (Throwable ignored) {
-                try { mp.reset(); } catch (Throwable ignored2) {}
-            } finally {
-                if (fis != null) {
-                    try { fis.close(); } catch (Throwable ignored) {}
-                }
-            }
-
-            try {
-                mp.setDataSource(path);
-                return true;
-            } catch (Throwable ignored) {
-            }
-        }
-
-        return false;
     }
 
     static void resumeProgress() {
@@ -858,13 +841,7 @@ public class MediaPlaybackService extends Service {
         try {
             boolean currentlyPlaying = mediaPlayer.isPlaying();
             if (onlyIfPlaying && !currentlyPlaying) return;
-            PlaybackParams params = mediaPlayer.getPlaybackParams();
-            if (params == null) {
-                params = new PlaybackParams();
-            }
-            params.setSpeed(currentPlaybackSpeed);
-            params.setPitch(currentPlaybackSpeed);
-            mediaPlayer.setPlaybackParams(params);
+            mediaPlayer.setPlaybackParameters(new PlaybackParameters(currentPlaybackSpeed, currentPlaybackSpeed));
             if (!currentlyPlaying && mediaPlayer.isPlaying()) {
                 mediaPlayer.pause();
             }
@@ -1058,7 +1035,7 @@ public class MediaPlaybackService extends Service {
         isPlayingNow = false;
         updateMediaSessionState();
         updateNotification();
-        BackgroundMediaPlugin.dispatchRemoteCommand("nativeError");
+        PlaybackEvents.dispatchRemoteCommand("nativeError");
     }
 
     private void playNativeTrack(String trackId, String path, String contentUri, long seekMs) {
@@ -1071,7 +1048,8 @@ public class MediaPlaybackService extends Service {
         if (trackId != null && !trackId.isEmpty()) {
             currentTrackId = trackId;
             activeTrackId = trackId;
-            int found = findQueueIndexById(trackId);
+            int found = queueIndex >= 0 && queueIndex < queue.size() && trackId.equals(queue.get(queueIndex).id)
+                ? queueIndex : findQueueIndexById(trackId);
             if (found >= 0) {
                 queueIndex = found;
                 activeQueueIndex = found;
@@ -1095,12 +1073,12 @@ public class MediaPlaybackService extends Service {
                     applyEffectiveNativeVolume(0.2f);
                 }
                 applyNativeEqualizer();
-                mediaPlayer.start();
+                mediaPlayer.play();
                 applyNativePlaybackSpeed(false);
                 isUsingNativePlayer = true;
                 isPlayingNow = true;
                 currentPositionMs = mediaPlayer.getCurrentPosition();
-                int dur = mediaPlayer.getDuration();
+                long dur = mediaPlayer.getDuration();
                 if (dur > 0) currentDurationMs = dur;
                 activePositionMs = currentPositionMs;
                 activeDurationMs = currentDurationMs;
@@ -1110,37 +1088,40 @@ public class MediaPlaybackService extends Service {
                 startProgressTicker();
                 startFadeScheduler();
                 releaseTransitionWakeLock();
-                BackgroundMediaPlugin.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                PlaybackEvents.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
                 return;
             }
 
             releaseMediaPlayer();
 
-            MediaPlayer mp = new MediaPlayer();
-            try {
-                mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
-            } catch (Throwable ignored) {
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-                mp.setAudioAttributes(attrs);
-            } else {
-                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            }
-
-            boolean sourceOk = configureMediaPlayerSource(getApplicationContext(), mp, path, contentUri);
-            if (!sourceOk) {
-                try { mp.release(); } catch (Throwable ignored) {}
-                handleNativeError();
-                return;
-            }
-
-            mp.setOnPreparedListener(preparedPlayer -> {
-                try {
-                    int dur = preparedPlayer.getDuration();
+            ExoPlayer preparedPlayer = new ExoPlayer.Builder(this).build();
+            mediaPlayer = preparedPlayer;
+            currentSourceKey = sourceKey;
+            preparedPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL);
+            preparedPlayer.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build(), false);
+            Uri source = contentUri != null && !contentUri.isEmpty() ? Uri.parse(contentUri)
+                : Uri.fromFile(new java.io.File(path));
+            preparedPlayer.setMediaItem(MediaItem.fromUri(source));
+            preparedPlayer.addListener(new Player.Listener() {
+                boolean ready;
+                @Override public void onAudioSessionIdChanged(int session) {
+                    if (preparedPlayer == mediaPlayer && ready) applyNativeEqualizer();
+                }
+                @Override public void onPlaybackStateChanged(int state) {
+                    if (preparedPlayer != mediaPlayer) return;
+                    if (state == Player.STATE_ENDED) {
+                        stopProgressTicker();
+                        stopFadeScheduler();
+                        isPlayingNow = false;
+                        handleNativeNext(true);
+                        return;
+                    }
+                    if (state != Player.STATE_READY || ready) return;
+                    ready = true;
+                    try {
+                    long dur = preparedPlayer.getDuration();
                     if (dur > 0) currentDurationMs = dur;
                     long startPos = (seekMs > 0 && (currentDurationMs <= 0 || seekMs < currentDurationMs)) ? seekMs : 0L;
                     if (startPos > 0) {
@@ -1153,7 +1134,7 @@ public class MediaPlaybackService extends Service {
                     applyEffectiveNativeVolume(initGain);
 
                     applyNativeEqualizer();
-                    preparedPlayer.start();
+                    preparedPlayer.play();
                     applyNativePlaybackSpeed(false);
                     isUsingNativePlayer = true;
                     isPlayingNow = true;
@@ -1166,29 +1147,15 @@ public class MediaPlaybackService extends Service {
                     startProgressTicker();
                     startFadeScheduler();
                     releaseTransitionWakeLock();
-                    BackgroundMediaPlugin.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
-                } catch (Throwable t) {
-                    handleNativeError();
+                    PlaybackEvents.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                    } catch (Throwable t) { handleNativeError(); }
+                }
+                @Override public void onPlayerError(PlaybackException error) {
+                    if (preparedPlayer == mediaPlayer) handleNativeError();
                 }
             });
-
-            mp.setOnCompletionListener(completedPlayer -> {
-                stopProgressTicker();
-                stopFadeScheduler();
-                isPlayingNow = false;
-                // Переключаем следующий трек НАПРЯМУЮ в сервисе — работает при выключенном экране и в других приложениях!
-                handleNativeNext(true);
-            });
-
-            mp.setOnErrorListener((errorPlayer, what, extra) -> {
-                handleNativeError();
-                return true;
-            });
-
-            mediaPlayer = mp;
-            currentSourceKey = sourceKey;
             isUsingNativePlayer = true;
-            mp.prepareAsync();
+            preparedPlayer.prepare();
         } catch (Throwable t) {
             handleNativeError();
         }
@@ -1215,7 +1182,7 @@ public class MediaPlaybackService extends Service {
         }
         updateMediaSessionState();
         updateNotification();
-        BackgroundMediaPlugin.dispatchPlaybackState(false, currentPositionMs, currentDurationMs);
+        PlaybackEvents.dispatchPlaybackState(false, currentPositionMs, currentDurationMs);
     }
 
     private void createNotificationChannel() {
@@ -1583,6 +1550,7 @@ public class MediaPlaybackService extends Service {
         }
 
         if (intent != null && intent.getAction() != null) {
+            readUiQueue(intent);
             String action = intent.getAction();
             if (ACTION_PLAY_PAUSE.equals(action)) {
                 handleNativeTogglePlayPause();
@@ -1639,6 +1607,7 @@ public class MediaPlaybackService extends Service {
                 }
 
                 String trackId = intent.getStringExtra("trackId");
+                if (idx >= 0 && idx < queue.size() && queue.get(idx).id.equals(trackId)) queueIndex = idx;
                 String path = intent.getStringExtra("path");
                 String contentUri = intent.getStringExtra("contentUri");
                 String t = intent.getStringExtra("title");

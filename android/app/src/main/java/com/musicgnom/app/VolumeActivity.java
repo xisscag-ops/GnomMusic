@@ -9,12 +9,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
-import android.webkit.WebView;
+
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import com.getcapacitor.BridgeActivity;
 
-public class MainActivity extends BridgeActivity {
+
+public class VolumeActivity extends androidx.activity.ComponentActivity {
     private static final long VOLUME_HOLD_SKIP_MS = 850L;
 
     private final Handler keyHandler = new Handler(Looper.getMainLooper());
@@ -22,52 +22,6 @@ public class MainActivity extends BridgeActivity {
     private boolean volDownPressed = false;
     private boolean volActionHandled = false;
     private Runnable volHoldRunnable = null;
-
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        registerPlugin(SystemVolumePlugin.class);
-        registerPlugin(LocalMediaScannerPlugin.class);
-        registerPlugin(CoverArtPlugin.class);
-        registerPlugin(MusicDownloadsPlugin.class);
-        registerPlugin(NextcloudPlugin.class);
-        registerPlugin(AppUpdatesPlugin.class);
-        registerPlugin(BackgroundMediaPlugin.class);
-        registerPlugin(LibraryStoragePlugin.class);
-        super.onCreate(savedInstanceState);
-
-        try {
-            if (getBridge() != null && getBridge().getWebView() != null) {
-                getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // На Android 13+ запрашиваем разрешение на уведомления для стабильной работы фонового медиа-сервиса
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                String notifPerm = "android.permission.POST_NOTIFICATIONS";
-                if (ContextCompat.checkSelfPermission(this, notifPerm) != PackageManager.PERMISSION_GRANTED) {
-                    ActivityCompat.requestPermissions(this, new String[] { notifPerm }, 1001);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    @Override
-    public void onPause() {
-        super.onPause();
-        if (MediaPlaybackService.isPlayingNow && !MediaPlaybackService.isUsingNativePlayer && getBridge() != null) {
-            WebView wv = getBridge().getWebView();
-            if (wv != null) {
-                try {
-                    wv.onResume();
-                    wv.resumeTimers();
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-    }
 
     private void dispatchVolumeMediaAction(String serviceAction, String jsFallbackAction) {
         if (MediaPlaybackService.isUsingNativePlayer) {
@@ -83,7 +37,7 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {
             }
         }
-        BackgroundMediaPlugin.dispatchRemoteCommand(jsFallbackAction);
+        PlaybackEvents.dispatchRemoteCommand(jsFallbackAction);
     }
 
     @Override

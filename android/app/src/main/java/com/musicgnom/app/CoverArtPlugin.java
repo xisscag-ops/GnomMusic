@@ -4,11 +4,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -22,13 +17,12 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@CapacitorPlugin(name = "CoverArt")
-public class CoverArtPlugin extends Plugin {
+public class CoverArtPlugin extends NativeFeature {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // Network latency must not block reading local tags or restoring the disk cache.
     private final ExecutorService downloads = Executors.newFixedThreadPool(2);
     // Owned by worker; deleting a track also invalidates a late download.
-    private final HashMap<String, PluginCall> downloading = new HashMap<>();
+    private final HashMap<String, NativeCall> downloading = new HashMap<>();
 
     private File coverFile(String key, String suffix) {
         File dir = new File(getContext().getFilesDir(), "covers");
@@ -64,11 +58,10 @@ public class CoverArtPlugin extends Plugin {
         return CoverPlaceholder.isMuzmo(image.getWidth(), image.getHeight(), image::getPixel);
     }
 
-    @PluginMethod
-    public void savedCovers(PluginCall call) {
+    public void savedCovers(NativeCall call) {
         JSONArray keys = call.getArray("keys");
         worker.execute(() -> {
-            JSObject result = new JSObject();
+            ResultData result = new ResultData();
             for (int i = 0; i < keys.length(); i++) {
                 File file = checkedFile(keys.optString(i));
                 if (file.isFile()) result.put(String.valueOf(i), file.getAbsolutePath());
@@ -77,8 +70,7 @@ public class CoverArtPlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void removeCover(PluginCall call) {
+    public void removeCover(NativeCall call) {
         worker.execute(() -> {
             String key = call.getString("key", "");
             downloading.remove(key);
@@ -89,10 +81,9 @@ public class CoverArtPlugin extends Plugin {
     }
 
     // Сначала проверяем кэш и теги файла. Сетевой адрес передаётся только после поиска.
-    @PluginMethod
-    public void loadCover(PluginCall call) {
+    public void loadCover(NativeCall call) {
         worker.execute(() -> {
-            JSObject result = new JSObject();
+            ResultData result = new ResultData();
             try {
                 String key = call.getString("key", "");
                 File file = checkedFile(key);
@@ -118,7 +109,7 @@ public class CoverArtPlugin extends Plugin {
         });
     }
 
-    private void fetchCover(PluginCall call, String key, File file, String url) {
+    private void fetchCover(NativeCall call, String key, File file, String url) {
         byte[] bytes;
         try {
             bytes = download(url);
@@ -128,7 +119,7 @@ public class CoverArtPlugin extends Plugin {
         final byte[] data = bytes;
         try {
             worker.execute(() -> {
-                JSObject result = new JSObject();
+                ResultData result = new ResultData();
                 if (downloading.remove(key, call)) {
                     try {
                         if (data != null && saveThumbnail(data, file)) {
@@ -145,7 +136,7 @@ public class CoverArtPlugin extends Plugin {
         }
     }
 
-    private byte[] embedded(PluginCall call) throws Exception {
+    private byte[] embedded(NativeCall call) throws Exception {
         String uri = call.getString("contentUri", "");
         String path = call.getString("path", "");
         MediaMetadataRetriever reader = new MediaMetadataRetriever();
