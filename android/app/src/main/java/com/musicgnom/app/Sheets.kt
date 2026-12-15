@@ -538,12 +538,18 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                 runCatching { JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() } }.getOrDefault(emptyList())
             }
             if (missing.isNotEmpty()) {
-                GnomGhostButton(
-                    text = if (m.catalog.busy) "Остановить" else "Скачать совпадения · ${missing.size}",
-                    onClick = { if (m.catalog.busy) m.catalog.cancel() else m.catalog.batch(mix) },
-                    modifier = Modifier.fillMaxWidth(),
-                    accentText = true,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomGhostButton(
+                        text = if (m.catalog.busy) "Остановить" else "Скачать · ${missing.size}",
+                        onClick = { if (m.catalog.busy) m.catalog.cancel() else m.catalog.batch(mix) },
+                        modifier = Modifier.weight(1f),
+                        accentText = true,
+                    )
+                    GnomGhostButton(
+                        text = "С телефона",
+                        onClick = { m.catalog.rematchLocal(mix) },
+                    )
+                }
                 if (m.catalog.info.isNotBlank()) {
                     Text(m.catalog.info, color = p.accent, fontSize = 12.sp)
                 }
@@ -1295,7 +1301,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.4", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.5", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun JSONObject.list(key: String) = optJSONArray(key) ?: JSONArray()
-internal fun JSONArray.rows() = List(length()) { getJSONObject(it) }
+internal fun JSONArray.rows() = (0 until length()).mapNotNull { optJSONObject(it) }
 internal fun JSONArray.strings() = List(length()) { optString(it) }
 internal fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
 internal fun json(vararg entries: Pair<String, Any?>) = JSONObject().apply {
