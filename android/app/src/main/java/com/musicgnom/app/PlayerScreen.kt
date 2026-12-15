@@ -51,6 +51,48 @@ internal val glassMode = staticCompositionLocalOf { true }
 
 private val CardInnerShape = RoundedCornerShape(20.dp)
 private val CardOuterShape = RoundedCornerShape(26.dp)
+private val VinylCenter = Offset(100f, 94f)
+private const val VinylRadius = 74f
+private const val VinylArcR = VinylRadius * (68f / 82f)
+private val VinylArcTopLeft = Offset(100f - VinylArcR, 94f - VinylArcR)
+private val VinylArcSize = Size(VinylArcR * 2f, VinylArcR * 2f)
+private const val VinylLabelR = VinylRadius * (27f / 82f)
+private const val VinylSheenR = VinylRadius * (20f / 82f)
+private val VinylSheenTopLeft = Offset(100f - VinylSheenR, 94f - VinylSheenR)
+private val VinylSheenSize = Size(VinylSheenR * 2f, VinylSheenR * 2f)
+private val VinylDiscStroke = Stroke(3.6f)
+private val VinylGrooveDarkStroke = Stroke(1.4f)
+private val VinylGrooveLightStroke = Stroke(1.2f)
+private val VinylArcStroke = Stroke(4.4f, cap = StrokeCap.Round)
+private val VinylLabelStroke = Stroke(2.2f)
+private val VinylSheenStroke = Stroke(2.6f, cap = StrokeCap.Round)
+private val VinylHoleStroke = Stroke(1.3f)
+private val TonearmPivot = Offset(190f, 164f)
+private val TonearmHeadCenter = Offset(124f, 142f)
+private val TonearmCartTopLeft = Offset(118.5f, 131f)
+private val TonearmCartSize = Size(11f, 17f)
+private val TonearmCartCorner = CornerRadius(3f, 3f)
+private val TonearmNeedleDot = Offset(124f, 136f)
+private val TonearmBaseStroke = Stroke(2.6f)
+private val TonearmShadowStroke = Stroke(7f, cap = StrokeCap.Round)
+private val TonearmBodyStroke = Stroke(5.2f, cap = StrokeCap.Round)
+private val TonearmSheenStroke = Stroke(1.6f, cap = StrokeCap.Round)
+private val TonearmCartStroke = Stroke(2f)
+private val TonearmShadowPath = Path().apply {
+    moveTo(190f, 166f)
+    cubicTo(174f, 170f, 164f, 176f, 152f, 174f)
+    cubicTo(141f, 172f, 134f, 160f, 125f, 145f)
+}
+private val TonearmBodyPath = Path().apply {
+    moveTo(190f, 164f)
+    cubicTo(174f, 168f, 164f, 174f, 152f, 172f)
+    cubicTo(141f, 170f, 134f, 158f, 125f, 143f)
+}
+private val TonearmSheenPath = Path().apply {
+    moveTo(186f, 164.5f)
+    cubicTo(172f, 168f, 163f, 172.5f, 153f, 170.8f)
+    cubicTo(143.5f, 169f, 136f, 158f, 128f, 145f)
+}
 
 @Composable
 internal fun GnomPlayer(m: PlayerModel) {
@@ -121,29 +163,30 @@ private fun PlayerStage(m: PlayerModel) {
         if (!hasSongs || m.adding) expanded = false
     }
     BackHandler(enabled = expanded && m.sheet.isEmpty()) { expanded = false }
+    // Critically-damped physics spring: interruptible mid-flight with velocity preservation and silky landing.
     val progress = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(440, easing = CubicBezierEasing(.22f, .8f, .24f, 1f)),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 260f,
+            visibilityThreshold = 0.0005f,
+        ),
         label = "playerExpansion",
     )
     val toggle = remember(m) {
         {
             m.adding = false
+            m.touchInteraction()
             expanded = !expanded
         }
     }
-    // Keep both panels in their original positions. Only the player changes size.
-    // The shelf keeps its LazyRow state even while it isn't placed.
+    // Keep both panels in their original measured size (zero re-measure) and fade/glide them on GPU layers.
     val behind = if (expanded) Modifier.clearAndSetSemantics {} else Modifier
     Layout(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),
         content = {
-            Box(behind.drawWithContent {
-                clipRect(top = size.height * progress.value) { this@drawWithContent.drawContent() }
-            }) { Shelf(m) }
-            Box(behind.drawWithContent {
-                clipRect(left = size.width * progress.value) { this@drawWithContent.drawContent() }
-            }) { Sidebar(m) }
+            Box(behind) { Shelf(m) }
+            Box(behind) { Sidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (hasSongs) Deck(m, expanded, progress, toggle) else EmptyFeedCard(m)
@@ -160,14 +203,27 @@ private fun PlayerStage(m: PlayerModel) {
         val normalWidth = (width - rail.width - gap).coerceAtLeast(0)
         val shelf = children[0].measure(Constraints.fixedWidth(normalWidth).copy(maxHeight = height))
         val t = progress.value.coerceIn(0f, 1f)
-        val playerWidth = width - ((width - normalWidth) * (1f - t)).roundToInt()
-        val playerHeight = (height - ((shelf.height + gap) * (1f - t)).roundToInt()).coerceAtLeast(0)
+        val normalHeight = (height - shelf.height - gap).coerceAtLeast(0)
+        val playerWidth = (normalWidth + (width - normalWidth) * t).roundToInt()
+        val playerHeight = (normalHeight + (height - normalHeight) * t).roundToInt().coerceAtLeast(0)
         val player = children[2].measure(Constraints.fixed(playerWidth, playerHeight))
         layout(width, height) {
-            if (t < 1f) {
-                val opacity = (1f - t) * (1f - t)
-                shelf.placeRelativeWithLayer(0, height - shelf.height) { alpha = opacity }
-                rail.placeRelativeWithLayer(width - rail.width, 0) { alpha = opacity }
+            if (t < 0.995f) {
+                val inv = 1f - t
+                val opacity = inv * inv
+                val panelScale = 1f - 0.03f * t
+                shelf.placeRelativeWithLayer(0, height - shelf.height) {
+                    alpha = opacity
+                    translationY = t * (shelf.height * 0.28f)
+                    scaleX = panelScale
+                    scaleY = panelScale
+                }
+                rail.placeRelativeWithLayer(width - rail.width, 0) {
+                    alpha = opacity
+                    translationX = t * (rail.width * 0.35f)
+                    scaleX = panelScale
+                    scaleY = panelScale
+                }
             }
             player.placeRelative(0, 0)
         }
@@ -532,30 +588,57 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
     }
 
     val density = LocalDensity.current
-    var deckHeightPx by remember { mutableIntStateOf(0) }
-    val isScrolling = remember(pager) { { pager.isScrollInProgress } }
-    val maxHeightDp = with(density) { deckHeightPx.toDp() }
-    val basePeek = if (count == 1 || deckHeightPx == 0) 0.dp else minOf(108.dp, maxHeightDp * 0.21f)
-    val peek = basePeek * (1f - progress.value)
+    // Lock normal Deck height when unexpanded so VerticalPager's contentPadding stays constant during
+    // expand/collapse (zero Deck/Pager recomposition and zero 1-frame onSizeChanged feedback loop).
+    var lockedNormalHeightPx by remember { mutableIntStateOf(0) }
+    val isBusy = remember(pager, progress) {
+        {
+            val t = progress.value
+            pager.isScrollInProgress || (t > 0.001f && t < 0.999f)
+        }
+    }
+    val basePeek = remember(count, lockedNormalHeightPx, density) {
+        if (count <= 1 || lockedNormalHeightPx <= 0) 0.dp
+        else with(density) { minOf(108.dp, lockedNormalHeightPx.toDp() * 0.21f) }
+    }
+    val basePeekPx = with(density) { basePeek.roundToPx() }
+    val pagerPadding = remember(basePeek) { PaddingValues(top = basePeek) }
 
-    Box(
-        Modifier
+    Layout(
+        modifier = Modifier
             .fillMaxSize()
             .clip(CardOuterShape)
-            .onSizeChanged { deckHeightPx = it.height }
-    ) {
-        VerticalPager(
-            state = pager,
-            modifier = Modifier.fillMaxSize(),
-            // Compose the adjacent card before it enters the viewport.
-            beyondViewportPageCount = if (count > 1) 1 else 0,
-            pageSpacing = 9.dp,
-            contentPadding = PaddingValues(top = peek),
-            userScrollEnabled = count > 1,
-            key = { it },
-        ) { page ->
-            val song = feed[page % count]
-            TrackCard(m, song, page == pager.settledPage, expanded, progress, toggle, isScrolling)
+            .onSizeChanged { sz ->
+                if (progress.value <= 0.001f) {
+                    if (lockedNormalHeightPx != sz.height) lockedNormalHeightPx = sz.height
+                } else if (lockedNormalHeightPx == 0 && sz.height > 0) {
+                    lockedNormalHeightPx = (sz.height * 0.72f).roundToInt()
+                }
+            },
+        content = {
+            VerticalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                // Compose the adjacent card before it enters the viewport.
+                beyondViewportPageCount = if (count > 1) 1 else 0,
+                pageSpacing = 9.dp,
+                contentPadding = pagerPadding,
+                userScrollEnabled = count > 1,
+                key = { it },
+            ) { page ->
+                val song = feed[page % count]
+                val isActive = page == pager.settledPage
+                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy)
+            }
+        },
+    ) { measurables, constraints ->
+        val deckW = constraints.maxWidth
+        val deckH = constraints.maxHeight
+        val t = progress.value.coerceIn(0f, 1f)
+        val shiftY = (basePeekPx * t).roundToInt()
+        val pagerPlaceable = measurables[0].measure(Constraints.fixed(deckW, (deckH + shiftY).coerceAtLeast(0)))
+        layout(deckW, deckH) {
+            pagerPlaceable.placeRelative(0, -shiftY)
         }
     }
 }
@@ -1275,7 +1358,7 @@ internal fun Record(
 
     // Exact v1.5 220x206 turntable coordinates
     Box(mod.then(scratchModifier).then(tapModifier)) {
-        // Spinning Vinyl Disc with cached geometry inside hardware RenderNode (zero per-frame allocations)
+        // Spinning Vinyl Disc using static 220x206 strokes inside hardware RenderNode (zero resize/frame allocations)
         Box(
             Modifier
                 .fillMaxSize()
@@ -1286,101 +1369,60 @@ internal fun Record(
                     scaleY = sc
                     rotationZ = angle
                 }
-                .drawWithCache {
+                .drawBehind {
                     val sx = size.width / 220f
                     val sy = size.height / 206f
-                    val s = min(sx, sy)
-                    val cx = 100f * sx
-                    val cy = 94f * sy
-                    val c = Offset(cx, cy)
-                    val r = 74f * s
-                    val discStroke = Stroke(3.6f * s)
-                    val gDarkStroke = Stroke(1.4f * s)
-                    val gLightStroke = Stroke(1.2f * s)
-                    val arcR = r * (68f / 82f)
-                    val arcTopLeft = Offset(cx - arcR, cy - arcR)
-                    val arcSize = Size(arcR * 2f, arcR * 2f)
-                    val arcStroke = Stroke(4.4f * s, cap = StrokeCap.Round)
                     val arcColor = v.arcHighlight.copy(alpha = 0.55f)
-                    val lr = r * (27f / 82f)
-                    val labelStroke = Stroke(2.2f * s)
-                    val sheenR = r * (20f / 82f)
-                    val sheenTopLeft = Offset(cx - sheenR, cy - sheenR)
-                    val sheenSize = Size(sheenR * 2f, sheenR * 2f)
-                    val sheenStroke = Stroke(2.6f * s, cap = StrokeCap.Round)
                     val sheenColor = v.labelSheen.copy(alpha = 0.85f)
-                    val holeStroke = Stroke(1.3f * s)
+                    scale(sx, sy, Offset.Zero) {
+                        drawCircle(v.discFill, VinylRadius, VinylCenter)
+                        drawCircle(v.discStroke, VinylRadius, VinylCenter, style = VinylDiscStroke)
+                        drawCircle(v.grooveDark, VinylRadius * (71f / 82f), VinylCenter, style = VinylGrooveDarkStroke)
+                        drawCircle(v.grooveLight, VinylRadius * (61f / 82f), VinylCenter, style = VinylGrooveLightStroke)
+                        drawCircle(v.grooveDark, VinylRadius * (51f / 82f), VinylCenter, style = VinylGrooveDarkStroke)
+                        drawCircle(v.grooveLight, VinylRadius * (41f / 82f), VinylCenter, style = VinylGrooveLightStroke)
 
-                    onDrawBehind {
-                        drawCircle(v.discFill, r, c)
-                        drawCircle(v.discStroke, r, c, style = discStroke)
-                        drawCircle(v.grooveDark, r * (71f / 82f), c, style = gDarkStroke)
-                        drawCircle(v.grooveLight, r * (61f / 82f), c, style = gLightStroke)
-                        drawCircle(v.grooveDark, r * (51f / 82f), c, style = gDarkStroke)
-                        drawCircle(v.grooveLight, r * (41f / 82f), c, style = gLightStroke)
+                        drawArc(arcColor, 205f, 36f, false, VinylArcTopLeft, VinylArcSize, style = VinylArcStroke)
+                        drawArc(arcColor, 25f, 36f, false, VinylArcTopLeft, VinylArcSize, style = VinylArcStroke)
 
-                        drawArc(arcColor, 205f, 36f, false, arcTopLeft, arcSize, style = arcStroke)
-                        drawArc(arcColor, 25f, 36f, false, arcTopLeft, arcSize, style = arcStroke)
-
-                        drawCircle(v.labelFill, lr, c)
-                        drawCircle(v.labelStroke, lr, c, style = labelStroke)
-                        drawArc(sheenColor, 215f, 55f, false, sheenTopLeft, sheenSize, style = sheenStroke)
-                        drawCircle(v.innerRing, r * (14f / 82f), c)
-                        drawCircle(v.discFill, r * (6f / 82f), c)
-                        drawCircle(v.labelStroke, r * (6f / 82f), c, style = holeStroke)
+                        drawCircle(v.labelFill, VinylLabelR, VinylCenter)
+                        drawCircle(v.labelStroke, VinylLabelR, VinylCenter, style = VinylLabelStroke)
+                        drawArc(sheenColor, 215f, 55f, false, VinylSheenTopLeft, VinylSheenSize, style = VinylSheenStroke)
+                        drawCircle(v.innerRing, VinylRadius * (14f / 82f), VinylCenter)
+                        drawCircle(v.discFill, VinylRadius * (6f / 82f), VinylCenter)
+                        drawCircle(v.labelStroke, VinylRadius * (6f / 82f), VinylCenter, style = VinylHoleStroke)
                     }
                 }
         )
 
-        // Tonearm base + rotating tonearm with cached Paths (zero per-frame allocations!)
+        // Tonearm base + rotating tonearm using static normalized 220x206 Paths & Strokes (zero resize/frame allocations!)
         Box(
             Modifier
                 .fillMaxSize()
-                .drawWithCache {
+                .drawBehind {
                     val sx = size.width / 220f
                     val sy = size.height / 206f
-                    val s = min(sx, sy)
-                    val pivot = Offset(190f * sx, 164f * sy)
-                    val headCenter = Offset(124f * sx, 142f * sy)
-                    val rectTopLeft = Offset(headCenter.x - 5.5f * s, headCenter.y - 11f * s)
-                    val rectSize = Size(11f * s, 17f * s)
-                    val cr = CornerRadius(3f * s, 3f * s)
+                    val shadowColor = v.armShadow.copy(alpha = 0.45f)
+                    val sheenColor = v.armSheen.copy(alpha = 0.85f)
+                    scale(sx, sy, Offset.Zero) {
+                        drawCircle(v.armBaseFill, 15f, TonearmPivot)
+                        drawCircle(v.armBaseStroke, 15f, TonearmPivot, style = TonearmBaseStroke)
+                        drawCircle(v.armBaseInner, 10f, TonearmPivot)
 
-                    val shadowPath = Path().apply {
-                        moveTo(190f * sx, 166f * sy)
-                        cubicTo(174f * sx, 170f * sy, 164f * sx, 176f * sy, 152f * sx, 174f * sy)
-                        cubicTo(141f * sx, 172f * sy, 134f * sx, 160f * sy, 125f * sx, 145f * sy)
-                    }
-                    val armPath = Path().apply {
-                        moveTo(190f * sx, 164f * sy)
-                        cubicTo(174f * sx, 168f * sy, 164f * sx, 174f * sy, 152f * sx, 172f * sy)
-                        cubicTo(141f * sx, 170f * sy, 134f * sx, 158f * sy, 125f * sx, 143f * sy)
-                    }
-                    val sheenPath = Path().apply {
-                        moveTo(186f * sx, 164.5f * sy)
-                        cubicTo(172f * sx, 168f * sy, 163f * sx, 172.5f * sy, 153f * sx, 170.8f * sy)
-                        cubicTo(143.5f * sx, 169f * sy, 136f * sx, 158f * sy, 128f * sx, 145f * sy)
-                    }
+                        rotate(arm.value, TonearmPivot) {
+                            drawPath(TonearmShadowPath, shadowColor, style = TonearmShadowStroke)
+                            drawPath(TonearmBodyPath, v.armBody, style = TonearmBodyStroke)
+                            drawPath(TonearmSheenPath, sheenColor, style = TonearmSheenStroke)
 
-                    onDrawBehind {
-                        drawCircle(v.armBaseFill, 15f * s, pivot)
-                        drawCircle(v.armBaseStroke, 15f * s, pivot, style = Stroke(2.6f * s))
-                        drawCircle(v.armBaseInner, 10f * s, pivot)
-
-                        rotate(arm.value, pivot) {
-                            drawPath(shadowPath, v.armShadow.copy(alpha = 0.45f), style = Stroke(7f * s, cap = StrokeCap.Round))
-                            drawPath(armPath, v.armBody, style = Stroke(5.2f * s, cap = StrokeCap.Round))
-                            drawPath(sheenPath, v.armSheen.copy(alpha = 0.85f), style = Stroke(1.6f * s, cap = StrokeCap.Round))
-
-                            rotate(34f, headCenter) {
-                                drawRoundRect(v.cartFill, rectTopLeft, rectSize, cr)
-                                drawRoundRect(v.labelStroke, rectTopLeft, rectSize, cr, style = Stroke(2f * s))
-                                drawCircle(v.labelStroke, 1.8f * s, Offset(headCenter.x, headCenter.y - 6f * s))
+                            rotate(34f, TonearmHeadCenter) {
+                                drawRoundRect(v.cartFill, TonearmCartTopLeft, TonearmCartSize, TonearmCartCorner)
+                                drawRoundRect(v.labelStroke, TonearmCartTopLeft, TonearmCartSize, TonearmCartCorner, style = TonearmCartStroke)
+                                drawCircle(v.labelStroke, 1.8f, TonearmNeedleDot)
                             }
 
-                            drawCircle(v.pivotFill, 7.5f * s, pivot)
-                            drawCircle(v.labelStroke, 7.5f * s, pivot, style = Stroke(2f * s))
-                            drawCircle(v.discFill, 2.8f * s, pivot)
+                            drawCircle(v.pivotFill, 7.5f, TonearmPivot)
+                            drawCircle(v.labelStroke, 7.5f, TonearmPivot, style = TonearmCartStroke)
+                            drawCircle(v.discFill, 2.8f, TonearmPivot)
                         }
                     }
                 }
