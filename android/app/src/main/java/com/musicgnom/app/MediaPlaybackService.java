@@ -1335,9 +1335,11 @@ public class MediaPlaybackService extends Service {
                 if (!key.equals(currentArtKey)) return;
                 Bitmap bmp = null;
                 try {
-                    // 1. Check cached cover saved by CoverArtPlugin
-                    java.io.File coverFile = CoverArtPlugin.trackFile(getFilesDir(), trackId, title);
-                    if (coverFile.isFile()) {
+                    // 1. Check custom cover or baked disk cache saved by CoverArtPlugin
+                    boolean allowBaked = getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, MODE_PRIVATE)
+                        .getBoolean(CoverArtPlugin.KEY_BAKE_COVERS, true);
+                    java.io.File coverFile = CoverArtPlugin.existingCoverFile(getFilesDir(), trackId, title, allowBaked);
+                    if (coverFile != null && coverFile.isFile()) {
                         BitmapFactory.Options opts = new BitmapFactory.Options();
                         opts.inJustDecodeBounds = true;
                         BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);

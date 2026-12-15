@@ -171,15 +171,19 @@ internal class Catalog(private val model: PlayerModel) {
         }
     }
 
-    suspend fun image(title: String): String {
+    internal data class CoverLookup(val url: String, val networkOk: Boolean)
+
+    suspend fun findImage(title: String): CoverLookup {
         val term = Engine.normalize(title)
-        if (term.length < 3) return ""
+        if (term.length < 3) return CoverLookup("", true)
         val q = Uri.encode(term)
         val words = term.split(" ").toSet()
+        var anyNetworkOk = false
         for (deezer in listOf(true, false)) {
             val url = if (deezer) "https://api.deezer.com/search?q=$q&limit=8"
             else "https://itunes.apple.com/search?term=$q&country=RU&entity=song&limit=8"
             val results = runCatching { JSONObject(get(url)).list(if (deezer) "data" else "results").rows() }.getOrNull() ?: continue
+            anyNetworkOk = true
             val match = results.firstOrNull {
                 val name = if (deezer) it.optJSONObject("artist")?.text("name").orEmpty() + " " + it.text("title")
                 else it.text("artistName") + " " + it.text("trackName")
@@ -187,10 +191,12 @@ internal class Catalog(private val model: PlayerModel) {
             } ?: continue
             val art = if (deezer) match.optJSONObject("album")?.text("cover_big").orEmpty()
             else match.text("artworkUrl100").replace("100x100", "600x600")
-            if (art.isNotEmpty()) return art
+            if (art.isNotEmpty()) return CoverLookup(art, true)
         }
-        return ""
+        return CoverLookup("", anyNetworkOk)
     }
+
+    suspend fun image(title: String): String = findImage(title).url
 
     /** Generates Russian-to-Latin variants matching how Russian listeners actually spell tracks online. */
     private fun translitVariants(text: String): List<String> {

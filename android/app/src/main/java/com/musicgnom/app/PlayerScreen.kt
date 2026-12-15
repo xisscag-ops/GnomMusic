@@ -507,6 +507,16 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             if (!moving && it % count != m.index) m.play(it % count, m.options.optBoolean("autoPlayOnScroll", true))
         }
     }
+    val bakeCovers = m.options.optBoolean("bakeCovers", true)
+    val showCovers = !m.options.optBoolean("noCovers")
+    LaunchedEffect(m.index, feed, bakeCovers, showCovers) {
+        if (showCovers && bakeCovers && count > 0) {
+            val nearby = (-2..2).map { feed[Math.floorMod(m.index + it, count)] }.distinctBy { it.id }
+            withContext(Dispatchers.IO) {
+                prewarmCovers(m.host.filesDir, nearby, true)
+            }
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().clip(CardOuterShape)) {
         val peek = if (count == 1) 0.dp else minOf(108.dp, maxHeight * 0.21f) * (1f - progress.value)
@@ -1353,10 +1363,35 @@ private fun decodeSampledCover(path: String): ImageBitmap? {
     while (maxOf(opts.outWidth, opts.outHeight) / sample > 720 && sample < 64) sample *= 2
     opts.inSampleSize = sample
     opts.inJustDecodeBounds = false
+    opts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
     return BitmapFactory.decodeFile(path, opts)?.also { it.prepareToDraw() }?.asImageBitmap()
 }
 
 private val coverRevisions = mutableStateMapOf<String, Int>()
+private var coverGlobalRevision by mutableIntStateOf(0)
+
+internal fun prewarmCovers(filesDir: java.io.File, songs: List<Song>, bakeEnabled: Boolean) {
+    for (song in songs) {
+        if (artCache.get(song.id) != null) continue
+        val file = CoverArtPlugin.existingCoverFile(filesDir, song.id, song.title, bakeEnabled) ?: continue
+        val decoded = decodeSampledCover(file.absolutePath) ?: continue
+        artCache.put(song.id, decoded)
+    }
+}
+
+internal fun putPredecodedCover(songId: String, path: String) {
+    val decoded = decodeSampledCover(path) ?: return
+    artCache.put(songId, decoded)
+}
+
+internal fun notifyCoverUpdated(songId: String) {
+    coverRevisions[songId] = (coverRevisions[songId] ?: 0) + 1
+}
+
+internal fun clearArtMemoryCache() {
+    artCache.evictAll()
+    coverGlobalRevision++
+}
 
 internal fun coverChanged(song: Song) {
     artCache.remove(song.id)
@@ -1368,27 +1403,95 @@ internal fun coverChanged(song: Song) {
 internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
     val enabled = !m.options.optBoolean("noCovers")
     val online = m.options.optBoolean("onlineCovers")
+    val bake = m.options.optBoolean("bakeCovers", true)
     val key = s.id
     val revision = coverRevisions[key]
-    return produceState<ImageBitmap?>(if (enabled) artCache.get(key) else null, key, enabled, online, revision) {
+    val globalRev = coverGlobalRevision
+    return produceState<ImageBitmap?>(if (enabled) artCache.get(key) else null, key, enabled, online, bake, revision, globalRev) {
         value = if (enabled) artCache.get(key) else null
         if (!enabled || value != null) return@produceState
-        val args = json("key" to key, "title" to s.title, "path" to s.path, "contentUri" to s.uri)
         try {
-            var file = call(args, m.host.covers::loadCover).text("path")
-            if (file.isBlank() && online) {
-                delay(480)
-                val url = m.catalog.image(s.title)
-                if (url.isNotBlank()) {
-                    file = call(args.put("url", url), m.host.covers::loadCover).text("path")
-                    if (file.isNotBlank()) MediaPlaybackService.refreshArtwork(s.id)
+            val filesDir = m.host.filesDir
+            if (bake) {
+                // Fast path: already baked on disk (or custom cover) -> decode directly without worker queue
+                val existing = withContext(Dispatchers.IO) {
+                    CoverArtPlugin.existingCoverFile(filesDir, key, s.title, true)
                 }
-            }
-            if (file.isNotBlank()) {
-                val decoded = withContext(Dispatchers.IO) { decodeSampledCover(file) }
-                if (decoded != null && revision == coverRevisions[key]) {
-                    artCache.put(key, decoded)
-                    value = decoded
+                if (existing != null) {
+                    val decoded = withContext(Dispatchers.IO) { decodeSampledCover(existing.absolutePath) }
+                    if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
+                        artCache.put(key, decoded)
+                        value = decoded
+                    }
+                    return@produceState
+                }
+                // Fast negative hit: already checked and has no cover -> zero I/O & zero network
+                val knownMiss = withContext(Dispatchers.IO) {
+                    CoverArtPlugin.isKnownMiss(filesDir, key, online)
+                }
+                if (knownMiss) return@produceState
+
+                var bakedPath = withContext(Dispatchers.IO) {
+                    m.host.covers.bakeFromLocal(key, s.title, s.path, s.uri)
+                }
+                var onlineNetworkOk = false
+                if (bakedPath.isBlank() && online) {
+                    delay(260)
+                    val lookup = m.catalog.findImage(s.title)
+                    onlineNetworkOk = lookup.networkOk
+                    if (lookup.url.isNotBlank()) {
+                        bakedPath = withContext(Dispatchers.IO) {
+                            m.host.covers.bakeFromUrl(key, lookup.url, false)
+                        }
+                        if (bakedPath.isNotBlank()) MediaPlaybackService.refreshArtwork(s.id)
+                    }
+                }
+                if (bakedPath.isNotBlank()) {
+                    val decoded = withContext(Dispatchers.IO) { decodeSampledCover(bakedPath) }
+                    if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
+                        artCache.put(key, decoded)
+                        value = decoded
+                    }
+                    m.refreshCoverCacheStats()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        CoverArtPlugin.markMiss(filesDir, key, online && onlineNetworkOk)
+                    }
+                }
+            } else {
+                // Baking disabled: still honor user-picked custom cover, otherwise load ephemerally into RAM only
+                val custom = withContext(Dispatchers.IO) {
+                    CoverArtPlugin.existingCoverFile(filesDir, key, s.title, false)
+                }
+                if (custom != null) {
+                    val decoded = withContext(Dispatchers.IO) { decodeSampledCover(custom.absolutePath) }
+                    if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
+                        artCache.put(key, decoded)
+                        value = decoded
+                    }
+                    return@produceState
+                }
+                var bmp = withContext(Dispatchers.IO) {
+                    m.host.covers.loadEphemeralBitmap(s.path, s.uri, null, 720)
+                }
+                if (bmp == null && online) {
+                    delay(320)
+                    val url = m.catalog.image(s.title)
+                    if (url.isNotBlank()) {
+                        bmp = withContext(Dispatchers.IO) {
+                            m.host.covers.loadEphemeralBitmap(null, null, url, 720)
+                        }
+                    }
+                }
+                if (bmp != null) {
+                    val img = withContext(Dispatchers.IO) {
+                        bmp.prepareToDraw()
+                        bmp.asImageBitmap()
+                    }
+                    if (revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
+                        artCache.put(key, img)
+                        value = img
+                    }
                 }
             }
         } catch (e: CancellationException) {

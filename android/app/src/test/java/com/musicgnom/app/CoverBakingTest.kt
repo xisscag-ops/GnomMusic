@@ -1,0 +1,79 @@
+package com.musicgnom.app
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class CoverBakingTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun bakedCoverHonorsAllowBakedToggleAndClearCachePreservesCustom() {
+        val dir = folder.root
+        val baked = CoverArtPlugin.coverFile(dir, "track-baked", ".v2.jpg")
+        baked.parentFile!!.mkdirs()
+        baked.writeBytes(ByteArray(2048) { 7 })
+
+        val custom = CoverArtPlugin.customFile(dir, "track-custom")
+        custom.writeBytes(ByteArray(1024) { 9 })
+
+        // Baked cover visible only when baking is enabled
+        assertEquals(baked.absolutePath, CoverArtPlugin.existingCoverFile(dir, "track-baked", "Song A", true)?.absolutePath)
+        assertNull(CoverArtPlugin.existingCoverFile(dir, "track-baked", "Song A", false))
+
+        // Custom cover visible even when baking is disabled
+        assertEquals(custom.absolutePath, CoverArtPlugin.existingCoverFile(dir, "track-custom", "Song B", true)?.absolutePath)
+        assertEquals(custom.absolutePath, CoverArtPlugin.existingCoverFile(dir, "track-custom", "Song B", false)?.absolutePath)
+
+        val stats = CoverArtPlugin.cacheStats(dir)
+        assertEquals(1L, stats[0])
+        assertEquals(2048L, stats[1])
+        assertEquals(1L, stats[2])
+
+        // Clearing baked cache removes .v2.jpg but keeps .custom.jpg intact
+        val deleted = CoverArtPlugin.clearBakedCache(dir)
+        assertEquals(1, deleted)
+        assertFalse(baked.exists())
+        assertTrue(custom.exists())
+        assertEquals(0L, CoverArtPlugin.cacheStats(dir)[0])
+        assertEquals(1L, CoverArtPlugin.cacheStats(dir)[2])
+    }
+
+    @Test fun missCacheDistinguishesOfflineAndOnlineChecks() {
+        val dir = folder.root
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", false))
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", true))
+
+        // Offline-only miss does not block future online lookup
+        CoverArtPlugin.markMiss(dir, "t1", false)
+        assertTrue(CoverArtPlugin.isKnownMiss(dir, "t1", false))
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", true))
+
+        // Online miss upgrades marker; subsequent offline mark does not downgrade it
+        CoverArtPlugin.markMiss(dir, "t1", true)
+        assertTrue(CoverArtPlugin.isKnownMiss(dir, "t1", true))
+        CoverArtPlugin.markMiss(dir, "t1", false)
+        assertTrue(CoverArtPlugin.isKnownMiss(dir, "t1", true))
+
+        // Clearing misses resets lookup state
+        CoverArtPlugin.clearAllMisses(dir)
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", false))
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", true))
+    }
+
+    @Test fun deleteTrackCoversRemovesAllVariants() {
+        val dir = folder.root
+        val f1 = CoverArtPlugin.customFile(dir, "del")
+        val f2 = CoverArtPlugin.coverFile(dir, "del", ".v2.jpg")
+        val f3 = CoverArtPlugin.missFile(dir, "del")
+        f1.parentFile!!.mkdirs()
+        f1.writeText("c")
+        f2.writeText("b")
+        f3.writeText("1")
+
+        CoverArtPlugin.deleteTrackCovers(dir, "del")
+        assertFalse(f1.exists())
+        assertFalse(f2.exists())
+        assertFalse(f3.exists())
+    }
+}

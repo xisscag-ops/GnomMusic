@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class CoverArtPlugin extends NativeFeature {
+    public static final String KEY_BAKE_COVERS = "bake_covers";
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // Network latency must not block reading local tags or restoring the disk cache.
     private final ExecutorService downloads = Executors.newFixedThreadPool(2);
@@ -33,6 +34,14 @@ public class CoverArtPlugin extends NativeFeature {
     static File coverFile(File filesDir, String key, String suffix) {
         File dir = new File(filesDir, "covers");
         return new File(dir, UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)) + suffix);
+    }
+
+    static File customFile(File filesDir, String id) {
+        return coverFile(filesDir, id, ".custom.jpg");
+    }
+
+    static File missFile(File filesDir, String id) {
+        return coverFile(filesDir, id, ".miss");
     }
 
     // The title was part of the filename through 2.0.10. Migrate once on first use.
@@ -51,10 +60,10 @@ public class CoverArtPlugin extends NativeFeature {
     }
 
     // Only the old, unclassified cache needs a one-time thumbnail check.
-    private File checkedFile(String key) {
-        File checked = coverFile(key, ".v2.jpg");
+    private static File checkedFile(File filesDir, String key) {
+        File checked = coverFile(filesDir, key, ".v2.jpg");
         if (checked.isFile()) return checked;
-        File legacy = coverFile(key, ".jpg");
+        File legacy = coverFile(filesDir, key, ".jpg");
         if (!legacy.isFile()) return checked;
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
@@ -75,6 +84,117 @@ public class CoverArtPlugin extends NativeFeature {
         return checked;
     }
 
+    private File checkedFile(String key) {
+        return checkedFile(getContext().getFilesDir(), key);
+    }
+
+    static File existingCoverFile(File filesDir, String id, String title, boolean allowBaked) {
+        if (filesDir == null || id == null || id.isEmpty()) return null;
+        File custom = customFile(filesDir, id);
+        if (custom.isFile()) return custom;
+        if (!allowBaked) return null;
+        trackFile(filesDir, id, title != null ? title : "");
+        File baked = checkedFile(filesDir, id);
+        return baked.isFile() ? baked : null;
+    }
+
+    static boolean isKnownMiss(File filesDir, String id, boolean includeOnline) {
+        if (filesDir == null || id == null || id.isEmpty()) return false;
+        File miss = missFile(filesDir, id);
+        if (!miss.isFile()) return false;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(miss)) {
+            int b = in.read();
+            if (includeOnline) return b == '1';
+            return b == '0' || b == '1';
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static void markMiss(File filesDir, String id, boolean checkedOnline) {
+        if (filesDir == null || id == null || id.isEmpty()) return;
+        if (customFile(filesDir, id).isFile() || coverFile(filesDir, id, ".v2.jpg").isFile()) return;
+        if (!checkedOnline && isKnownMiss(filesDir, id, true)) return;
+        File miss = missFile(filesDir, id);
+        File parent = miss.getParentFile();
+        if (parent != null) parent.mkdirs();
+        try (FileOutputStream out = new FileOutputStream(miss)) {
+            out.write(checkedOnline ? '1' : '0');
+        } catch (Exception ignored) {
+        }
+    }
+
+    static void clearMiss(File filesDir, String id) {
+        if (filesDir == null || id == null || id.isEmpty()) return;
+        missFile(filesDir, id).delete();
+    }
+
+    static void clearAllMisses(File filesDir) {
+        if (filesDir == null) return;
+        File dir = new File(filesDir, "covers");
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isFile() && f.getName().endsWith(".miss")) {
+                f.delete();
+            }
+        }
+    }
+
+    /** Returns [bakedImageCount, bakedTotalBytes, customImageCount]. */
+    static long[] cacheStats(File filesDir) {
+        long bakedCount = 0L;
+        long bakedBytes = 0L;
+        long customCount = 0L;
+        if (filesDir != null) {
+            File dir = new File(filesDir, "covers");
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (!f.isFile()) continue;
+                    String name = f.getName();
+                    if (name.endsWith(".custom.jpg")) {
+                        customCount++;
+                    } else if (name.endsWith(".v2.jpg") || name.endsWith(".jpg")) {
+                        bakedCount++;
+                        bakedBytes += f.length();
+                    } else if (name.endsWith(".miss")) {
+                        bakedBytes += f.length();
+                    }
+                }
+            }
+        }
+        return new long[] { bakedCount, bakedBytes, customCount };
+    }
+
+    /** Deletes all auto-baked covers and miss markers while keeping user-picked custom covers intact. */
+    static int clearBakedCache(File filesDir) {
+        if (filesDir == null) return 0;
+        File dir = new File(filesDir, "covers");
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
+        int deletedImages = 0;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (name.endsWith(".custom.jpg")) continue;
+            if (name.endsWith(".v2.jpg") || name.endsWith(".jpg")) {
+                if (f.delete()) deletedImages++;
+            } else if (name.endsWith(".miss") || name.endsWith(".tmp")) {
+                f.delete();
+            }
+        }
+        return deletedImages;
+    }
+
+    static void deleteTrackCovers(File filesDir, String id) {
+        if (filesDir == null || id == null || id.isEmpty()) return;
+        customFile(filesDir, id).delete();
+        coverFile(filesDir, id, ".v2.jpg").delete();
+        coverFile(filesDir, id, ".jpg").delete();
+        missFile(filesDir, id).delete();
+    }
+
     private static boolean isPlaceholder(Bitmap image) {
         return CoverPlaceholder.isMuzmo(image.getWidth(), image.getHeight(), image::getPixel);
     }
@@ -83,9 +203,10 @@ public class CoverArtPlugin extends NativeFeature {
         JSONArray keys = call.getArray("keys");
         worker.execute(() -> {
             ResultData result = new ResultData();
+            File filesDir = getContext().getFilesDir();
             for (int i = 0; i < keys.length(); i++) {
-                File file = checkedFile(keys.optString(i));
-                if (file.isFile()) result.put(String.valueOf(i), file.getAbsolutePath());
+                File file = existingCoverFile(filesDir, keys.optString(i), "", true);
+                if (file != null && file.isFile()) result.put(String.valueOf(i), file.getAbsolutePath());
             }
             call.resolve(result);
         });
@@ -95,29 +216,30 @@ public class CoverArtPlugin extends NativeFeature {
         worker.execute(() -> {
             String key = call.getString("key", "");
             downloading.remove(key);
-            coverFile(key, ".jpg").delete();
-            coverFile(key, ".v2.jpg").delete();
+            deleteTrackCovers(getContext().getFilesDir(), key);
             call.resolve();
         });
     }
 
-    /** Saves a user-picked gallery image as the track's persistent cover (with EXIF rotation fix). */
+    /** Saves a user-picked gallery image as the track's persistent custom cover (with EXIF rotation fix). */
     public void saveCustomCover(NativeCall call) {
         worker.execute(() -> {
             ResultData result = new ResultData();
             try {
                 String key = call.getString("key", "");
-                String title = call.getString("title", "");
                 String uriText = call.getString("uri", "");
                 if (key.isEmpty() || uriText.isEmpty()) {
                     call.resolve(result);
                     return;
                 }
                 downloading.remove(key);
-                File target = trackFile(getContext().getFilesDir(), key, title);
+                File filesDir = getContext().getFilesDir();
+                File target = customFile(filesDir, key);
                 Uri uri = Uri.parse(uriText);
                 if (saveCustomCoverUri(uri, target)) {
-                    coverFile(key, ".jpg").delete();
+                    coverFile(filesDir, key, ".v2.jpg").delete();
+                    coverFile(filesDir, key, ".jpg").delete();
+                    missFile(filesDir, key).delete();
                     result.put("path", target.getAbsolutePath());
                 }
             } catch (Exception ignored) {
@@ -226,19 +348,31 @@ public class CoverArtPlugin extends NativeFeature {
             ResultData result = new ResultData();
             try {
                 String key = call.getString("key", "");
-                trackFile(getContext().getFilesDir(), key, call.getString("title", ""));
-                File file = checkedFile(key);
+                String title = call.getString("title", "");
+                File filesDir = getContext().getFilesDir();
                 String url = call.getString("url", "");
                 boolean refresh = !url.isEmpty() && Boolean.TRUE.equals(call.getBoolean("refresh", false));
-                boolean ready = file.isFile();
+                boolean asCustom = Boolean.TRUE.equals(call.getBoolean("custom", false));
+
+                File custom = customFile(filesDir, key);
+                if (!refresh && custom.isFile()) {
+                    result.put("path", custom.getAbsolutePath());
+                    call.resolve(result);
+                    return;
+                }
+
+                trackFile(filesDir, key, title);
+                File file = asCustom ? custom : checkedFile(filesDir, key);
+                boolean ready = !asCustom && file.isFile();
                 if (refresh || !ready) {
                     if (!url.isEmpty()) {
                         downloading.put(key, call);
-                        downloads.execute(() -> fetchCover(call, key, file, url));
+                        downloads.execute(() -> fetchCover(call, key, file, url, asCustom));
                         return;
                     }
-                    byte[] data = embedded(call);
+                    byte[] data = embedded(call.getString("path", ""), call.getString("contentUri", ""));
                     ready = data != null && saveThumbnail(data, file);
+                    if (ready) clearMiss(filesDir, key);
                 }
                 if (ready) {
                     result.put("path", file.getAbsolutePath());
@@ -250,7 +384,77 @@ public class CoverArtPlugin extends NativeFeature {
         });
     }
 
-    private void fetchCover(NativeCall call, String key, File file, String url) {
+    /** Extracts embedded artwork from audio file and bakes it to disk (IO thread safe). */
+    public String bakeFromLocal(String key, String title, String path, String contentUri) {
+        try {
+            File filesDir = getContext().getFilesDir();
+            File existing = existingCoverFile(filesDir, key, title, true);
+            if (existing != null) return existing.getAbsolutePath();
+            byte[] data = embedded(path, contentUri);
+            if (data == null || data.length == 0) return "";
+            File target = coverFile(filesDir, key, ".v2.jpg");
+            if (saveThumbnail(data, target)) {
+                clearMiss(filesDir, key);
+                return target.getAbsolutePath();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** Downloads artwork from allowlisted CDN and bakes it to disk (IO thread safe). */
+    public String bakeFromUrl(String key, String url, boolean asCustom) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            byte[] data = download(url);
+            if (data == null || data.length == 0) return "";
+            File filesDir = getContext().getFilesDir();
+            File target = asCustom ? customFile(filesDir, key) : coverFile(filesDir, key, ".v2.jpg");
+            if (saveThumbnail(data, target)) {
+                clearMiss(filesDir, key);
+                if (asCustom) {
+                    coverFile(filesDir, key, ".v2.jpg").delete();
+                    coverFile(filesDir, key, ".jpg").delete();
+                } else {
+                    customFile(filesDir, key).delete();
+                }
+                return target.getAbsolutePath();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** Loads cover directly into RAM without baking anything to disk (used when cover baking is disabled). */
+    public Bitmap loadEphemeralBitmap(String path, String contentUri, String url, int maxSide) {
+        try {
+            byte[] data = (url != null && !url.isEmpty()) ? download(url) : embedded(path, contentUri);
+            if (data == null || data.length == 0) return null;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+            int sample = 1;
+            int target = Math.max(128, maxSide);
+            while (Math.max(opts.outWidth, opts.outHeight) / sample > target && sample < 64) {
+                sample *= 2;
+            }
+            opts.inSampleSize = sample;
+            opts.inJustDecodeBounds = false;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+            if (bmp == null) return null;
+            if (isPlaceholder(bmp)) {
+                bmp.recycle();
+                return null;
+            }
+            return bmp;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void fetchCover(NativeCall call, String key, File file, String url, boolean asCustom) {
         byte[] bytes;
         try {
             bytes = download(url);
@@ -264,6 +468,14 @@ public class CoverArtPlugin extends NativeFeature {
                 if (downloading.remove(key, call)) {
                     try {
                         if (data != null && saveThumbnail(data, file)) {
+                            File filesDir = getContext().getFilesDir();
+                            clearMiss(filesDir, key);
+                            if (asCustom) {
+                                coverFile(filesDir, key, ".v2.jpg").delete();
+                                coverFile(filesDir, key, ".jpg").delete();
+                            } else {
+                                customFile(filesDir, key).delete();
+                            }
                             result.put("path", file.getAbsolutePath());
                         }
                     } catch (Exception ignored) {
@@ -277,13 +489,13 @@ public class CoverArtPlugin extends NativeFeature {
         }
     }
 
-    private byte[] embedded(NativeCall call) throws Exception {
-        String uri = call.getString("contentUri", "");
-        String path = call.getString("path", "");
+    private byte[] embedded(String path, String uri) throws Exception {
+        String safeUri = uri != null ? uri : "";
+        String safePath = path != null ? path : "";
         MediaMetadataRetriever reader = new MediaMetadataRetriever();
         try {
-            if (uri.startsWith("content://")) reader.setDataSource(getContext(), Uri.parse(uri));
-            else if (path.startsWith("/")) reader.setDataSource(path);
+            if (safeUri.startsWith("content://")) reader.setDataSource(getContext(), Uri.parse(safeUri));
+            else if (safePath.startsWith("/")) reader.setDataSource(safePath);
             else return null;
             return reader.getEmbeddedPicture();
         } finally {

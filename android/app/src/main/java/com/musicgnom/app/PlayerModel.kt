@@ -54,6 +54,12 @@ internal class PlayerModel(val host: MainActivity) {
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)
     var updateVisible by mutableStateOf(false)
+    var bakeRunning by mutableStateOf(false)
+    var bakeDone by mutableIntStateOf(0)
+    var bakeTotal by mutableIntStateOf(0)
+    var bakeCachedCount by mutableIntStateOf(0)
+    var bakeCachedBytes by mutableLongStateOf(0L)
+    private var bakeJob: Job? = null
     val prefs = host.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME,Context.MODE_PRIVATE)
     val bands get() = EqualizerBands.read(options.optJSONArray("eqBands"))
     var liveSpeed by mutableFloatStateOf(1f)
@@ -87,12 +93,144 @@ internal class PlayerModel(val host: MainActivity) {
         rebuild(active,order)
         receive("state")
         Service.volumeKeyControlsEnabled = options.optBoolean("volumeKeyControls",true)
+        val bakeEnabled = options.optBoolean("bakeCovers", true)
+        prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, bakeEnabled).apply()
+        if (!options.optBoolean("noCovers") && feed.isNotEmpty()) {
+            val initialSongs = (-1..1).map { feed[Math.floorMod(index + it, feed.size)] }.distinctBy { it.id }
+            val mixes = lib.mixes.take(8)
+            withContext(Dispatchers.IO) {
+                prewarmCovers(host.filesDir, initialSongs, bakeEnabled)
+                for (mix in mixes) {
+                    if (mix.art.isNotBlank()) mixThumbnail(mix.art)
+                }
+            }
+        }
         ready = true
+        refreshCoverCacheStats()
+        if (bakeEnabled && !options.optBoolean("noCovers")) startBackgroundCoverBaking()
         syncWidgetTheme()
         if (options.optBoolean("autoImportMp3")) watch(true)
         checkUpdate(false)
         cloud.account()
         supabase.onStartup()
+    }
+
+    fun refreshCoverCacheStats() {
+        val dir = host.filesDir
+        scope.launch {
+            val stats = withContext(Dispatchers.IO) { CoverArtPlugin.cacheStats(dir) }
+            bakeCachedCount = stats[0].toInt()
+            bakeCachedBytes = stats[1]
+        }
+    }
+
+    fun startBackgroundCoverBaking(forceRetryMissing: Boolean = false) {
+        bakeJob?.cancel()
+        if (!ready || options.optBoolean("noCovers") || !options.optBoolean("bakeCovers", true)) {
+            bakeRunning = false
+            return
+        }
+        val online = options.optBoolean("onlineCovers")
+        val currentFeed = feed
+        val curIdx = index
+        val allSongs = lib.songs
+        if (allSongs.isEmpty()) {
+            bakeRunning = false
+            refreshCoverCacheStats()
+            return
+        }
+        val ordered = LinkedHashMap<String, Song>(allSongs.size)
+        if (currentFeed.isNotEmpty()) {
+            val n = currentFeed.size
+            ordered[currentFeed[Math.floorMod(curIdx, n)].id] = currentFeed[Math.floorMod(curIdx, n)]
+            for (step in 1 until n) {
+                val forward = currentFeed[Math.floorMod(curIdx + step, n)]
+                ordered.putIfAbsent(forward.id, forward)
+                val back = currentFeed[Math.floorMod(curIdx - step, n)]
+                ordered.putIfAbsent(back.id, back)
+            }
+        }
+        for (s in allSongs) ordered.putIfAbsent(s.id, s)
+        val queueList = ordered.values.toList()
+        val filesDir = host.filesDir
+
+        bakeJob = scope.launch {
+            try {
+                if (forceRetryMissing) {
+                    withContext(Dispatchers.IO) { CoverArtPlugin.clearAllMisses(filesDir) }
+                }
+                val pending = withContext(Dispatchers.IO) {
+                    queueList.filter { s ->
+                        CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true) == null &&
+                            !CoverArtPlugin.isKnownMiss(filesDir, s.id, online)
+                    }
+                }
+                bakeTotal = queueList.size
+                bakeDone = queueList.size - pending.size
+                if (pending.isEmpty()) {
+                    refreshCoverCacheStats()
+                    return@launch
+                }
+                bakeRunning = true
+                var processed = 0
+                for (s in pending) {
+                    if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
+                    var bakedPath = withContext(Dispatchers.IO) {
+                        host.covers.bakeFromLocal(s.id, s.title, s.path, s.uri)
+                    }
+                    var usedNetwork = false
+                    var onlineNetworkOk = false
+                    if (bakedPath.isBlank() && online) {
+                        usedNetwork = true
+                        val lookup = catalog.findImage(s.title)
+                        onlineNetworkOk = lookup.networkOk
+                        if (lookup.url.isNotBlank()) {
+                            bakedPath = withContext(Dispatchers.IO) {
+                                host.covers.bakeFromUrl(s.id, lookup.url, false)
+                            }
+                        }
+                    }
+                    if (bakedPath.isNotBlank()) {
+                        val nearCurrent = feed.isNotEmpty() && (-2..2).any {
+                            feed[Math.floorMod(index + it, feed.size)].id == s.id
+                        }
+                        if (nearCurrent) {
+                            withContext(Dispatchers.IO) { putPredecodedCover(s.id, bakedPath) }
+                        }
+                        notifyCoverUpdated(s.id)
+                        if (song?.id == s.id) Service.refreshArtwork(s.id)
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            CoverArtPlugin.markMiss(filesDir, s.id, online && onlineNetworkOk)
+                        }
+                    }
+                    bakeDone++
+                    processed++
+                    if (processed % 5 == 0) {
+                        val stats = withContext(Dispatchers.IO) { CoverArtPlugin.cacheStats(filesDir) }
+                        bakeCachedCount = stats[0].toInt()
+                        bakeCachedBytes = stats[1]
+                    }
+                    delay(if (usedNetwork) 160L else 35L)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                bakeRunning = false
+                refreshCoverCacheStats()
+            }
+        }
+    }
+
+    fun clearBakedCoversCache() = job {
+        bakeJob?.cancel()
+        bakeRunning = false
+        val filesDir = host.filesDir
+        val deleted = withContext(Dispatchers.IO) { CoverArtPlugin.clearBakedCache(filesDir) }
+        clearArtMemoryCache()
+        refreshCoverCacheStats()
+        toast(if (deleted > 0) "Кэш обложек очищен ($deleted)" else "Кэш обложек очищен")
     }
 
     fun rebuild(keep: String? = song?.id, order: List<String> = emptyList()) {
@@ -165,6 +303,40 @@ internal class PlayerModel(val host: MainActivity) {
         if (key == "volumeKeyControls") Service.volumeKeyControlsEnabled = value == true
         when(key) {
             "theme", "appearance" -> syncWidgetTheme()
+            "bakeCovers" -> {
+                val enabled = value == true
+                prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, enabled).apply()
+                if (enabled) {
+                    if (!options.optBoolean("noCovers")) {
+                        scope.launch {
+                            clearArtMemoryCache()
+                            if (feed.isNotEmpty()) {
+                                val nearby = (-1..1).map { feed[Math.floorMod(index + it, feed.size)] }.distinctBy { it.id }
+                                withContext(Dispatchers.IO) { prewarmCovers(host.filesDir, nearby, true) }
+                            }
+                            startBackgroundCoverBaking()
+                        }
+                    }
+                } else {
+                    bakeJob?.cancel()
+                    bakeRunning = false
+                    clearArtMemoryCache()
+                    refreshCoverCacheStats()
+                }
+            }
+            "onlineCovers" -> {
+                if (value == true && options.optBoolean("bakeCovers", true) && !options.optBoolean("noCovers")) {
+                    startBackgroundCoverBaking()
+                }
+            }
+            "noCovers" -> {
+                if (value == true) {
+                    bakeJob?.cancel()
+                    bakeRunning = false
+                } else if (options.optBoolean("bakeCovers", true)) {
+                    startBackgroundCoverBaking()
+                }
+            }
             "shuffle" -> rebuild()
             "repeat", "volumeKeyControls" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SYNC_QUEUE)
             "autoImportMp3" -> watch(value == true)
@@ -335,6 +507,9 @@ internal class PlayerModel(val host: MainActivity) {
             lib = lib.copy(songs = relinked + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes)
             rebuild()
             save(relinked.map { it.id })
+            if (ready && options.optBoolean("bakeCovers", true) && !options.optBoolean("noCovers")) {
+                startBackgroundCoverBaking()
+            }
             if (!scanning) toast("Добавлено треков · " + relinked.size)
         }
         added
@@ -372,6 +547,7 @@ internal class PlayerModel(val host: MainActivity) {
         options = JSONObject(nextOptions.toString())
         liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
         Service.volumeKeyControlsEnabled = options.optBoolean("volumeKeyControls", true)
+        prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, options.optBoolean("bakeCovers", true)).apply()
 
         val selectedId = payload.text("selectedPlaylistId").takeIf { id -> mixes.any { it.id == id } }.orEmpty()
         lib = lib.copy(songs = updatedSongs, mixes = mixes, selected = selectedId)
@@ -426,16 +602,22 @@ internal class PlayerModel(val host: MainActivity) {
     fun remove(track: Song) {
         if (playing) command(Service.ACTION_PAUSE_NATIVE)
         val resume = playing
+        val filesDir = host.filesDir
+        writes.execute { CoverArtPlugin.deleteTrackCovers(filesDir, track.id) }
         lib = lib.copy(songs=lib.songs-track, removed=lib.removed+track.key,
             mixes=lib.mixes.map { it.copy(keys=it.keys-track.key) })
         rebuild()
         if (feed.isNotEmpty()) play(index,resume)
         save()
+        refreshCoverCacheStats()
     }
     fun rename(track: Song, title: String) {
         if (title.isBlank()) return
         val filesDir = host.filesDir
-        writes.execute { CoverArtPlugin.trackFile(filesDir, track.id, track.title) }
+        writes.execute {
+            CoverArtPlugin.trackFile(filesDir, track.id, track.title)
+            CoverArtPlugin.clearMiss(filesDir, track.id)
+        }
         lib = lib.copy(songs=lib.songs.map { if(it.id==track.id) it.copy(title=title.trim()) else it })
         rebuild()
         save()

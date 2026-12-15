@@ -321,6 +321,13 @@ internal fun Sheets(m: PlayerModel) {
     }
 }
 
+private fun formatCoverBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "${(bytes / 1024L).coerceAtLeast(1L)} КБ"
+    bytes > 0L -> "$bytes Б"
+    else -> "0 КБ"
+}
+
 private fun formatDuration(seconds: Double): String {
     val total = seconds.roundToInt().coerceAtLeast(0)
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
@@ -1033,11 +1040,13 @@ private fun TrackActionsSheet(m: PlayerModel) {
             m.job {
                 val url = m.catalog.image(song.title)
                 if (url.isNotBlank()) {
+                    val asCustom = !m.options.optBoolean("bakeCovers", true)
                     val result = call(json("key" to song.id, "title" to song.title, "url" to url,
-                        "refresh" to true), m.host.covers::loadCover)
+                        "refresh" to true, "custom" to asCustom), m.host.covers::loadCover)
                     if (result.text("path").isNotBlank()) {
                         if (m.options.optBoolean("noCovers")) m.set("noCovers", false)
                         coverChanged(song)
+                        m.refreshCoverCacheStats()
                         m.toast("Обложка сохранена на телефоне")
                     } else m.toast("Не удалось заменить обложку")
                 } else {
@@ -1052,6 +1061,7 @@ private fun TrackActionsSheet(m: PlayerModel) {
                 m.job {
                     call(json("key" to song.id), m.host.covers::removeCover)
                     coverChanged(song)
+                    m.refreshCoverCacheStats()
                     m.toast("Обложка сброшена")
                 }
             }
@@ -1275,14 +1285,59 @@ private fun SettingsSheet(m: PlayerModel) {
     }
 
     SectionHeader("Плеер и лента")
+    val bakeCovers = options.optBoolean("bakeCovers", true)
+    val noCovers = options.optBoolean("noCovers")
+    LaunchedEffect(Unit) { m.refreshCoverCacheStats() }
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
-        SettingRow15("Винил вместо обложек", options.optBoolean("noCovers"), { m.set("noCovers", it) }, icon = Icons.Default.Star)
+        SettingRow15("Винил вместо обложек", noCovers, { m.set("noCovers", it) }, icon = Icons.Default.Star)
+        SheetDivider()
+        SettingRow15(
+            "Запекать обложки",
+            bakeCovers,
+            { m.set("bakeCovers", it) },
+            subtitle = if (bakeCovers)
+                "Обложки сохраняются на телефон один раз и открываются мгновенно при каждом запуске."
+            else
+                "Отключено — обложки не сохраняются в кэш и загружаются заново при каждом входе.",
+            icon = Icons.Default.Check,
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val cacheStatus = when {
+                m.bakeRunning -> "Запекание… ${m.bakeDone} из ${m.bakeTotal}"
+                m.bakeCachedCount > 0 -> "В кэше: ${m.bakeCachedCount} · ${formatCoverBytes(m.bakeCachedBytes)}"
+                else -> "Кэш обложек пуст"
+            }
+            Text(
+                cacheStatus,
+                color = p.textMuted,
+                fontSize = 11.5.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (bakeCovers && !noCovers && !m.bakeRunning && m.lib.songs.isNotEmpty()) {
+                GnomGhostButton(
+                    "Запечь",
+                    { m.startBackgroundCoverBaking(forceRetryMissing = true) },
+                    minHeight = 32.dp,
+                )
+            }
+            if (m.bakeCachedCount > 0 || m.bakeCachedBytes > 0L) {
+                GnomGhostButton(
+                    "Очистить",
+                    { m.clearBakedCoversCache() },
+                    minHeight = 32.dp,
+                )
+            }
+        }
         SheetDivider()
         SettingRow15(
             "Обложки из интернета",
             options.optBoolean("onlineCovers"),
             { m.set("onlineCovers", it) },
-            subtitle = "Искать в Deezer и iTunes. Сохранённые обложки доступны без интернета даже после отключения поиска.",
+            subtitle = "Искать в Deezer и iTunes. При включённом запекании найденные обложки сохраняются на телефон.",
             icon = Icons.Default.Search,
         )
         SheetDivider()
@@ -1513,7 +1568,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.17", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.18", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
