@@ -40,7 +40,9 @@ final class AudiusDownload {
         String host = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase(java.util.Locale.ROOT);
         String path = parsed.getPath() == null ? "" : parsed.getPath();
         boolean allowed = ("archive.org".equals(host) && path.startsWith("/download/"))
-            || ("ccmixter.org".equals(host) && path.startsWith("/content/"));
+            || ("ccmixter.org".equals(host) && path.startsWith("/content/"))
+            || (host.endsWith(".storage.jamendo.com") || "storage.jamendo.com".equals(host))
+            || ("upload.wikimedia.org".equals(host) && path.startsWith("/wikipedia/"));
         if (!"https".equals(parsed.getProtocol()) || !allowed) {
             throw new IOException("Недопустимый адрес файла");
         }

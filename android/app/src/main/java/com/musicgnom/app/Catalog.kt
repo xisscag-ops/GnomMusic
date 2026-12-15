@@ -1,15 +1,18 @@
 package com.musicgnom.app
 
+import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 internal class CloudControls(private val m: PlayerModel) {
@@ -21,14 +24,16 @@ internal class CloudControls(private val m: PlayerModel) {
     var confirm by mutableStateOf("")
     private var etag = ""
     var server by mutableStateOf("")
+
     suspend fun account() {
-        val info = call(action=api::account)
+        val info = call(action = api::account)
         user = info.text("user")
         server = info.text("server")
         if (user.isNotBlank()) refresh()
     }
+
     suspend fun refresh() {
-        val info = call(action=api::autoSave)
+        val info = call(action = api::autoSave)
         enabled = info.optBoolean("enabled")
         status = when {
             info.optBoolean("syncing") -> "Сохраняем музыку…"
@@ -37,20 +42,21 @@ internal class CloudControls(private val m: PlayerModel) {
             else -> "Автосохранение выключено"
         }
     }
+
     fun run(action: String) = m.job {
-        if (action == "cancel") { call(action=api::cancel); return@job }
+        if (action == "cancel") { call(action = api::cancel); return@job }
         if (busy) return@job
         busy = true
         m.progress = "Подключаемся…"
         try {
             when (action) {
-                "connect" -> { call(json("server" to server),api::connect); account() }
-                "signup" -> call(action=api::signup)
-                "logout" -> { call(action=api::logout); user=""; server=""; status="" }
-                "auto" -> { call(json("enabled" to !enabled),api::autoSave); refresh() }
-                "backup","restore" -> {
-                    val info = call(action=api::inspect)
-                    if(action=="restore" && !info.optBoolean("exists")) error("Копии ещё нет")
+                "connect" -> { call(json("server" to server), api::connect); account() }
+                "signup" -> call(action = api::signup)
+                "logout" -> { call(action = api::logout); user = ""; server = ""; status = "" }
+                "auto" -> { call(json("enabled" to !enabled), api::autoSave); refresh() }
+                "backup", "restore" -> {
+                    val info = call(action = api::inspect)
+                    if (action == "restore" && !info.optBoolean("exists")) error("Копии ещё нет")
                     etag = info.text("etag")
                     status = "Треков в облаке · " + info.optInt("count")
                     confirm = action
@@ -59,18 +65,21 @@ internal class CloudControls(private val m: PlayerModel) {
                     val choice = confirm
                     confirm = ""
                     val current = m.lib
-                    if (choice=="restore") {
-                        val result = call(json("etag" to etag),api::restore)
+                    if (choice == "restore") {
+                        val result = call(json("etag" to etag), api::restore)
                         if (current !== m.lib) error("Медиатека изменилась. Повторите восстановление.")
                         m.restore(result.getString("json"))
-                    } else if (choice=="backup") {
-                        val raw = withContext(Dispatchers.IO) { current.copy(options=m.options.toString()).export() }
-                        val result = call(json("etag" to etag,"json" to raw),api::backup)
+                    } else if (choice == "backup") {
+                        val raw = withContext(Dispatchers.IO) { current.copy(options = m.options.toString()).export() }
+                        val result = call(json("etag" to etag, "json" to raw), api::backup)
                         status = "Сохранено треков · " + result.optInt("count")
                     }
                 }
             }
-        } finally { busy = false; m.progress = "" }
+        } finally {
+            busy = false
+            m.progress = ""
+        }
     }
 }
 
@@ -78,25 +87,76 @@ internal data class Remote(
     val id: String,
     val title: String,
     val format: String,
-    val source: String = "audius",
+    val source: String,
     val previewUrl: String = "",
+    val downloadUrl: String = "",
+    val coverUrl: String = "",
+    val durationSec: Int = 0,
     val downloadable: Boolean = true,
+    val score: Int = 0,
 )
+
+internal enum class SearchFilter(val label: String) {
+    ALL("Все"),
+    DOWNLOADABLE("Скачать"),
+    REMIX("Ремиксы"),
+    PREVIEW("Превью"),
+}
+
 internal class Catalog(private val model: PlayerModel) {
-    private val http = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
+    private val http = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
     private val userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+    private val thumbCache = LruCache<String, ImageBitmap>(40)
+
     var songs by mutableStateOf(emptyList<Remote>())
     var query by mutableStateOf("")
-    var link by mutableStateOf("")
+    var filter by mutableStateOf(SearchFilter.ALL)
     var busy by mutableStateOf(false)
+    var downloadingId by mutableStateOf("")
     var info by mutableStateOf("")
-    var target by mutableStateOf("")
-    var pendingTitle by mutableStateOf("")
     var previewId by mutableStateOf("")
     var previewLoading by mutableStateOf(false)
+    var history by mutableStateOf(loadHistory())
+
     private var task: Job? = null
     private var previewJob: Job? = null
     private var previewPlayer: MediaPlayer? = null
+
+    private fun loadHistory(): List<String> = runCatching {
+        val raw = model.prefs.getString("online_search_history", "[]") ?: "[]"
+        JSONArray(raw).strings().filter { it.isNotBlank() }.take(6)
+    }.getOrDefault(emptyList())
+
+    private fun saveHistory(term: String) {
+        val clean = term.trim()
+        if (clean.length < 2) return
+        val next = (listOf(clean) + history.filterNot { it.equals(clean, ignoreCase = true) }).take(6)
+        history = next
+        model.prefs.edit().putString("online_search_history", JSONArray(next).toString()).apply()
+    }
+
+    fun removeHistory(term: String) {
+        val next = history.filterNot { it == term }
+        history = next
+        model.prefs.edit().putString("online_search_history", JSONArray(next).toString()).apply()
+    }
+
+    suspend fun loadThumb(url: String): ImageBitmap? {
+        if (url.isBlank()) return null
+        thumbCache.get(url)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(url).header("User-Agent", userAgent).build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val bytes = resp.body?.bytes() ?: return@use null
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()?.also {
+                        thumbCache.put(url, it)
+                    }
+                }
+            }.getOrNull()
+        }
+    }
 
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         val req = Request.Builder()
@@ -104,19 +164,9 @@ internal class Catalog(private val model: PlayerModel) {
             .header("User-Agent", userAgent)
             .header("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
             .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7")
-        if (url.contains("api.music.yandex.net")) {
-            req.header("Referer", "https://music.yandex.ru/")
-        }
-        http.newCall(req.build()).execute().use {
-            if (!it.isSuccessful) {
-                val msg = when (it.code) {
-                    401, 403 -> "Сервис ограничил доступ (HTTP ${it.code}). Проверьте публичность ссылки или вставьте список текстом."
-                    429 -> "Слишком много запросов. Повторите позже."
-                    451 -> "Сервис недоступен в этом регионе."
-                    else -> "Сервис недоступен · HTTP ${it.code}"
-                }
-                error(msg)
-            }
+            .build()
+        http.newCall(req).execute().use {
+            if (!it.isSuccessful) error("HTTP ${it.code}")
             it.body!!.string()
         }
     }
@@ -126,56 +176,158 @@ internal class Catalog(private val model: PlayerModel) {
         if (term.length < 3) return ""
         val q = Uri.encode(term)
         val words = term.split(" ").toSet()
-        for (deezer in listOf(true,false)) {
+        for (deezer in listOf(true, false)) {
             val url = if (deezer) "https://api.deezer.com/search?q=$q&limit=8"
-                else "https://itunes.apple.com/search?term=$q&entity=song&limit=8"
-            val results = runCatching { JSONObject(get(url)).list(if(deezer) "data" else "results").rows() }.getOrNull() ?: continue
+            else "https://itunes.apple.com/search?term=$q&country=RU&entity=song&limit=8"
+            val results = runCatching { JSONObject(get(url)).list(if (deezer) "data" else "results").rows() }.getOrNull() ?: continue
             val match = results.firstOrNull {
-                val name = if (deezer) it.optJSONObject("artist")?.text("name").orEmpty()+" "+it.text("title")
-                    else it.text("artistName")+" "+it.text("trackName")
-                Engine.normalize(name).split(" ").toSet().intersect(words).size >= words.size*.8
+                val name = if (deezer) it.optJSONObject("artist")?.text("name").orEmpty() + " " + it.text("title")
+                else it.text("artistName") + " " + it.text("trackName")
+                Engine.normalize(name).split(" ").toSet().intersect(words).size >= words.size * 0.8
             } ?: continue
-            val art = if(deezer) match.optJSONObject("album")?.text("cover_big").orEmpty()
-                else match.text("artworkUrl100").replace("100x100","600x600")
+            val art = if (deezer) match.optJSONObject("album")?.text("cover_big").orEmpty()
+            else match.text("artworkUrl100").replace("100x100", "600x600")
             if (art.isNotEmpty()) return art
         }
         return ""
     }
 
-    private fun translitRu(text: String): String {
-        val map = mapOf(
-            'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "e",
-            'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
-            'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
-            'ф' to "f", 'х' to "h", 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
-            'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya",
-        )
-        return buildString {
-            for (ch in text.lowercase()) append(map[ch] ?: ch)
+    /** Generates Russian-to-Latin variants matching how Russian listeners actually spell tracks online. */
+    private fun translitVariants(text: String): List<String> {
+        val lower = text.lowercase().trim()
+        val hasCyrillic = lower.any { it in 'а'..'я' || it == 'ё' }
+        if (!hasCyrillic) return listOf(lower)
+
+        fun mapBase(s: String, iyEnd: String, kh: String): String {
+            var tmp = s.replace("ый", iyEnd).replace("ий", iyEnd).replace("ой", "oy").replace("ай", "ay").replace("ей", "ey")
+            val table = mapOf(
+                'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "e",
+                'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
+                'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
+                'ф' to "f", 'х' to kh, 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
+                'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya",
+            )
+            return buildString {
+                for (ch in tmp) append(table[ch] ?: ch)
+            }
         }
+        return listOf(
+            lower,
+            mapBase(lower, "iy", "h"),
+            mapBase(lower, "y", "h"),
+            mapBase(lower, "yy", "kh"),
+        ).map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
+    private fun tokenize(text: String): Set<String> =
+        Engine.normalize(text).split(' ').filter { it.length >= 2 && it !in setOf("feat", "ft", "prod", "official", "audio", "the") }.toSet()
+
+    private fun relevanceScore(rawQuery: String, variants: List<String>, track: Remote, wantRemix: Boolean): Int {
+        val normTitle = Engine.normalize(track.title)
+        if (normTitle.isBlank()) return -1
+        val titleVariants = translitVariants(normTitle).map { Engine.normalize(it) }.distinct()
+        val normVariants = variants.map { Engine.normalize(it) }.filter { it.isNotBlank() }.distinct()
+
+        // Drop obvious audiobooks / podcasts / multi-hour recordings (> 20 min)
+        if (track.durationSec > 1200) return -1
+
+        var bestMatch = 0
+        for (qv in normVariants) {
+            val qWords = tokenize(qv)
+            if (qWords.isEmpty()) continue
+            for (tv in titleVariants) {
+                var s = 0
+                if (tv == qv) s = 140
+                else if (tv.contains(qv)) s = 105
+                else {
+                    val tWords = tokenize(tv)
+                    val exactHits = qWords.count { qw -> tWords.any { tw -> tw == qw || (qw.length >= 4 && tw.startsWith(qw)) } }
+                    val ratio = exactHits.toFloat() / qWords.size
+                    if (exactHits == qWords.size) s = 88
+                    else if (ratio >= 0.5f) s = (ratio * 72f).toInt()
+                    else if (qWords.size == 1 && tv.contains(qWords.first())) s = 55
+                }
+                if (s > bestMatch) bestMatch = s
+            }
+        }
+
+        // Reject unrelated junk from open catalogs
+        if (bestMatch < 42) return -1
+
+        var score = bestMatch
+        val lowerTitle = track.title.lowercase()
+        val isRemix = listOf("remix", "ремикс", "slowed", "sped up", "speed up", "phonk", "фонк", "edit", "mashup", "cover", "кавер", "bass", "nightcore", "bootleg")
+            .any { it in lowerTitle }
+        if (wantRemix && isRemix) score += 28
+        if (track.downloadable) score += 18
+        if (track.source == "audius") score += 6
+        if (track.coverUrl.isNotBlank()) score += 4
+        return score
     }
 
     private suspend fun findAudius(term: String): List<Remote> {
-        val raw = get("https://api.audius.co/v1/tracks/search?limit=40&is_downloadable=true&app_name=GnomMusic&query=" + Uri.encode(term.replace(" - ", " ")))
+        val raw = get("https://api.audius.co/v1/tracks/search?limit=35&is_downloadable=true&app_name=GnomMusic&query=" + Uri.encode(term))
+        if (!raw.trim().startsWith("{")) return emptyList()
         return JSONObject(raw).list("data").rows().mapNotNull { item ->
             val format = item.text("orig_filename").substringAfterLast('.').lowercase()
             val artist = item.optJSONObject("user")?.text("name").orEmpty()
             val title = item.text("title")
             val id = item.text("id")
+            val cover = item.optJSONObject("artwork")?.text("150x150").orEmpty()
+            val dur = item.optInt("duration", 0)
             if (!item.optBoolean("is_downloadable") || item.optBoolean("is_download_gated") || item.optBoolean("is_unlisted")
                 || !item.isNull("download_conditions") || item.optJSONObject("download")?.text("url").isNullOrEmpty()
                 || format !in listOf("mp3", "wav", "flac", "m4a", "aac", "ogg")) null
-            else Remote(id, if (title.startsWith("$artist - ", true)) title else "$artist - $title", format, "audius", "https://api.audius.co/v1/tracks/$id/stream", true)
+            else Remote(
+                id = id,
+                title = if (title.startsWith("$artist - ", true)) title else "$artist - $title",
+                format = format,
+                source = "audius",
+                previewUrl = "https://api.audius.co/v1/tracks/$id/stream",
+                coverUrl = cover,
+                durationSec = dur,
+                downloadable = true,
+            )
         }
     }
 
-    private suspend fun queryArchive(term: String, rows: Int = 25): List<Remote> {
+    private suspend fun findOpenverse(term: String): List<Remote> {
+        val raw = get("https://api.openverse.org/v1/audio/?q=" + Uri.encode(term) + "&source=jamendo&page_size=25")
+        if (!raw.trim().startsWith("{")) return emptyList()
+        return JSONObject(raw).list("results").rows().mapNotNull { item ->
+            val id = "ov_" + item.text("id").take(24)
+            val title = item.text("title")
+            val creator = item.text("creator")
+            val url = item.text("url")
+            val thumb = item.text("thumbnail")
+            val dur = (item.optLong("duration", 0L) / 1000L).toInt()
+            if (title.isBlank() || !url.startsWith("https://")) null
+            else Remote(
+                id = id,
+                title = if (creator.isBlank() || title.startsWith("$creator - ", true)) title else "$creator - $title",
+                format = "mp3",
+                source = "jamendo",
+                previewUrl = url,
+                downloadUrl = url,
+                coverUrl = thumb,
+                durationSec = dur,
+                downloadable = true,
+            )
+        }
+    }
+
+    private suspend fun queryArchivePhraseAndWords(variants: List<String>, rows: Int = 25): List<Remote> {
         val reserved = setOf("and", "or", "not", "to")
-        val clean = term.replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ").trim()
-        val words = clean.split(Regex("\\s+")).filter { it.length >= 2 && it.lowercase() !in reserved }.take(6)
-        if (words.isEmpty()) return emptyList()
-        val clause = words.joinToString(" AND ") { w -> "(title:($w) OR creator:($w) OR subject:($w))" }
-        val q = "mediatype:audio AND ($clause)"
+        val cleaned = variants.map { it.replace(Regex("[^\\p{L}\\p{N}\\s]+"), " ").trim() }.filter { it.length >= 2 }.distinct()
+        if (cleaned.isEmpty()) return emptyList()
+
+        val phraseClauses = cleaned.map { "\"$it\"" }
+        val wordClauses = cleaned.take(2).mapNotNull { v ->
+            val ws = v.split(Regex("\\s+")).filter { it.length >= 2 && it.lowercase() !in reserved }.take(5)
+            if (ws.isEmpty()) null else "(" + ws.joinToString(" AND ") { w -> "(title:($w) OR creator:($w))" } + ")"
+        }
+        val queryBody = (phraseClauses + wordClauses).distinct().joinToString(" OR ")
+        val q = "mediatype:audio AND NOT collection:(librivoxaudio OR podcasts OR radio) AND ($queryBody)"
         val url = "https://archive.org/advancedsearch.php?q=" + Uri.encode(q) + "&fl[]=identifier,title,creator&sort[]=downloads+desc&rows=$rows&output=json"
         val raw = get(url)
         if (!raw.trim().startsWith("{")) return emptyList()
@@ -189,40 +341,20 @@ internal class Catalog(private val model: PlayerModel) {
                 else -> ""
             }
             if (id.isBlank() || title.isBlank()) null
-            else {
-                val label = if (creator.isBlank() || title.startsWith("$creator - ", true)) title else "$creator - $title"
-                Remote(id, label, "mp3", "archive", "", true)
-            }
-        }
-    }
-
-    private suspend fun findArchive(term: String): List<Remote> {
-        val primary = runCatching { queryArchive(term, 25) }.getOrDefault(emptyList())
-        val latin = translitRu(term)
-        val extra = if (latin != term.lowercase() && primary.size < 12) {
-            runCatching { queryArchive(latin, 25) }.getOrDefault(emptyList())
-        } else emptyList()
-        return (primary + extra).distinctBy { it.id }
-    }
-
-    private suspend fun findDeezerPreviews(term: String): List<Remote> {
-        val raw = get("https://api.deezer.com/search?q=" + Uri.encode(term.replace(" - ", " ")) + "&limit=20")
-        return JSONObject(raw).list("data").rows().mapNotNull { item ->
-            val preview = item.text("preview")
-            val artist = item.optJSONObject("artist")?.text("name").orEmpty()
-            val title = item.text("title")
-            val id = "dz_" + item.text("id")
-            if (preview.isBlank() || title.isBlank()) null
-            else Remote(id, if (artist.isBlank()) title else "$artist - $title", "превью 30с", "deezer", preview, false)
+            else Remote(
+                id = id,
+                title = if (creator.isBlank() || title.startsWith("$creator - ", true)) title else "$creator - $title",
+                format = "mp3",
+                source = "archive",
+                coverUrl = "https://archive.org/services/img/$id",
+                downloadable = true,
+            )
         }
     }
 
     private suspend fun findCcMixter(term: String): List<Remote> {
-        val q = term.replace(" - ", " ").trim()
-        val latin = translitRu(q)
-        val searchTerm = if (latin.isNotBlank()) latin else q
-        if (searchTerm.length < 2) return emptyList()
-        val raw = get("https://ccmixter.org/api/query?f=json&limit=20&search=" + Uri.encode(searchTerm))
+        if (term.length < 2) return emptyList()
+        val raw = get("https://ccmixter.org/api/query?f=json&limit=20&search=" + Uri.encode(term))
         if (!raw.trim().startsWith("[")) return emptyList()
         return JSONArray(raw).rows().mapNotNull { item ->
             val id = "ccm_" + item.text("upload_id")
@@ -239,26 +371,70 @@ internal class Catalog(private val model: PlayerModel) {
             val url = mp3?.text("download_url").orEmpty()
             val ext = url.substringAfterLast('.', "mp3").lowercase()
             if (name.isBlank() || url.isBlank()) null
-            else Remote(id, if (artist.isBlank()) name else "$artist - $name", ext, "ccmixter", url, true)
+            else Remote(
+                id = id,
+                title = if (artist.isBlank()) name else "$artist - $name",
+                format = ext,
+                source = "ccmixter",
+                previewUrl = url,
+                downloadUrl = url,
+                downloadable = true,
+            )
         }
     }
 
-    private suspend fun findDownloadable(term: String): Pair<List<Remote>, String> = coroutineScope {
-        val audiusDeferred = async { runCatching { findAudius(term) }.getOrNull().orEmpty() }
-        val archiveDeferred = async { runCatching { findArchive(term) }.getOrDefault(emptyList()) }
-        val ccmDeferred = async { runCatching { findCcMixter(term) }.getOrDefault(emptyList()) }
+    private suspend fun findDeezer(term: String): List<Remote> {
+        val raw = get("https://api.deezer.com/search?q=" + Uri.encode(term) + "&limit=25")
+        if (!raw.trim().startsWith("{")) return emptyList()
+        return JSONObject(raw).list("data").rows().mapNotNull { item ->
+            val preview = item.text("preview")
+            val artist = item.optJSONObject("artist")?.text("name").orEmpty()
+            val title = item.text("title")
+            val cover = item.optJSONObject("album")?.text("cover_medium").orEmpty()
+            val dur = item.optInt("duration", 0)
+            val id = "dz_" + item.text("id")
+            if (preview.isBlank() || title.isBlank()) null
+            else Remote(
+                id = id,
+                title = if (artist.isBlank()) title else "$artist - $title",
+                format = "30с",
+                source = "deezer",
+                previewUrl = preview,
+                coverUrl = cover,
+                durationSec = dur,
+                downloadable = false,
+            )
+        }
+    }
 
-        val audius = audiusDeferred.await()
-        val archive = archiveDeferred.await()
-        val ccm = ccmDeferred.await()
+    private suspend fun findItunesRu(term: String): List<Remote> {
+        val raw = get("https://itunes.apple.com/search?term=" + Uri.encode(term) + "&country=RU&entity=song&limit=15")
+        if (!raw.trim().startsWith("{")) return emptyList()
+        return JSONObject(raw).list("results").rows().mapNotNull { item ->
+            val preview = item.text("previewUrl")
+            val artist = item.text("artistName")
+            val title = item.text("trackName")
+            val cover = item.text("artworkUrl100")
+            val dur = (item.optLong("trackTimeMillis", 0L) / 1000L).toInt()
+            val id = "it_" + item.text("trackId")
+            if (preview.isBlank() || title.isBlank()) null
+            else Remote(
+                id = id,
+                title = if (artist.isBlank()) title else "$artist - $title",
+                format = "30с",
+                source = "itunes",
+                previewUrl = preview,
+                coverUrl = cover,
+                durationSec = dur,
+                downloadable = false,
+            )
+        }
+    }
 
-        val combined = (audius + ccm + archive).distinctBy { it.id }
-        val sources = buildList {
-            if (audius.isNotEmpty()) add("Audius")
-            if (ccm.isNotEmpty()) add("ccMixter")
-            if (archive.isNotEmpty()) add("Archive.org")
-        }.ifEmpty { listOf("Открытые каталоги") }.joinToString(" + ")
-        combined to sources
+    fun isAlreadyInLibrary(track: Remote): Boolean {
+        val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
+        val norm = Engine.normalize(track.title)
+        return model.lib.songs.any { it.path.contains("-$safeId.") || Engine.normalize(it.title) == norm }
     }
 
     fun stopPreview() {
@@ -313,47 +489,126 @@ internal class Catalog(private val model: PlayerModel) {
                 mp.start()
             } catch (e: Exception) {
                 stopPreview()
-                model.toast(e.message ?: "Не удалось воспроизвести превью")
+                model.toast("Не удалось воспроизвести превью")
             }
         }
     }
 
-    fun run(block: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        info = ""
-        task = model.job {
-            try { block() } finally { busy = false; model.progress = "" }
+    fun search(overrideQuery: String? = null, remixBoost: Boolean = false) {
+        val rawInput = (overrideQuery ?: query).trim()
+        if (rawInput.isEmpty()) return
+        if (overrideQuery != null) query = rawInput
+        saveHistory(rawInput)
+
+        val effectiveQuery = if (remixBoost && !rawInput.lowercase().contains("remix") && !rawInput.lowercase().contains("ремикс")) {
+            "$rawInput remix"
+        } else {
+            rawInput
         }
-    }
-    fun search() {
-        val term = query.trim()
-        if (term.isEmpty()) return
+
         if (busy) {
             task?.cancel()
             busy = false
         }
-        run {
-            stopPreview()
-            val (full, source) = findDownloadable(term)
-            val previews = if (full.size < 12) runCatching { findDeezerPreviews(term) }.getOrDefault(emptyList()) else emptyList()
-            songs = full + previews
-            info = if (songs.isEmpty()) {
-                "Ничего не найдено по запросу «$term»"
-            } else if (previews.isNotEmpty()) {
-                "$source · к скачиванию: ${full.size} · превью Deezer: ${previews.size}"
-            } else {
-                "$source · открыто для скачивания · ${full.size}"
+        busy = true
+        info = "Ищу по каталогам…"
+        task = model.job {
+            try {
+                stopPreview()
+                val variants = translitVariants(effectiveQuery)
+                val latinPrimary = variants.getOrElse(1) { variants.first() }
+                val wantRemix = remixBoost || filter == SearchFilter.REMIX ||
+                    listOf("remix", "ремикс", "slowed", "phonk", "фонк", "edit", "cover").any { it in effectiveQuery.lowercase() }
+
+                val allFound = coroutineScope {
+                    val deezerDef = async { runCatching { findDeezer(effectiveQuery) }.getOrDefault(emptyList()) }
+                    val itunesDef = async { runCatching { findItunesRu(effectiveQuery) }.getOrDefault(emptyList()) }
+                    val audiusDef = async { runCatching { findAudius(effectiveQuery) }.getOrDefault(emptyList()) }
+                    val openverseDef = async { runCatching { findOpenverse(latinPrimary) }.getOrDefault(emptyList()) }
+                    val openverseRuDef = async {
+                        if (latinPrimary != effectiveQuery.lowercase()) runCatching { findOpenverse(effectiveQuery) }.getOrDefault(emptyList())
+                        else emptyList()
+                    }
+                    val ccmDef = async { runCatching { findCcMixter(latinPrimary) }.getOrDefault(emptyList()) }
+                    val archiveDef = async { runCatching { queryArchivePhraseAndWords(variants, 30) }.getOrDefault(emptyList()) }
+
+                    val deezer = deezerDef.await()
+                    val itunes = itunesDef.await()
+                    val audius = audiusDef.await()
+                    val openverse = openverseDef.await() + openverseRuDef.await()
+                    val ccm = ccmDef.await()
+                    val archive = archiveDef.await()
+
+                    // Query expansion: if Deezer discovered an exact artist for a song-only query, also check open catalogs for "artist + query"
+                    val expanded = mutableListOf<Remote>()
+                    val topDeezer = deezer.firstOrNull()
+                    if (topDeezer != null && audius.size + openverse.size + archive.size < 6) {
+                        val expandedTerm = topDeezer.title
+                        if (!expandedTerm.equals(effectiveQuery, ignoreCase = true)) {
+                            val expVariants = translitVariants(expandedTerm)
+                            val expArchive = runCatching { queryArchivePhraseAndWords(expVariants, 15) }.getOrDefault(emptyList())
+                            val expOv = runCatching { findOpenverse(expVariants.getOrElse(1) { expVariants.first() }) }.getOrDefault(emptyList())
+                            expanded.addAll(expArchive)
+                            expanded.addAll(expOv)
+                        }
+                    }
+
+                    (audius + openverse + archive + expanded + ccm + deezer + itunes)
+                }
+
+                // Score, filter out irrelevant noise, and deduplicate
+                val scored = allFound
+                    .distinctBy { it.id }
+                    .mapNotNull { item ->
+                        val s = relevanceScore(effectiveQuery, variants, item, wantRemix)
+                        if (s < 0) null else item.copy(score = s)
+                    }
+                    .sortedWith(compareByDescending<Remote> { it.score }.thenByDescending { it.downloadable })
+
+                // Deduplicate identical titles per downloadability tier
+                val seen = HashSet<String>()
+                val deduped = scored.filter { item ->
+                    val k = Engine.normalize(item.title) + "|" + item.downloadable
+                    seen.add(k)
+                }
+
+                songs = deduped
+                val dlCount = deduped.count { it.downloadable }
+                val prevCount = deduped.count { !it.downloadable }
+                info = when {
+                    deduped.isEmpty() -> "По запросу «$rawInput» ничего не найдено"
+                    dlCount > 0 && prevCount > 0 -> "Найдено: ${deduped.size} · к скачиванию: $dlCount · превью: $prevCount"
+                    dlCount > 0 -> "К скачиванию: $dlCount"
+                    else -> "Превью: $prevCount (полные версии отсутствуют в открытых каталогах)"
+                }
+            } finally {
+                busy = false
+                model.progress = ""
             }
         }
     }
+
+    fun filteredSongs(): List<Remote> = when (filter) {
+        SearchFilter.ALL -> songs
+        SearchFilter.DOWNLOADABLE -> songs.filter { it.downloadable }
+        SearchFilter.REMIX -> songs.filter {
+            val l = it.title.lowercase()
+            listOf("remix", "ремикс", "slowed", "sped", "speed", "phonk", "фонк", "edit", "mashup", "cover", "кавер", "bass", "nightcore", "bootleg")
+                .any { k -> k in l } || it.source == "ccmixter"
+        }.ifEmpty { songs }
+        SearchFilter.PREVIEW -> songs.filter { !it.downloadable }
+    }
+
     fun cancel() {
         stopPreview()
         task?.cancel()
+        downloadingId = ""
         model.job { call(action = model.host.downloads::cancel) }
     }
+
     private suspend fun resolveArchiveUrl(id: String): String {
         val raw = get("https://archive.org/metadata/" + Uri.encode(id) + "/files")
+        if (!raw.trim().startsWith("{")) error("Не удалось получить список файлов")
         val files = JSONObject(raw).list("result").rows()
         val preferred = listOf(".mp3", ".m4a", ".ogg", ".flac", ".wav")
         val match = preferred.firstNotNullOfOrNull { ext ->
@@ -366,188 +621,39 @@ internal class Catalog(private val model: PlayerModel) {
         val encodedPath = name.split('/').joinToString("/") { Uri.encode(it) }
         return "https://archive.org/download/${Uri.encode(id)}/$encodedPath"
     }
-    private suspend fun download(track: Remote): Song {
-        stopPreview()
-        val prefix = if (track.source == "audius") "/audius-" else "/archive-"
-        val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
-        model.lib.songs.firstOrNull { it.path.contains("$prefix$safeId.") }?.let { return it }
-        val args = json("id" to track.id)
-        if (track.source == "archive") {
-            args.put("url", resolveArchiveUrl(track.id))
-        } else if (track.source == "ccmixter") {
-            args.put("url", track.previewUrl)
-        }
-        val row = call(args, model.host.downloads::download).put("title", track.title)
-        val fresh = model.importTracks(json("tracks" to JSONArray().put(row)))
-        return fresh.firstOrNull() ?: model.lib.songs.firstOrNull { it.path == row.text("path") }
-            ?: error("Трек не добавился в медиатеку")
-    }
 
-    private fun attach(song: Song, requested: String) {
-        val list = model.lib.mixes.find { it.id == target } ?: return
-        val entries = JSONArray(list.online)
-        entries.rows().find { it.text("title") == requested }?.put("trackId", song.id)
-        val keys = model.lib.songs.associate { it.id to it.key }
-        val ordered = entries.rows().mapNotNull { keys[it.text("trackId")] }
-        model.editMix(list.copy(keys = (ordered + list.keys + song.key).distinct(), online = entries.toString()))
-    }
-    fun save(track: Remote) = run {
+    fun save(track: Remote) {
         if (!track.downloadable) {
-            info = "Для этого трека доступно только превью"
-            return@run
+            model.toast("Для этого трека доступно только 30с превью")
+            return
         }
-        val song = download(track)
-        if (target.isNotBlank()) {
-            attach(song, pendingTitle)
-            model.sheet = "mix"
-        }
-        info = "В медиатеке · " + song.title
-    }
-    fun batch(mix: Mix) = run {
-        target = mix.id
-        val missing = JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() }
-        var matched = 0
-        missing.forEachIndexed { index, row ->
-            val title = row.text("title")
-            info = "Поиск ${index + 1} из ${missing.size} · найдено $matched"
-            val (results, _) = findDownloadable(title)
-            val normTarget = Engine.normalize(title)
-            val translitTarget = Engine.normalize(translitRu(title))
-            val targetWords = normTarget.split(' ').filter { it.length >= 2 }.toSet()
-            val translitWords = translitTarget.split(' ').filter { it.length >= 2 }.toSet()
-            val best = results.firstOrNull { cand ->
-                val n = Engine.normalize(cand.title)
-                if (n == normTarget || n == translitTarget) true
-                else {
-                    val cw = n.split(' ').filter { it.length >= 2 }.toSet()
-                    (targetWords.isNotEmpty() && cw.intersect(targetWords).size >= (targetWords.size * 0.75).toInt().coerceAtLeast(1)) ||
-                        (translitWords.isNotEmpty() && cw.intersect(translitWords).size >= (translitWords.size * 0.75).toInt().coerceAtLeast(1))
+        if (downloadingId.isNotBlank()) return
+        downloadingId = track.id
+        model.job {
+            try {
+                stopPreview()
+                val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
+                val existing = model.lib.songs.firstOrNull { it.path.contains("-$safeId.") }
+                if (existing != null) {
+                    model.toast("Уже в медиатеке · ${existing.title}")
+                    return@job
                 }
-            }
-            if (best != null) {
-                runCatching {
-                    attach(download(best), title)
-                    matched++
+                val args = json("id" to track.id)
+                when {
+                    track.downloadUrl.isNotBlank() -> args.put("url", track.downloadUrl)
+                    track.source == "archive" -> args.put("url", resolveArchiveUrl(track.id))
                 }
-            }
-            delay(400)
-        }
-        info = "Поиск завершён · скачано $matched из ${missing.size}"
-    }
-    private fun localMatch(title: String, candidate: Song?): Boolean {
-        if (candidate == null) return false
-        val a = Engine.normalize(title)
-        val b = Engine.normalize(candidate.title)
-        if (a == b) return true
-        val ta = Engine.normalize(translitRu(title))
-        val tb = Engine.normalize(translitRu(candidate.title))
-        if (ta == tb) return true
-        val wa = ta.split(' ').filter { it.length >= 2 && it !in listOf("feat", "ft", "prod") }.toSet()
-        val wb = tb.split(' ').filter { it.length >= 2 && it !in listOf("feat", "ft", "prod") }.toSet()
-        if (wa.isEmpty() || wb.isEmpty()) return false
-        val common = wa.intersect(wb).size
-        return common >= (minOf(wa.size, wb.size) * 0.75).toInt().coerceAtLeast(2)
-    }
-
-    fun rematchLocal(mix: Mix) {
-        if (mix.online.isBlank()) return
-        val entries = runCatching { JSONArray(mix.online) }.getOrNull() ?: return
-        val rows = entries.rows()
-        var linked = 0
-        for (row in rows) {
-            if (row.text("trackId").isNotBlank()) continue
-            val title = row.text("title")
-            val hit = model.lib.songs.firstOrNull { localMatch(title, it) }
-            if (hit != null) {
-                row.put("trackId", hit.id)
-                linked++
-            }
-        }
-        if (linked > 0) {
-            val keysById = model.lib.songs.associate { it.id to it.key }
-            val ordered = rows.mapNotNull { keysById[it.text("trackId")] }
-            model.editMix(mix.copy(keys = (ordered + mix.keys).distinct(), online = entries.toString()))
-            model.toast("Связано треков с телефона · $linked")
-        } else {
-            model.toast("Новых совпадений на телефоне не найдено")
-        }
-    }
-
-    fun importList() = run {
-        val (name, titles) = withContext(Dispatchers.IO) { parse(link.trim()) }
-        val list = titles.filter { it.isNotBlank() }.distinctBy { Engine.normalize(it) }
-        require(list.size in 1..2000) { "Нужно от 1 до 2000 песен" }
-        val matches = Engine.match(list)
-        val rows = JSONArray()
-        val keys = list.mapIndexedNotNull { i, title ->
-            val fromEngine = model.lib.songs.getOrNull(matches[i])?.takeIf { localMatch(title, it) }
-            val song = fromEngine ?: model.lib.songs.firstOrNull { localMatch(title, it) }
-            rows.put(json("title" to title, "trackId" to song?.id))
-            song?.key
-        }
-        val mix = Mix(UUID.randomUUID().toString(), name.ifBlank { "Мой импорт" }, keys, online = rows.toString())
-        model.editMix(mix)
-        model.mixId = mix.id
-        model.sheet = "mix"
-    }
-
-    private suspend fun parse(text: String): Pair<String, List<String>> {
-        val uri = Uri.parse(text)
-        val host = uri.host.orEmpty()
-        val path = uri.pathSegments.filter { it.isNotBlank() }
-        if (!text.startsWith("http")) {
-            val lines = text.lines().map { it.trim() }
-            val tagged = lines.filter { it.startsWith("#EXTINF:") }.map { it.substringAfter(',') }
-            return "" to tagged.ifEmpty {
-                lines.filterNot { it.startsWith("#") || it.contains("://") }
-                    .map { it.substringAfterLast('/').substringAfterLast('\\').replace(Regex("(?i)\\.(mp3|wav|flac|ogg|m4a)$"), "") }
-            }
-        }
-        val id = path.lastOrNull()?.takeIf { it.matches(Regex("[a-zA-Z0-9._-]+")) } ?: error("Проверьте ссылку")
-        if (host.startsWith("music.yandex.") && "playlists" in path) {
-            val pIdx = path.indexOf("playlists")
-            val route = if (pIdx >= 2 && path[pIdx - 2] == "users") {
-                "users/" + Uri.encode(path[pIdx - 1]) + "/playlists/" + id
-            } else {
-                "playlist/" + id
-            }
-            val rawYm = get("https://api.music.yandex.net/$route")
-            val result = JSONObject(rawYm).optJSONObject("result")
-                ?: error("Плейлист Яндекс Музыки недоступен или закрыт настройками приватности")
-            val playlist = result.optJSONObject("playlist") ?: result
-            val tracks = playlist.list("tracks").rows().map { it.optJSONObject("track") ?: it }
-            fun idOf(obj: JSONObject) = obj.text("id").substringBefore(':')
-            val missingIds = tracks.filter { it.text("title").isEmpty() }.map(::idOf).filter { it.matches(Regex("\\d{1,20}")) }.distinct()
-            val extra = missingIds.chunked(100).flatMap { batch ->
-                runCatching {
-                    JSONObject(get("https://api.music.yandex.net/tracks?track-ids=" + batch.joinToString(","))).list("result").rows()
-                }.getOrDefault(emptyList())
-            }.associateBy(::idOf)
-            return playlist.text("title") to tracks.mapNotNull { row ->
-                val track = if (row.text("title").isNotEmpty()) row else (extra[idOf(row)] ?: row)
-                val artists = track.list("artists").rows().joinToString(", ") { artist -> artist.text("name") }
-                track.text("title").takeIf(String::isNotEmpty)?.let { title ->
-                    listOf(artists, title).filter(String::isNotBlank).joinToString(" - ")
+                val row = call(args, model.host.downloads::download).put("title", track.title)
+                val fresh = model.importTracks(json("tracks" to JSONArray().put(row)))
+                val saved = fresh.firstOrNull() ?: model.lib.songs.firstOrNull { it.path == row.text("path") }
+                if (saved != null) {
+                    info = "Скачано в «downloads» · ${saved.title}"
+                    model.toast("Скачано: ${saved.title}")
                 }
+            } finally {
+                downloadingId = ""
+                model.progress = ""
             }
         }
-        if (host in listOf("www.deezer.com","deezer.com")) {
-            val url = "https://api.deezer.com/playlist/$id"
-            val p = JSONObject(get(url))
-            val items = p.getJSONObject("tracks").list("data").rows().toMutableList()
-            while (items.size < minOf(2000,p.optInt("nb_tracks"))) {
-                val next = JSONObject(get(url+"/tracks?limit=100&index="+items.size)).list("data").rows()
-                if (next.isEmpty()) break
-                items.addAll(next)
-            }
-            return p.text("title") to items.map { it.getJSONObject("artist").text("name")+" - "+it.text("title") }
-        }
-        if (host=="open.spotify.com") {
-            val html = get("https://open.spotify.com/embed/playlist/$id")
-            val raw = html.substringAfter("id=\"__NEXT_DATA__\"").substringAfter('>').substringBefore("</script>")
-            val p = listOf("props","pageProps","state","data","entity").fold(JSONObject(raw)) { obj,key -> obj.getJSONObject(key) }
-            return p.text("title") to p.list("trackList").rows().map { it.text("subtitle")+" - "+it.text("title") }
-        }
-        error("Вставьте ссылку на публичный плейлист или список названий")
     }
 }

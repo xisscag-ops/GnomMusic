@@ -13,6 +13,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -30,6 +32,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -173,6 +176,8 @@ private fun GnomTextInput(
     modifier: Modifier = Modifier,
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 4,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -195,6 +200,11 @@ private fun GnomTextInput(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 maxLines = maxLines,
+                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onImeAction?.invoke() },
+                    onDone = { onImeAction?.invoke() },
+                ),
                 textStyle = TextStyle(color = p.textLight, fontSize = 14.5.sp, lineHeight = 20.sp),
                 cursorBrush = SolidColor(p.accent),
                 modifier = Modifier.fillMaxWidth(),
@@ -208,7 +218,7 @@ private fun GnomTextInput(
 internal fun Sheets(m: PlayerModel) {
     val p = LocalPalette.current
     val page = m.sheet
-    val isTopAligned = page == "search" || page == "net" || page == "import"
+    val isTopAligned = page == "search" || page == "net"
     val isMusicDialog = page == "settings" || page == "add"
 
     Dialog(
@@ -240,7 +250,7 @@ internal fun Sheets(m: PlayerModel) {
                         "eq" -> "Эквалайзер"
                         "add" -> "Новый плейлист"
                         "search" -> "Поиск треков"
-                        "net", "import" -> "Музыка из сети"
+                        "net" -> "Поиск музыки в сети"
                         "track" -> "Действия с треком"
                         else -> "GnomMusic"
                     }
@@ -284,7 +294,7 @@ internal fun Sheets(m: PlayerModel) {
                         "search" -> SearchSheet(m)
                         "mix" -> MixSheet(m)
                         "mixEdit" -> MixEditSheet(m)
-                        "net", "import" -> InternetSheet(m, page == "import")
+                        "net" -> InternetSheet(m)
                         else -> Column(
                             Modifier
                                 .verticalScroll(rememberScrollState())
@@ -410,14 +420,15 @@ private fun ColumnScope.SearchSheet(m: PlayerModel) {
         )
 
         GnomGhostButton(
-            text = "Поиск в интернете и импорт плейлиста",
+            text = "Поиск и скачивание в интернете",
             onClick = {
                 m.catalog.query = query
-                m.catalog.target = ""
                 m.sheet = "net"
+                if (query.isNotBlank()) m.catalog.search()
             },
             modifier = Modifier.fillMaxWidth(),
             minHeight = 38.dp,
+            accentText = true,
         )
 
         Text("${visible.size} треков", color = p.textMuted, fontSize = 12.sp)
@@ -529,45 +540,6 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                     confirming = confirmDelete,
                     minHeight = 40.dp,
                 )
-            }
-        }
-
-        // Online missing tracks (if imported)
-        if (mix.online.isNotBlank()) {
-            val missing = remember(mix.online) {
-                runCatching { JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() } }.getOrDefault(emptyList())
-            }
-            if (missing.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GnomGhostButton(
-                        text = if (m.catalog.busy) "Остановить" else "Скачать · ${missing.size}",
-                        onClick = { if (m.catalog.busy) m.catalog.cancel() else m.catalog.batch(mix) },
-                        modifier = Modifier.weight(1f),
-                        accentText = true,
-                    )
-                    GnomGhostButton(
-                        text = "С телефона",
-                        onClick = { m.catalog.rematchLocal(mix) },
-                    )
-                }
-                if (m.catalog.info.isNotBlank()) {
-                    Text(m.catalog.info, color = p.accent, fontSize = 12.sp)
-                }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(missing) { row ->
-                        GnomGhostButton(
-                            text = "Найти · ${row.text("title")}",
-                            onClick = {
-                                m.catalog.target = mix.id
-                                m.catalog.pendingTitle = row.text("title")
-                                m.catalog.query = row.text("title")
-                                m.sheet = "net"
-                                m.catalog.search()
-                            },
-                            minHeight = 34.dp,
-                        )
-                    }
-                }
             }
         }
 
@@ -906,8 +878,8 @@ private fun AddSheet(m: PlayerModel) {
             m.job { m.scan(); m.sheet = "" }
         }
         SheetDivider()
-        LibraryActionRow("Импорт из интернета", "Плейлист по ссылке или трек по названию", Icons.Default.List) {
-            m.sheet = "import"
+        LibraryActionRow("Поиск музыки в сети", "Треки, ремиксы и прослушивание", Icons.Default.Search) {
+            m.sheet = "net"
         }
         if (m.song != null) {
             SheetDivider()
@@ -1301,7 +1273,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.5", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.6", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
@@ -1375,128 +1347,247 @@ private fun SettingsSheet(m: PlayerModel) {
 }
 
 @Composable
-private fun ColumnScope.InternetSheet(m: PlayerModel, initialImport: Boolean) {
+private fun ColumnScope.InternetSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val c = m.catalog
-    var importMode by remember(initialImport) { mutableStateOf(initialImport) }
 
     DisposableEffect(Unit) {
         onDispose { c.stopPreview() }
     }
 
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            m.job {
-                c.link = withContext(Dispatchers.IO) {
-                    m.host.contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
-                        val chars = CharArray(500001)
-                        val size = reader.read(chars)
-                        require(size in 1..500000)
-                        String(chars, 0, size)
-                    }
-                }
-            }
-        }
-    }
+    val visibleSongs = c.filteredSongs()
 
     Column(
         Modifier.padding(horizontal = 16.dp, vertical = 6.dp).padding(bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        GnomSegmentedTabs(
-            leftLabel = "Трек",
-            rightLabel = "Плейлист",
-            selectedRight = importMode,
-            onSelect = { importMode = it },
-        )
-
-        if (!importMode) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GnomTextInput(
-                    value = c.query,
-                    onValueChange = { c.query = it.take(180) },
-                    placeholder = "Исполнитель или трек",
-                    modifier = Modifier.weight(1f),
-                )
-                GnomPrimaryButton(
-                    text = if (c.busy) "Стоп" else "Найти",
-                    onClick = { if (c.busy) c.cancel() else c.search() },
-                    enabled = c.busy || c.query.isNotBlank(),
-                )
-            }
-            Text(
-                "Открытые треки и ремиксы (Audius, ccMixter, Archive.org) + 30с превью Deezer. Файлы сохраняются в «downloads».",
-                color = p.textMuted,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            )
-            if (c.info.isNotBlank()) {
-                Text(c.info, color = p.accent, fontSize = 12.5.sp)
-            }
-            LazyColumn(
-                Modifier.weight(1f, fill = false).heightIn(max = 360.dp),
-            ) {
-                items(c.songs, key = { it.id }) { track ->
-                    val isPreview = c.previewId == track.id
-                    SheetDivider()
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+        // Search bar with clear button + keyboard Search action
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            GnomTextInput(
+                value = c.query,
+                onValueChange = { c.query = it.take(180) },
+                placeholder = "Исполнитель, трек или ремикс…",
+                imeAction = ImeAction.Search,
+                onImeAction = { if (c.query.isNotBlank()) c.search() },
+                leading = { IconSearch15(p.textDim, Modifier.size(18.dp)) },
+                trailing = if (c.query.isNotEmpty()) {
+                    {
                         Box(
                             Modifier
-                                .size(36.dp)
-                                .then(if (isPreview) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
-                                .clickable { c.togglePreview(track) },
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .clickable {
+                                    c.query = ""
+                                    c.stopPreview()
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
+                            Text("✕", color = p.textLight, fontSize = 11.sp)
+                        }
+                    }
+                } else null,
+                modifier = Modifier.weight(1f),
+            )
+            GnomPrimaryButton(
+                text = if (c.busy) "Стоп" else "Найти",
+                onClick = { if (c.busy) c.cancel() else c.search() },
+                enabled = c.busy || c.query.isNotBlank(),
+            )
+        }
+
+        // Filter chips: Все | Скачать | Ремиксы | Превью
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SearchFilter.entries.forEach { tab ->
+                val active = c.filter == tab
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(32.dp)
+                        .then(if (active) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
+                        .clickable {
+                            c.filter = tab
+                            if (tab == SearchFilter.REMIX && c.query.isNotBlank() && !c.busy) {
+                                c.search(remixBoost = true)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        tab.label,
+                        color = if (active) p.pillDark else p.textSoft,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Recent search history + quick genre chips when no results yet
+        if (c.songs.isEmpty() && !c.busy) {
+            if (c.history.isNotEmpty()) {
+                Text("Недавние запросы", color = p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(c.history) { term ->
+                        Row(
+                            Modifier
+                                .glassLens(p, CircleShape)
+                                .clickable { c.search(term) }
+                                .padding(start = 11.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(term, color = p.textSoft, fontSize = 12.sp, maxLines = 1)
                             Text(
-                                text = when {
-                                    isPreview && c.previewLoading -> "…"
-                                    isPreview -> "■"
-                                    else -> "▶"
-                                },
-                                color = if (isPreview) p.pillDark else p.accent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
+                                "×",
+                                color = p.textDim,
+                                fontSize = 14.sp,
+                                modifier = Modifier.clickable { c.removeHistory(term) },
                             )
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = p.textLight, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${track.source.uppercase()} · ${track.format.uppercase()}", color = p.textMuted, fontSize = 11.sp)
-                        }
-                        if (track.downloadable) {
-                            GnomGhostButton("Скачать", { c.save(track) }, minHeight = 36.dp, accentText = true)
                         }
                     }
                 }
             }
-        } else {
-            GnomTextInput(
-                value = c.link,
-                onValueChange = { c.link = it },
-                placeholder = "Ссылка на плейлист или список песен\nИсполнитель — название",
-                singleLine = false,
-                maxLines = 5,
-            )
-            Text(
-                "Публичные плейлисты Яндекс Музыки, Spotify и Deezer. Можно вставить по одной песне на строку.",
-                color = p.textMuted,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GnomGhostButton("TXT / M3U", { filePicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f))
-                GnomPrimaryButton(
-                    text = if (c.busy) "Остановить" else "Разобрать список",
-                    onClick = { if (c.busy) c.cancel() else c.importList() },
-                    enabled = c.busy || c.link.isNotBlank(),
-                    modifier = Modifier.weight(1f),
-                )
+            Text("Популярные теги", color = p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(listOf("phonk", "remix", "slowed", "lo-fi", "rock", "electronic")) { tag ->
+                    Box(
+                        Modifier
+                            .glassLens(p, CircleShape)
+                            .clickable { c.search(tag) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(tag, color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
-            if (c.info.isNotBlank()) {
-                Text(c.info, color = p.accent, fontSize = 12.5.sp)
+        }
+
+        if (c.busy) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = p.accent, strokeWidth = 2.dp)
+                Text(c.info.ifBlank { "Ищу по каталогам…" }, color = p.accent, fontSize = 12.5.sp)
+            }
+        } else if (c.info.isNotBlank()) {
+            Text(c.info, color = p.accent, fontSize = 12.sp)
+        }
+
+        LazyColumn(
+            Modifier.weight(1f, fill = false).heightIn(max = 420.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(visibleSongs, key = { it.id }) { track ->
+                val isPreview = c.previewId == track.id
+                val isDownloading = c.downloadingId == track.id
+                val inLibrary = remember(m.lib.songs, track.id) { c.isAlreadyInLibrary(track) }
+                val thumb by produceState<ImageBitmap?>(null, track.coverUrl) {
+                    value = c.loadThumb(track.coverUrl)
+                }
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .sheetGroupSurface(p, 14.dp, highlighted = isPreview)
+                        .clickable { c.togglePreview(track) }
+                        .padding(horizontal = 9.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    // Cover art with ▶ / ■ preview overlay
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.well),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (thumb != null) {
+                            Image(thumb!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else {
+                            VinylDiscBadge(Modifier.size(34.dp))
+                        }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = if (isPreview) 0.56f else 0.36f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isPreview && c.previewLoading) {
+                                CircularProgressIndicator(Modifier.size(18.dp), color = p.accent, strokeWidth = 2.dp)
+                            } else {
+                                Text(
+                                    text = if (isPreview) "■" else "▶",
+                                    color = if (isPreview) p.accent else Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    // Title + metadata line
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            track.title,
+                            color = if (isPreview) p.accent else p.textLight,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (track.durationSec > 0) {
+                                Text(formatDuration(track.durationSec.toDouble()), color = p.textDim, fontSize = 11.sp)
+                            }
+                            val badge = when (track.source) {
+                                "jamendo" -> "JAMENDO · MP3"
+                                "audius" -> "AUDIUS · ${track.format.uppercase()}"
+                                "archive" -> "ARCHIVE · MP3"
+                                "ccmixter" -> "CCMIXTER · ${track.format.uppercase()}"
+                                "deezer" -> "DEEZER · 30с"
+                                "itunes" -> "ITUNES · 30с"
+                                else -> track.source.uppercase()
+                            }
+                            Text(
+                                badge,
+                                color = if (track.downloadable) p.accent else p.textMuted,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    // Download button / Already downloaded / Preview badge
+                    if (track.downloadable) {
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .then(
+                                    when {
+                                        inLibrary -> Modifier.clip(CircleShape).background(p.accent.copy(alpha = 0.22f))
+                                        isDownloading -> Modifier.glassLens(p, CircleShape)
+                                        else -> Modifier.gemSurface(p, CircleShape)
+                                    }
+                                )
+                                .clickable(enabled = !isDownloading && !inLibrary) { c.save(track) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                isDownloading -> CircularProgressIndicator(Modifier.size(18.dp), color = p.accent, strokeWidth = 2.dp)
+                                inLibrary -> Icon(Icons.Default.Check, "В медиатеке", tint = p.accent, modifier = Modifier.size(18.dp))
+                                else -> Text("↓", color = p.pillDark, fontSize = 17.sp, fontWeight = FontWeight.Black)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
