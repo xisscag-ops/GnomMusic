@@ -1,6 +1,13 @@
 package com.musicgnom.app
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
@@ -87,29 +94,104 @@ internal fun GnomPlayer(m: PlayerModel) {
                     return@Box
                 }
 
-                Row(
-                    Modifier
-                        .fillMaxSize()
-                        .safeDrawingPadding()
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
-                ) {
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            if (m.feed.isEmpty()) EmptyFeedCard(m) else Deck(m)
-                            if (m.updateVisible) UpdateRow(m)
-                        }
-                        Transport(m)
-                        Shelf(m)
-                    }
-
-                    Sidebar(m)
-                }
+                PlayerStage(m)
 
                 if (m.sheet.isNotEmpty()) Sheets(m)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerStage(m: PlayerModel) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val hasSongs = m.feed.isNotEmpty()
+    // Playlist actions always return to the shelf, including actions from the track menu.
+    LaunchedEffect(hasSongs, m.adding) {
+        if (!hasSongs || m.adding) expanded = false
+    }
+    BackHandler(enabled = expanded && m.sheet.isEmpty()) { expanded = false }
+    val progress = animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = tween(440, easing = CubicBezierEasing(.22f, .8f, .24f, 1f)),
+        label = "playerExpansion",
+    )
+    val toggle = {
+        m.adding = false
+        expanded = !expanded
+    }
+    // Keep both panels in their original positions. Only the player changes size.
+    // The shelf keeps its LazyRow state even while it isn't placed.
+    val behind = if (expanded) Modifier.clearAndSetSemantics {} else Modifier
+    Layout(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),
+        content = {
+            Box(behind.drawWithContent {
+                clipRect(top = size.height * progress.value) { this@drawWithContent.drawContent() }
+            }) { Shelf(m) }
+            Box(behind.drawWithContent {
+                clipRect(left = size.width * progress.value) { this@drawWithContent.drawContent() }
+            }) { Sidebar(m) }
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (hasSongs) Deck(m, expanded, progress, toggle) else EmptyFeedCard(m)
+                    if (m.updateVisible) UpdateRow(m)
+                }
+                Transport(m)
+            }
+        },
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val gap = 9.dp.roundToPx()
+        val rail = children[1].measure(Constraints(maxWidth = width, maxHeight = height))
+        val normalWidth = (width - rail.width - gap).coerceAtLeast(0)
+        val shelf = children[0].measure(Constraints.fixedWidth(normalWidth).copy(maxHeight = height))
+        val t = progress.value.coerceIn(0f, 1f)
+        val playerWidth = width - ((width - normalWidth) * (1f - t)).roundToInt()
+        val playerHeight = (height - ((shelf.height + gap) * (1f - t)).roundToInt()).coerceAtLeast(0)
+        val player = children[2].measure(Constraints.fixed(playerWidth, playerHeight))
+        layout(width, height) {
+            if (t < 1f) {
+                val opacity = (1f - t) * (1f - t)
+                shelf.placeRelativeWithLayer(0, height - shelf.height) { alpha = opacity }
+                rail.placeRelativeWithLayer(width - rail.width, 0) { alpha = opacity }
+            }
+            player.placeRelative(0, 0)
+        }
+    }
+}
+
+@Composable
+private fun ExpandButton(expanded: Boolean, progress: State<Float>, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val description = if (expanded) "Свернуть плеер" else "Развернуть плеер"
+    Box(
+        Modifier.size(48.dp)
+            .semantics { contentDescription = description }
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(if (p.glass) Color(0xB8070F17) else p.raised.copy(alpha = .92f))
+                .border(1.dp, Color.White.copy(alpha = if (p.glass) .28f else .12f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.size(20.dp)) {
+                val span = size.width * .225f
+                val inset = size.width * .14f
+                val pivot = Offset(inset + span / 2f, inset + span / 2f)
+                repeat(4) { corner ->
+                    rotate(90f * corner, center) {
+                        rotate(progress.value * 180f, pivot) {
+                            val start = Offset(inset, inset)
+                            drawLine(p.textSoft, start, start + Offset(span, 0f), 2.dp.toPx(), StrokeCap.Round)
+                            drawLine(p.textSoft, start, start + Offset(0f, span), 2.dp.toPx(), StrokeCap.Round)
+                        }
+                    }
+                }
             }
         }
     }
@@ -393,7 +475,7 @@ private fun VolumeRail15(
 }
 
 @Composable
-private fun Deck(m: PlayerModel) {
+private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit) {
     val feed = m.feed
     val count = feed.size
     val base = if (count == 1) 0 else (500000 / count) * count
@@ -423,7 +505,7 @@ private fun Deck(m: PlayerModel) {
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp))) {
-        val peek = if (count == 1) 0.dp else minOf(108.dp, maxHeight * 0.21f)
+        val peek = if (count == 1) 0.dp else minOf(108.dp, maxHeight * 0.21f) * (1f - progress.value)
         VerticalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
@@ -434,13 +516,16 @@ private fun Deck(m: PlayerModel) {
             userScrollEnabled = count > 1,
         ) { page ->
             val song = feed[page % count]
-            TrackCard(m, song, page == pager.settledPage)
+            TrackCard(m, song, page == pager.settledPage, expanded, progress, toggle)
         }
     }
 }
 
 @Composable
-private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
+private fun TrackCard(
+    m: PlayerModel, s: Song, active: Boolean,
+    expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
+) {
     val p = LocalPalette.current
     val art by cover(m, s)
     val showArt = art != null && !m.options.optBoolean("noCovers")
@@ -581,6 +666,12 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                                 )
                             }
                         }
+                    }
+                }
+
+                if (active) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) {
+                        ExpandButton(expanded, progress, toggle)
                     }
                 }
 
