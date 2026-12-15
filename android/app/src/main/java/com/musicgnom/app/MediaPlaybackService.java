@@ -85,6 +85,7 @@ public class MediaPlaybackService extends Service {
     public static volatile String activeQueueIdsJson = "[]";
     public static volatile float activePlaybackSpeed = 1.0f;
     public static volatile int[] activeEqBands = new int[EqualizerBands.COUNT];
+    public static volatile boolean isForegroundActive = false;
     private static volatile MediaPlaybackService runningInstance = null;
 
     private AudioManager audioManager;
@@ -106,6 +107,14 @@ public class MediaPlaybackService extends Service {
     private DynamicsProcessing nativeDynamics;
     private Equalizer nativeEqualizer;
     private int attachedEqSessionId = 0;
+    private int lastAppliedEqSessionId = 0;
+    private final int[] lastAppliedEqBands = new int[EqualizerBands.COUNT];
+    private boolean hasLastAppliedEq = false;
+    private PendingIntent cachedContentPi;
+    private Notification.Action cachedPrevAction;
+    private Notification.Action cachedPlayAction;
+    private Notification.Action cachedPauseAction;
+    private Notification.Action cachedNextAction;
 
     private final List<QueueItem> queue = new ArrayList<>();
     private int queueIndex = -1;
@@ -322,6 +331,7 @@ public class MediaPlaybackService extends Service {
         if (eqAttaching) return;
 
         mainHandler.removeCallbacks(eqFadeStep);
+        hasLastAppliedEq = false;
         for (int i = 0; i < EqualizerBands.COUNT; i++) eqStartBands[i] = eqRenderedBands[i];
         eqRampStart = SystemClock.uptimeMillis();
         if (!attached) {
@@ -986,6 +996,7 @@ public class MediaPlaybackService extends Service {
             nativeEqualizer = null;
         }
         attachedEqSessionId = 0;
+        hasLastAppliedEq = false;
     }
 
     // Линейная интерполяция в логарифмической шкале частот (60, 230, 910, 3600, 14000 Гц)
@@ -1116,7 +1127,18 @@ public class MediaPlaybackService extends Service {
             return;
         }
         ensureNativeEqualizerAttached();
+        if (isEqAttachedToCurrentSession()
+            && hasLastAppliedEq
+            && lastAppliedEqSessionId == attachedEqSessionId
+            && java.util.Arrays.equals(lastAppliedEqBands, currentEqBands)) {
+            return;
+        }
         applyRenderedEqualizerGains();
+        if (isEqAttachedToCurrentSession()) {
+            lastAppliedEqSessionId = attachedEqSessionId;
+            System.arraycopy(currentEqBands, 0, lastAppliedEqBands, 0, EqualizerBands.COUNT);
+            hasLastAppliedEq = true;
+        }
     }
 
     private void releaseMediaPlayer() {
@@ -1720,14 +1742,40 @@ public class MediaPlaybackService extends Service {
         return PendingIntent.getService(this, reqCode, i, flags);
     }
 
-    private Notification buildNotification() {
-        Intent openIntent = new Intent(this, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int contentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            contentFlags |= PendingIntent.FLAG_IMMUTABLE;
+    private void ensureNotificationActionsCached() {
+        if (cachedContentPi == null) {
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int contentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                contentFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            cachedContentPi = PendingIntent.getActivity(this, 0, openIntent, contentFlags);
         }
-        PendingIntent contentPi = PendingIntent.getActivity(this, 0, openIntent, contentFlags);
+        if (cachedPrevAction == null) {
+            cachedPrevAction = new Notification.Action.Builder(
+                android.R.drawable.ic_media_previous, "Назад", makeServiceActionIntent(ACTION_PREV, 1)
+            ).build();
+        }
+        if (cachedPauseAction == null) {
+            cachedPauseAction = new Notification.Action.Builder(
+                android.R.drawable.ic_media_pause, "Пауза", makeServiceActionIntent(ACTION_PLAY_PAUSE, 2)
+            ).build();
+        }
+        if (cachedPlayAction == null) {
+            cachedPlayAction = new Notification.Action.Builder(
+                android.R.drawable.ic_media_play, "Играть", makeServiceActionIntent(ACTION_PLAY_PAUSE, 2)
+            ).build();
+        }
+        if (cachedNextAction == null) {
+            cachedNextAction = new Notification.Action.Builder(
+                android.R.drawable.ic_media_next, "Далее", makeServiceActionIntent(ACTION_NEXT, 3)
+            ).build();
+        }
+    }
+
+    private Notification buildNotification() {
+        ensureNotificationActionsCached();
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new Notification.Builder(this, CHANNEL_ID)
@@ -1748,31 +1796,13 @@ public class MediaPlaybackService extends Service {
         builder.setSmallIcon(smallIcon)
             .setContentTitle(notifTitle)
             .setContentText(notifSub)
-            .setContentIntent(contentPi)
+            .setContentIntent(cachedContentPi)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOngoing(isPlayingNow)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(
-                new Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
-                    "Назад",
-                    makeServiceActionIntent(ACTION_PREV, 1)
-                ).build()
-            )
-            .addAction(
-                new Notification.Action.Builder(
-                    isPlayingNow ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                    isPlayingNow ? "Пауза" : "Играть",
-                    makeServiceActionIntent(ACTION_PLAY_PAUSE, 2)
-                ).build()
-            )
-            .addAction(
-                new Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
-                    "Далее",
-                    makeServiceActionIntent(ACTION_NEXT, 3)
-                ).build()
-            );
+            .addAction(cachedPrevAction)
+            .addAction(isPlayingNow ? cachedPauseAction : cachedPlayAction)
+            .addAction(cachedNextAction);
 
         Bitmap largeIcon = currentArtBitmap;
         if (largeIcon != null && !largeIcon.isRecycled()) {
@@ -1798,13 +1828,32 @@ public class MediaPlaybackService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
             foregroundStarted = true;
+            isForegroundActive = true;
         } catch (Throwable ignored) {
             try {
                 startForeground(NOTIFICATION_ID, notification);
                 foregroundStarted = true;
+                isForegroundActive = true;
             } catch (Throwable ignored2) {
             }
         }
+    }
+
+    /**
+     * Zero-IPC fast path for in-app commands (track swipes while playing, seek, speed, EQ, queue sync).
+     * Falls back to false on cold/paused start so startForegroundService guarantees foreground promotion.
+     */
+    public static boolean dispatchInProcess(Intent intent) {
+        if (intent == null) return false;
+        MediaPlaybackService service = runningInstance;
+        if (service == null || !isForegroundActive || !service.foregroundStarted) return false;
+        if (ACTION_PLAY_NATIVE.equals(intent.getAction()) && !isPlayingNow) return false;
+        service.mainHandler.post(() -> {
+            if (runningInstance == service) {
+                service.handleCommandIntent(intent);
+            }
+        });
+        return true;
     }
 
     private void updateNotification() {
@@ -1826,23 +1875,27 @@ public class MediaPlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         boolean isSyncOnly = intent != null && ACTION_SYNC_QUEUE.equals(intent.getAction());
         boolean fgLaunch = intent != null && (intent.getBooleanExtra("isForegroundLaunch", false)
-            || ACTION_PLAY_NATIVE.equals(intent.getAction()));
+            || (ACTION_PLAY_NATIVE.equals(intent.getAction()) && (!foregroundStarted || !isPlayingNow)));
         if (fgLaunch || (!foregroundStarted && (!isSyncOnly || isPlayingNow))) {
             startInForegroundCompat(buildNotification());
         }
+        handleCommandIntent(intent);
+        return START_STICKY;
+    }
 
+    private void handleCommandIntent(Intent intent) {
         if (intent != null && intent.getAction() != null) {
             readUiQueue(intent);
             String action = intent.getAction();
             if (ACTION_PLAY_PAUSE.equals(action)) {
                 handleNativeTogglePlayPause();
-                return START_STICKY;
+                return;
             } else if (ACTION_NEXT.equals(action)) {
                 handleNativeNext(false);
-                return START_STICKY;
+                return;
             } else if (ACTION_PREV.equals(action)) {
                 handleNativePrev();
-                return START_STICKY;
+                return;
             } else if (ACTION_SYNC_QUEUE.equals(action)) {
                 String queueJson = intent.getStringExtra("queueJson");
                 int idx = intent.getIntExtra("activeIndex", -1);
@@ -1878,7 +1931,7 @@ public class MediaPlaybackService extends Service {
                     syncWidgetAndSavedTitle();
                 }
                 applyVolumeRoutingMode();
-                return START_STICKY;
+                return;
             } else if (ACTION_PLAY_NATIVE.equals(action)) {
                 String queueJson = intent.getStringExtra("queueJson");
                 int idx = intent.getIntExtra("activeIndex", -1);
@@ -1913,12 +1966,12 @@ public class MediaPlaybackService extends Service {
                     activeEqBands = playBands.clone();
                 }
                 playNativeTrack(trackId, path, contentUri, seekMs);
-                return START_STICKY;
+                return;
             } else if (ACTION_PAUSE_NATIVE.equals(action)) {
                 pausedByTransientFocus = false;
                 pauseNativeInternal(true);
                 applyVolumeRoutingMode();
-                return START_STICKY;
+                return;
             } else if (ACTION_SEEK_NATIVE.equals(action)) {
                 long seekMs = intent.getLongExtra("positionMs", 0L);
                 currentPositionMs = Math.max(0L, seekMs);
@@ -1933,17 +1986,17 @@ public class MediaPlaybackService extends Service {
                 }
                 updateMediaSessionState();
                 MusicWidgetProvider.updateAllWidgets(this);
-                return START_STICKY;
+                return;
             } else if (ACTION_SET_EQ.equals(action)) {
                 int[] bands = intent.getIntArrayExtra("bands");
                 if (bands != null && bands.length == EqualizerBands.COUNT) {
                     changeEqualizer(bands);
                 }
-                return START_STICKY;
+                return;
             } else if (ACTION_SET_SPEED.equals(action)) {
                 float speed = intent.getFloatExtra("playbackRate", 1.0f);
                 setTargetPlaybackSpeedSmooth(speed);
-                return START_STICKY;
+                return;
             } else if (ACTION_UPDATE_STATE.equals(action)) {
                 boolean playing = intent.getBooleanExtra("isPlaying", false);
                 boolean nativeMode = intent.getBooleanExtra("isNative", false);
@@ -1974,7 +2027,6 @@ public class MediaPlaybackService extends Service {
                 updateNotification();
             }
         }
-        return START_STICKY;
     }
 
     @Override
@@ -1987,6 +2039,8 @@ public class MediaPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        isForegroundActive = false;
+        foregroundStarted = false;
         if (runningInstance == this) {
             runningInstance = null;
         }

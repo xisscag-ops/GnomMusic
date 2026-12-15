@@ -29,6 +29,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -507,10 +509,21 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             if (!moving && it % count != m.index) m.play(it % count, m.options.optBoolean("autoPlayOnScroll", true))
         }
     }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress }.collect { scrolling ->
+            m.userScrolling = scrolling
+            m.touchInteraction()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { m.userScrolling = false }
+    }
     val bakeCovers = m.options.optBoolean("bakeCovers", true)
     val showCovers = !m.options.optBoolean("noCovers")
     LaunchedEffect(m.index, feed, bakeCovers, showCovers) {
         if (showCovers && bakeCovers && count > 0) {
+            delay(240L)
+            while (pager.isScrollInProgress) delay(120L)
             val nearby = (-2..2).map { feed[Math.floorMod(m.index + it, count)] }.distinctBy { it.id }
             withContext(Dispatchers.IO) {
                 prewarmCovers(m.host.filesDir, nearby, true)
@@ -518,8 +531,19 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().clip(CardOuterShape)) {
-        val peek = if (count == 1) 0.dp else minOf(108.dp, maxHeight * 0.21f) * (1f - progress.value)
+    val density = LocalDensity.current
+    var deckHeightPx by remember { mutableIntStateOf(0) }
+    val isScrolling = remember(pager) { { pager.isScrollInProgress } }
+    val maxHeightDp = with(density) { deckHeightPx.toDp() }
+    val basePeek = if (count == 1 || deckHeightPx == 0) 0.dp else minOf(108.dp, maxHeightDp * 0.21f)
+    val peek = basePeek * (1f - progress.value)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .clip(CardOuterShape)
+            .onSizeChanged { deckHeightPx = it.height }
+    ) {
         VerticalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
@@ -528,9 +552,10 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             pageSpacing = 9.dp,
             contentPadding = PaddingValues(top = peek),
             userScrollEnabled = count > 1,
+            key = { it },
         ) { page ->
             val song = feed[page % count]
-            TrackCard(m, song, page == pager.settledPage, expanded, progress, toggle)
+            TrackCard(m, song, page == pager.settledPage, expanded, progress, toggle, isScrolling)
         }
     }
 }
@@ -539,6 +564,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
 private fun TrackCard(
     m: PlayerModel, s: Song, active: Boolean,
     expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
+    isScrolling: () -> Boolean,
 ) {
     val p = LocalPalette.current
     val art by cover(m, s)
@@ -661,42 +687,52 @@ private fun TrackCard(
                         }
                     }
                 } else {
-                    // Full centered vinyl stage with guaranteed clearance below TopEnd ExpandButton and above bottom spectrum/caption
+                    // Full centered vinyl stage with guaranteed clearance below TopEnd ExpandButton and above bottom spectrum/caption (zero subcomposition!)
                     Box(
                         Modifier
                             .fillMaxSize()
                             .padding(top = 48.dp, bottom = 52.dp, start = 4.dp, end = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        BoxWithConstraints(
-                            Modifier
+                        Layout(
+                            modifier = Modifier
                                 .fillMaxHeight(0.94f)
                                 .heightIn(max = 260.dp)
-                                .aspectRatio(220f / 206f)
-                        ) {
-                            val stageW = maxWidth
-                            val stageH = maxHeight
-                            Record(
-                                armOnRecord = armOnRecord,
-                                spinning = spinning,
-                                speedProvider = speedProvider,
-                                interactive = active,
-                                onToggle = toggleTrack,
-                                onDoubleTap = likeCurrentTrack,
-                                onLongPress = openTrackMenu,
-                                onScratchSpeed = scratchHandler,
-                                mod = Modifier.fillMaxSize(),
-                            )
-                            if (active) {
-                                val sliderW = 52.dp
-                                val pivotX = stageW * 0.8636f
-                                SpeedControl15(
-                                    m = m,
-                                    modifier = Modifier
-                                        .offset(x = (pivotX - sliderW / 2f).coerceIn(0.dp, (stageW - sliderW).coerceAtLeast(0.dp)), y = stageH * 0.03f)
-                                        .width(sliderW)
-                                        .height(stageH * 0.67f),
+                                .aspectRatio(220f / 206f),
+                            content = {
+                                Record(
+                                    armOnRecord = armOnRecord,
+                                    spinning = spinning,
+                                    speedProvider = speedProvider,
+                                    interactive = active,
+                                    onToggle = toggleTrack,
+                                    onDoubleTap = likeCurrentTrack,
+                                    onLongPress = openTrackMenu,
+                                    onScratchSpeed = scratchHandler,
+                                    mod = Modifier.fillMaxSize(),
                                 )
+                                if (active) {
+                                    SpeedControl15(m = m, modifier = Modifier)
+                                }
+                            },
+                        ) { measurables, constraints ->
+                            val stageW = constraints.maxWidth
+                            val stageH = constraints.maxHeight
+                            val recordPlaceable = measurables[0].measure(Constraints.fixed(stageW, stageH))
+                            val speedPlaceable = if (measurables.size > 1) {
+                                val sliderW = 52.dp.roundToPx().coerceAtMost(stageW)
+                                val sliderH = (stageH * 0.67f).roundToInt().coerceAtLeast(0)
+                                measurables[1].measure(Constraints.fixed(sliderW, sliderH))
+                            } else null
+                            layout(stageW, stageH) {
+                                recordPlaceable.placeRelative(0, 0)
+                                if (speedPlaceable != null) {
+                                    val pivotX = stageW * 0.8636f
+                                    val x = (pivotX - speedPlaceable.width / 2f).roundToInt()
+                                        .coerceIn(0, (stageW - speedPlaceable.width).coerceAtLeast(0))
+                                    val y = (stageH * 0.03f).roundToInt()
+                                    speedPlaceable.placeRelative(x, y)
+                                }
                             }
                         }
                     }
@@ -754,6 +790,7 @@ private fun TrackCard(
             if (active) {
                 AudioSpectrumBar(
                     active = m.playing && m.sheet.isEmpty(),
+                    isScrolling = isScrolling,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 40.dp, start = 14.dp, end = 14.dp)
@@ -763,23 +800,24 @@ private fun TrackCard(
             }
 
             // Bottom Caption Bar overlaying the cover (exact v1.5 .cover-caption)
+            val captionBg = remember(p.glass, p.surface, active) {
+                if (p.glass) {
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(if (active) 0xBF0B0F16.toInt() else 0x990B0F16.toInt()),
+                            Color(if (active) 0xF2070B12.toInt() else 0xEB070B12.toInt()),
+                        )
+                    )
+                } else {
+                    SolidColor(p.surface)
+                }
+            }
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .height(40.dp)
-                    .background(
-                        if (p.glass) {
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(if (active) 0xBF0B0F16.toInt() else 0x990B0F16.toInt()),
-                                    Color(if (active) 0xF2070B12.toInt() else 0xEB070B12.toInt()),
-                                )
-                            )
-                        } else {
-                            SolidColor(p.surface)
-                        }
-                    )
+                    .background(captionBg)
                     .drawBehind {
                         if (p.glass) {
                             drawLine(Color.White.copy(0.14f), Offset(0f, 0.5f), Offset(size.width, 0.5f), 1.dp.toPx())
@@ -804,11 +842,12 @@ private fun TrackCard(
 }
 
 @Composable
-private fun AudioSpectrumBar(active: Boolean, modifier: Modifier) {
+private fun AudioSpectrumBar(active: Boolean, isScrolling: () -> Boolean, modifier: Modifier) {
     val p = LocalPalette.current
     val lifecycle = LocalLifecycleOwner.current
     val display = remember { FloatArray(SpectrumAudioProcessor.BANDS) }
     var frameTick by remember { mutableIntStateOf(0) }
+    val latestScrolling by rememberUpdatedState(isScrolling)
 
     DisposableEffect(Unit) {
         onDispose { SpectrumAudioProcessor.observing = false }
@@ -822,19 +861,24 @@ private fun AudioSpectrumBar(active: Boolean, modifier: Modifier) {
                     var lastDrawNanos = 0L
                     while (isActive) {
                         withFrameNanos { now ->
-                            // Cap redraws at ~60fps on 120Hz displays (halves GPU/CPU draw work with identical smoothness)
-                            if (lastDrawNanos != 0L && (now - lastDrawNanos) < 15_500_000L) return@withFrameNanos
+                            if (latestScrolling()) {
+                                lastDrawNanos = now
+                                return@withFrameNanos
+                            }
                             val dt = if (lastDrawNanos == 0L) 16f else ((now - lastDrawNanos) / 1_000_000f).coerceIn(1f, 45f)
                             lastDrawNanos = now
                             val src = SpectrumAudioProcessor.levels
                             val up = 1f - exp(-dt / 32f)
                             val down = 1f - exp(-dt / 120f)
+                            var changed = false
                             for (i in display.indices) {
                                 val target = if (i < src.size) src[i] else 0f
                                 val cur = display[i]
-                                display[i] = cur + (target - cur) * (if (target > cur) up else down)
+                                val next = cur + (target - cur) * (if (target > cur) up else down)
+                                if (abs(next - cur) > 0.002f) changed = true
+                                display[i] = next
                             }
-                            frameTick++
+                            if (changed) frameTick++
                         }
                     }
                 } finally {
@@ -1099,21 +1143,17 @@ internal fun Record(
         label = "vinylPress",
     )
 
-    // VSync-aligned vinyl spin capped at ~60fps on 120Hz displays (silky smooth, half the Choreographer load)
+    // Native VSync-locked vinyl spin (60/90/120Hz smooth, zero frame-skip judder, pure RenderNode rotation)
     LaunchedEffect(spinning, scratching, lifecycle) {
         if (spinning && !scratching) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var lastNanos = 0L
                 while (isActive) {
                     withFrameNanos { now ->
-                        if (lastNanos == 0L) {
-                            lastNanos = now
-                            return@withFrameNanos
+                        if (lastNanos != 0L) {
+                            val dtMs = ((now - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+                            angle = (angle + dtMs * 0.04f * latestSpeedProvider()) % 360f
                         }
-                        val elapsed = now - lastNanos
-                        if (elapsed < 15_000_000L) return@withFrameNanos
-                        val dtMs = (elapsed / 1_000_000f).coerceIn(0f, 50f)
-                        angle = (angle + dtMs * 0.04f * latestSpeedProvider()) % 360f
                         lastNanos = now
                     }
                 }

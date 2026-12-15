@@ -175,32 +175,6 @@ private data class Sextet<A, B, C, D, E, F>(val a: A, val b: B, val c: C, val d:
 
 internal val LocalPalette = staticCompositionLocalOf { paletteFor("green", true) }
 
-private val GlassPanelEdgeBrush = Brush.verticalGradient(listOf(Color.White.copy(0.46f), Color.White.copy(0.14f), Color.White.copy(0.22f)))
-private val GlassPanelSheenBrush = Brush.linearGradient(
-    0f to Color.White.copy(alpha = 0.15f),
-    0.35f to Color.White.copy(alpha = 0.03f),
-    0.66f to Color.Transparent,
-    1f to Color.White.copy(alpha = 0.08f),
-)
-private val GlassFeedSheenBrush = Brush.linearGradient(
-    0f to Color.White.copy(alpha = 0.28f),
-    0.46f to Color.White.copy(alpha = 0.02f),
-    1f to Color.White.copy(alpha = 0.11f),
-)
-private val GlassFeedEdgeBrush = Brush.verticalGradient(listOf(Color.White.copy(0.52f), Color.White.copy(0.14f), Color.White.copy(0.24f)))
-private val GlassLensSheenBrush = Brush.verticalGradient(listOf(Color.White.copy(0.15f), Color.Transparent))
-private val GlassLensEdgeBrush = Brush.verticalGradient(listOf(Color.White.copy(0.30f), Color.White.copy(0.08f)))
-private val GemSheenBrush = Brush.linearGradient(
-    0f to Color.White.copy(alpha = 0.85f),
-    0.42f to Color.White.copy(alpha = 0.18f),
-    0.62f to Color.Transparent,
-    1f to Color.Black.copy(alpha = 0.08f),
-)
-private val SheetGroupSheenNormal = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.075f), Color.White.copy(alpha = 0.03f)))
-private val SheetGroupSheenHi = Brush.linearGradient(listOf(Color.White.copy(alpha = 0.05f), Color.White.copy(alpha = 0.03f)))
-private val SheetGroupEdgeNormal = Brush.verticalGradient(listOf(Color.White.copy(0.16f), Color.White.copy(0.05f)))
-private val ModalSheetEdgeBrush = Brush.verticalGradient(listOf(Color.White.copy(0.46f), Color.White.copy(0.12f), Color.White.copy(0.22f)))
-private val GhostGlassEdgeBrush = Brush.verticalGradient(listOf(Color.White.copy(0.28f), Color.White.copy(0.08f)))
 private val Shape26 = RoundedCornerShape(26.dp)
 private val Shape24 = RoundedCornerShape(24.dp)
 private val Shape28 = RoundedCornerShape(28.dp)
@@ -214,6 +188,9 @@ private fun cachedRoundedShape(radius: Dp): RoundedCornerShape = when (radius) {
     else -> RoundedCornerShape(radius)
 }
 
+// Note: Never share a single ShaderBrush (Brush.linearGradient / verticalGradient) singleton across
+// multiple differently-sized nodes — ShaderBrush caches only 1 native Shader for 1 Size and thrashes JNI
+// on every frame if shared. Distinct equal instances keep per-node Shader caches hot and pass Modifier equals().
 internal fun Modifier.glassPanel(p: GnomPalette, radius: Dp = 26.dp, accentOutline: Boolean = false): Modifier {
     val shape = cachedRoundedShape(radius)
     if (!p.glass) {
@@ -221,11 +198,22 @@ internal fun Modifier.glassPanel(p: GnomPalette, radius: Dp = 26.dp, accentOutli
         val width = if (accentOutline) 2.dp else 1.dp
         return this.clip(shape).background(p.surface).border(width, border, shape)
     }
-    val edgeBrush = if (accentOutline) SolidColor(p.accent) else GlassPanelEdgeBrush
+    val edgeBrush = if (accentOutline) {
+        SolidColor(p.accent)
+    } else {
+        Brush.verticalGradient(listOf(Color.White.copy(0.46f), Color.White.copy(0.14f), Color.White.copy(0.22f)))
+    }
     return this
         .clip(shape)
         .background(p.ink.copy(alpha = 0.52f))
-        .background(GlassPanelSheenBrush)
+        .background(
+            Brush.linearGradient(
+                0f to Color.White.copy(alpha = 0.15f),
+                0.35f to Color.White.copy(alpha = 0.03f),
+                0.66f to Color.Transparent,
+                1f to Color.White.copy(alpha = 0.08f),
+            )
+        )
         .border(if (accentOutline) 2.dp else 1.dp, edgeBrush, shape)
 }
 
@@ -237,8 +225,18 @@ internal fun Modifier.glassFeedCard(p: GnomPalette, radius: Dp = 26.dp): Modifie
     return this
         .clip(shape)
         .background(p.ink.copy(alpha = 0.42f))
-        .background(GlassFeedSheenBrush)
-        .border(1.dp, GlassFeedEdgeBrush, shape)
+        .background(
+            Brush.linearGradient(
+                0f to Color.White.copy(alpha = 0.28f),
+                0.46f to Color.White.copy(alpha = 0.02f),
+                1f to Color.White.copy(alpha = 0.11f),
+            )
+        )
+        .border(
+            1.dp,
+            Brush.verticalGradient(listOf(Color.White.copy(0.52f), Color.White.copy(0.14f), Color.White.copy(0.24f))),
+            shape,
+        )
 }
 
 internal fun Modifier.glassLens(p: GnomPalette, shape: Shape = CircleShape): Modifier {
@@ -246,8 +244,8 @@ internal fun Modifier.glassLens(p: GnomPalette, shape: Shape = CircleShape): Mod
     return this
         .clip(shape)
         .background(Color.White.copy(alpha = 0.06f))
-        .background(GlassLensSheenBrush)
-        .border(1.dp, GlassLensEdgeBrush, shape)
+        .background(Brush.verticalGradient(listOf(Color.White.copy(0.15f), Color.Transparent)))
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(0.30f), Color.White.copy(0.08f))), shape)
 }
 
 internal fun Modifier.gemSurface(p: GnomPalette, shape: Shape = CircleShape): Modifier {
@@ -255,7 +253,14 @@ internal fun Modifier.gemSurface(p: GnomPalette, shape: Shape = CircleShape): Mo
     return this
         .clip(shape)
         .background(p.accent)
-        .background(GemSheenBrush)
+        .background(
+            Brush.linearGradient(
+                0f to Color.White.copy(alpha = 0.85f),
+                0.42f to Color.White.copy(alpha = 0.18f),
+                0.62f to Color.Transparent,
+                1f to Color.Black.copy(alpha = 0.08f),
+            )
+        )
         .border(1.dp, Color.White.copy(alpha = 0.55f), shape)
 }
 
@@ -274,7 +279,11 @@ internal fun Modifier.modalSheetSurface(p: GnomPalette, radius: Dp = 28.dp): Mod
                 1f to p.accent.copy(alpha = 0.06f),
             )
         )
-        .border(1.dp, ModalSheetEdgeBrush, shape)
+        .border(
+            1.dp,
+            Brush.verticalGradient(listOf(Color.White.copy(0.46f), Color.White.copy(0.12f), Color.White.copy(0.22f))),
+            shape,
+        )
 }
 
 internal fun Modifier.sheetGroupSurface(p: GnomPalette, radius: Dp = 18.dp, highlighted: Boolean = false): Modifier {
@@ -288,10 +297,14 @@ internal fun Modifier.sheetGroupSurface(p: GnomPalette, radius: Dp = 18.dp, high
     return this
         .clip(shape)
         .background(bg)
-        .background(if (highlighted) SheetGroupSheenHi else SheetGroupSheenNormal)
+        .background(
+            Brush.linearGradient(
+                listOf(Color.White.copy(alpha = if (highlighted) 0.05f else 0.075f), Color.White.copy(alpha = 0.03f))
+            )
+        )
         .border(
             1.dp,
-            if (highlighted) SolidColor(p.accent) else SheetGroupEdgeNormal,
+            if (highlighted) SolidColor(p.accent) else Brush.verticalGradient(listOf(Color.White.copy(0.16f), Color.White.copy(0.05f))),
             shape,
         )
 }
@@ -333,7 +346,7 @@ internal fun GnomGhostButton(
     val p = LocalPalette.current
     val shape = RoundedCornerShape(radius)
     val bg = if (p.glass) p.accent.copy(alpha = 0.08f) else p.raised
-    val border = if (p.glass) GhostGlassEdgeBrush else SolidColor(p.borderAccentDim)
+    val border = if (p.glass) Brush.verticalGradient(listOf(Color.White.copy(0.28f), Color.White.copy(0.08f))) else SolidColor(p.borderAccentDim)
     Box(
         modifier
             .heightIn(min = minHeight)

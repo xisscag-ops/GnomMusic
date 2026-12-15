@@ -61,10 +61,25 @@ internal class PlayerModel(val host: MainActivity) {
     var bakeCachedBytes by mutableLongStateOf(0L)
     private var bakeJob: Job? = null
     val prefs = host.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME,Context.MODE_PRIVATE)
-    val bands get() = EqualizerBands.read(options.optJSONArray("eqBands"))
+    private var cachedBandsKey: JSONArray? = null
+    private var cachedBandsValue: IntArray = EqualizerBands.read(null)
+    val bands: IntArray get() {
+        val arr = options.optJSONArray("eqBands")
+        if (arr !== cachedBandsKey) {
+            cachedBandsKey = arr
+            cachedBandsValue = EqualizerBands.read(arr)
+        }
+        return cachedBandsValue
+    }
     var liveSpeed by mutableFloatStateOf(1f)
     val speed get() = liveSpeed
     private var lastSpeedPushMs = 0L
+    @Volatile var userScrolling = false
+    @Volatile var lastInteractionMs = 0L
+
+    fun touchInteraction() {
+        lastInteractionMs = android.os.SystemClock.uptimeMillis()
+    }
     val currentMix get() = lib.mixes.find { it.id == mixId }
     val selected get() = lib.mixes.find { it.id == lib.selected }
     val cloud = CloudControls(this)
@@ -175,6 +190,10 @@ internal class PlayerModel(val host: MainActivity) {
                 var processed = 0
                 for (s in pending) {
                     if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
+                    while (isActive && (userScrolling || android.os.SystemClock.uptimeMillis() - lastInteractionMs < 900L)) {
+                        delay(250L)
+                    }
+                    if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
                     var bakedPath = withContext(Dispatchers.IO) {
                         host.covers.bakeFromLocal(s.id, s.title, s.path, s.uri)
                     }
@@ -197,7 +216,9 @@ internal class PlayerModel(val host: MainActivity) {
                         if (nearCurrent) {
                             withContext(Dispatchers.IO) { putPredecodedCover(s.id, bakedPath) }
                         }
-                        notifyCoverUpdated(s.id)
+                        if (nearCurrent || sheet.isNotEmpty()) {
+                            notifyCoverUpdated(s.id)
+                        }
                         if (song?.id == s.id) Service.refreshArtwork(s.id)
                     } else {
                         withContext(Dispatchers.IO) {
@@ -283,7 +304,9 @@ internal class PlayerModel(val host: MainActivity) {
             set("playbackRate", clamped)
         } else if (now - lastSpeedPushMs >= 45L) {
             lastSpeedPushMs = now
-            if (Service.isUsingNativePlayer) command(Service.ACTION_SET_SPEED)
+            if (Service.isUsingNativePlayer && !Service.setSpeedDirect(clamped)) {
+                command(Service.ACTION_SET_SPEED)
+            }
         }
     }
 
@@ -398,9 +421,10 @@ internal class PlayerModel(val host: MainActivity) {
     fun command(action: String, at: Long = 0) {
         val track = song ?: return
         host.ensurePlaybackListener()
+        val eq = bands
         val intent = Intent(host,Service::class.java).setAction(action)
-            .putExtra("positionMs", at).putExtra("playbackRate",speed).putExtra("bands",bands)
-            .putExtra("eqBands", bands).putExtra("activeIndex",index)
+            .putExtra("positionMs", at).putExtra("playbackRate",speed).putExtra("bands",eq)
+            .putExtra("eqBands", eq).putExtra("activeIndex",index)
             .putExtra("repeat",options.optBoolean("repeat")).putExtra("shuffle",options.optBoolean("shuffle"))
             .putExtra("volumeKeyControls",options.optBoolean("volumeKeyControls",true))
             .putExtra("trackId",track.id).putExtra("selectedId",track.id).putExtra("path",track.path)
@@ -410,11 +434,13 @@ internal class PlayerModel(val host: MainActivity) {
             intent.putExtra("nativeQueue",true)
             queueSent = true
         }
+        if (Service.dispatchInProcess(intent)) return
         if (action == Service.ACTION_PLAY_NATIVE) host.startForegroundService(intent) else host.startService(intent)
     }
 
     fun play(at: Int, auto: Boolean = true) {
         if (feed.isEmpty()) return
+        touchInteraction()
         index = Math.floorMod(at,feed.size)
         position = 0
         duration = (song!!.seconds*1000).toLong()
