@@ -15,6 +15,9 @@ import android.util.SizeF;
 import android.view.View;
 import android.widget.RemoteViews;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MusicWidgetProvider extends AppWidgetProvider {
     public static final String KEY_ACTIVE_APPEARANCE = "active_appearance";
@@ -23,6 +26,8 @@ public class MusicWidgetProvider extends AppWidgetProvider {
     private static final int COMPACT_WITH_VINYL = 230;
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
     private static volatile boolean hasWidgets;
+    private static final ExecutorService WIDGET_WORKER = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean UPDATE_QUEUED = new AtomicBoolean(false);
 
     static void refreshHasWidgets(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -57,17 +62,23 @@ public class MusicWidgetProvider extends AppWidgetProvider {
     }
 
     public static void updateAllWidgets(Context context) {
-        AppWidgetManager manager = AppWidgetManager.getInstance(context);
-        if (manager == null) return;
-        try {
-            int[] mainIds = manager.getAppWidgetIds(new ComponentName(context, MusicWidgetProvider.class));
-            int[] miniIds = manager.getAppWidgetIds(new ComponentName(context, CompactMusicWidgetProvider.class));
-            hasWidgets = (mainIds != null && mainIds.length > 0) || (miniIds != null && miniIds.length > 0);
-            if (mainIds != null && mainIds.length > 0) update(context, manager, mainIds);
-            if (miniIds != null && miniIds.length > 0) updateCompact(context, manager, miniIds);
-        } catch (RuntimeException error) {
-            Log.w("MusicWidget", "Could not refresh widgets", error);
-        }
+        if (context == null) return;
+        final Context appCtx = context.getApplicationContext();
+        if (!UPDATE_QUEUED.compareAndSet(false, true)) return;
+        WIDGET_WORKER.execute(() -> {
+            UPDATE_QUEUED.set(false);
+            AppWidgetManager manager = AppWidgetManager.getInstance(appCtx);
+            if (manager == null) return;
+            try {
+                int[] mainIds = manager.getAppWidgetIds(new ComponentName(appCtx, MusicWidgetProvider.class));
+                int[] miniIds = manager.getAppWidgetIds(new ComponentName(appCtx, CompactMusicWidgetProvider.class));
+                hasWidgets = (mainIds != null && mainIds.length > 0) || (miniIds != null && miniIds.length > 0);
+                if (mainIds != null && mainIds.length > 0) update(appCtx, manager, mainIds);
+                if (miniIds != null && miniIds.length > 0) updateCompact(appCtx, manager, miniIds);
+            } catch (RuntimeException error) {
+                Log.w("MusicWidget", "Could not refresh widgets", error);
+            }
+        });
     }
 
     static void updateCompact(Context context, AppWidgetManager manager, int[] ids) {

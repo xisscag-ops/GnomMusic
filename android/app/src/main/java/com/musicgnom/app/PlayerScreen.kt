@@ -47,21 +47,26 @@ import kotlin.math.*
 internal val accent @Composable get() = LocalPalette.current.accent
 internal val glassMode = staticCompositionLocalOf { true }
 
+private val CardInnerShape = RoundedCornerShape(20.dp)
+private val CardOuterShape = RoundedCornerShape(26.dp)
+
 @Composable
 internal fun GnomPlayer(m: PlayerModel) {
     val theme = m.options.text("theme")
     val glass = m.options.text("appearance") != "plain"
     val palette = remember(theme, glass) { paletteFor(theme, glass) }
 
-    val colors = darkColorScheme(
-        primary = palette.accent,
-        onPrimary = palette.pillDark,
-        surface = palette.surface,
-        background = palette.bgApp,
-        onSurface = palette.textLight,
-        onBackground = palette.textLight,
-        secondary = palette.accent,
-    )
+    val colors = remember(palette) {
+        darkColorScheme(
+            primary = palette.accent,
+            onPrimary = palette.pillDark,
+            surface = palette.surface,
+            background = palette.bgApp,
+            onSurface = palette.textLight,
+            onBackground = palette.textLight,
+            secondary = palette.accent,
+        )
+    }
 
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(
@@ -74,20 +79,20 @@ internal fun GnomPlayer(m: PlayerModel) {
                     Image(
                         painterResource(palette.textureRes),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxSize().alpha(0.88f),
+                        modifier = Modifier.fillMaxSize(),
+                        alpha = 0.88f,
                         contentScale = ContentScale.Crop,
                     )
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .drawBehind {
-                                drawRect(
-                                    Brush.radialGradient(
-                                        colors = listOf(palette.accent.copy(alpha = 0.22f), Color.Transparent),
-                                        center = Offset(size.width * 0.86f, size.height * 0.60f),
-                                        radius = size.maxDimension * 0.58f,
-                                    )
+                            .drawWithCache {
+                                val glow = Brush.radialGradient(
+                                    colors = listOf(palette.accent.copy(alpha = 0.22f), Color.Transparent),
+                                    center = Offset(size.width * 0.86f, size.height * 0.60f),
+                                    radius = size.maxDimension * 0.58f,
                                 )
+                                onDrawBehind { drawRect(glow) }
                             }
                     )
                 }
@@ -119,9 +124,11 @@ private fun PlayerStage(m: PlayerModel) {
         animationSpec = tween(440, easing = CubicBezierEasing(.22f, .8f, .24f, 1f)),
         label = "playerExpansion",
     )
-    val toggle = {
-        m.adding = false
-        expanded = !expanded
+    val toggle = remember(m) {
+        {
+            m.adding = false
+            expanded = !expanded
+        }
     }
     // Keep both panels in their original positions. Only the player changes size.
     // The shelf keeps its LazyRow state even while it isn't placed.
@@ -257,36 +264,6 @@ private fun EmptyFeedCard(m: PlayerModel) {
 @Composable
 private fun Sidebar(m: PlayerModel) {
     val p = LocalPalette.current
-    var draggingVol by remember { mutableStateOf(false) }
-    var targetVol by remember { mutableFloatStateOf(if (m.maxVolume > 0) m.volume.toFloat() / m.maxVolume else 0f) }
-    var visualVol by remember { mutableFloatStateOf(targetVol) }
-    var lastSentStep by remember { mutableIntStateOf(m.volume) }
-
-    // Only sync from system volume when hardware volume buttons changed it (never snap back after slider release!)
-    LaunchedEffect(m.volume) {
-        if (!draggingVol && m.volume != lastSentStep && m.maxVolume > 0) {
-            lastSentStep = m.volume
-            targetVol = (m.volume.toFloat() / m.maxVolume).coerceIn(0f, 1f)
-        }
-    }
-
-    // Silky v1.5 exponential inertia glide: starts moving immediately on frame 1, lags slightly on fast drags, glides softly to a stop
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            snapshotFlow { abs(targetVol - visualVol) > 0.0004f }.first { it }
-            var lastNanos = 0L
-            while (abs(targetVol - visualVol) > 0.0004f) {
-                withFrameNanos { now ->
-                    val dtMs = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
-                    lastNanos = now
-                    val tauMs = if (draggingVol) 45f else 95f
-                    val alpha = 1f - exp(-dtMs / tauMs)
-                    visualVol += (targetVol - visualVol) * alpha
-                }
-            }
-            visualVol = targetVol
-        }
-    }
 
     Column(
         Modifier.width(46.dp).fillMaxHeight(),
@@ -321,35 +298,71 @@ private fun Sidebar(m: PlayerModel) {
             }
         }
 
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .glassPanel(p, 24.dp)
-                .padding(top = 10.dp, bottom = 14.dp, start = 4.dp, end = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                (visualVol * 100f).roundToInt().coerceIn(0, 100).toString(),
-                color = p.textLight,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            VolumeRail15(
-                value = visualVol,
-                dragging = draggingVol,
-                onDragState = { draggingVol = it },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) { frac ->
-                targetVol = frac
-                val level = (frac * m.maxVolume).roundToInt().coerceIn(0, m.maxVolume)
-                if (level != lastSentStep) {
-                    lastSentStep = level
-                    m.audio.setStreamVolume(3, level, 0)
-                    m.volume = level
+        VolumePanel(m, Modifier.weight(1f).fillMaxWidth())
+    }
+}
+
+@Composable
+private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
+    val p = LocalPalette.current
+    var draggingVol by remember { mutableStateOf(false) }
+    var targetVol by remember { mutableFloatStateOf(if (m.maxVolume > 0) m.volume.toFloat() / m.maxVolume else 0f) }
+    var visualVol by remember { mutableFloatStateOf(targetVol) }
+    var lastSentStep by remember { mutableIntStateOf(m.volume) }
+    val displayPercent by remember { derivedStateOf { (visualVol * 100f).roundToInt().coerceIn(0, 100) } }
+
+    // Only sync from system volume when hardware volume buttons changed it (never snap back after slider release!)
+    LaunchedEffect(m.volume) {
+        if (!draggingVol && m.volume != lastSentStep && m.maxVolume > 0) {
+            lastSentStep = m.volume
+            targetVol = (m.volume.toFloat() / m.maxVolume).coerceIn(0f, 1f)
+        }
+    }
+
+    // Silky v1.5 exponential inertia glide: starts moving immediately on frame 1, lags slightly on fast drags, glides softly to a stop
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            snapshotFlow { abs(targetVol - visualVol) > 0.0004f }.first { it }
+            var lastNanos = 0L
+            while (abs(targetVol - visualVol) > 0.0004f) {
+                withFrameNanos { now ->
+                    val dtMs = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
+                    lastNanos = now
+                    val tauMs = if (draggingVol) 45f else 95f
+                    val alpha = 1f - exp(-dtMs / tauMs)
+                    visualVol += (targetVol - visualVol) * alpha
                 }
+            }
+            visualVol = targetVol
+        }
+    }
+
+    Column(
+        modifier
+            .glassPanel(p, 24.dp)
+            .padding(top = 10.dp, bottom = 14.dp, start = 4.dp, end = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            displayPercent.toString(),
+            color = p.textLight,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        VolumeRail15(
+            valueProvider = { visualVol },
+            draggingProvider = { draggingVol },
+            onDragState = { draggingVol = it },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { frac ->
+            targetVol = frac
+            val level = (frac * m.maxVolume).roundToInt().coerceIn(0, m.maxVolume)
+            if (level != lastSentStep) {
+                lastSentStep = level
+                m.audio.setStreamVolume(3, level, 0)
+                m.volume = level
             }
         }
     }
@@ -357,8 +370,8 @@ private fun Sidebar(m: PlayerModel) {
 
 @Composable
 private fun VolumeRail15(
-    value: Float,
-    dragging: Boolean,
+    valueProvider: () -> Float,
+    draggingProvider: () -> Boolean,
     onDragState: (Boolean) -> Unit,
     modifier: Modifier,
     onChange: (Float) -> Unit,
@@ -367,114 +380,102 @@ private fun VolumeRail15(
     val latest by rememberUpdatedState(onChange)
     val latestDrag by rememberUpdatedState(onDragState)
 
-    Canvas(
-        modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                down.consume()
-                latestDrag(true)
-                fun update(y: Float) {
-                    val pad = 14.dp.toPx()
-                    val span = (size.height - pad * 2).coerceAtLeast(1f)
-                    latest((1f - (y - pad) / span).coerceIn(0f, 1f))
-                }
-                update(down.position.y)
-                try {
-                    drag(down.id) {
-                        update(it.position.y)
-                        it.consume()
+    Box(
+        modifier
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    latestDrag(true)
+                    fun update(y: Float) {
+                        val pad = 14.dp.toPx()
+                        val span = (size.height - pad * 2).coerceAtLeast(1f)
+                        latest((1f - (y - pad) / span).coerceIn(0f, 1f))
                     }
-                } finally {
-                    latestDrag(false)
+                    update(down.position.y)
+                    try {
+                        drag(down.id) {
+                            update(it.position.y)
+                            it.consume()
+                        }
+                    } finally {
+                        latestDrag(false)
+                    }
                 }
             }
-        }
-    ) {
-        val cx = size.width / 2f
-        val trackW = 12.dp.toPx()
-        val pad = 14.dp.toPx()
-        val topY = pad
-        val botY = size.height - pad
-        val trackH = (botY - topY).coerceAtLeast(1f)
-        val thumbY = botY - trackH * value.coerceIn(0f, 1f)
+            .drawWithCache {
+                val cx = size.width / 2f
+                val trackW = 12.dp.toPx()
+                val pad = 14.dp.toPx()
+                val topY = pad
+                val botY = size.height - pad
+                val trackH = (botY - topY).coerceAtLeast(1f)
+                val trackCorner = CornerRadius(trackW / 2f, trackW / 2f)
+                val trackBg = if (p.glass) Color(0x88040910) else p.well
+                val fillColor = p.accent.copy(alpha = if (p.glass) 0.48f else 0.55f)
+                val tickColor = if (p.glass) Color.White.copy(alpha = 0.48f) else p.textMuted.copy(alpha = 0.55f)
+                val tickX0 = cx - trackW / 2f + 1.5.dp.toPx()
+                val tickX1 = cx - trackW / 2f + 5.5.dp.toPx()
+                val tickW = 1.2.dp.toPx()
 
-        // Track background
-        drawRoundRect(
-            color = if (p.glass) Color(0x88040910) else p.well,
-            topLeft = Offset(cx - trackW / 2f, 0f),
-            size = Size(trackW, size.height),
-            cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
-        )
-        // Filled bottom portion
-        val fillTop = thumbY.coerceIn(0f, size.height)
-        if (size.height - fillTop > 1f) {
-            drawRoundRect(
-                color = p.accent.copy(alpha = if (p.glass) 0.48f else 0.55f),
-                topLeft = Offset(cx - trackW / 2f, fillTop),
-                size = Size(trackW, size.height - fillTop),
-                cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
-            )
-        }
-        // Subtle tick marks along the left side of the track (exact v1.5 .vol-tick)
-        val tickCount = 13
-        val tickColor = if (p.glass) Color.White.copy(alpha = 0.48f) else p.textMuted.copy(alpha = 0.55f)
-        for (i in 0 until tickCount) {
-            val ty = topY + trackH * i / (tickCount - 1)
-            drawLine(
-                color = tickColor,
-                start = Offset(cx - trackW / 2f + 1.5.dp.toPx(), ty),
-                end = Offset(cx - trackW / 2f + 5.5.dp.toPx(), ty),
-                strokeWidth = 1.2.dp.toPx(),
-                cap = StrokeCap.Round,
-            )
-        }
-
-        // Thumb with v1.5 white glow on hold
-        val baseR = min(size.width * 0.36f, 12.5.dp.toPx())
-        val r = if (dragging) baseR * 1.12f else baseR
-        if (dragging) {
-            drawCircle(
-                Brush.radialGradient(
-                    listOf(Color.White.copy(alpha = 0.90f), Color.Transparent),
-                    center = Offset(cx, thumbY),
-                    radius = r * 1.9f,
-                ),
-                radius = r * 1.9f,
-                center = Offset(cx, thumbY),
-            )
-        } else if (p.glass) {
-            drawCircle(
-                Brush.radialGradient(
-                    listOf(p.accent.copy(alpha = 0.38f), Color.Transparent),
-                    center = Offset(cx, thumbY),
-                    radius = r * 1.7f,
-                ),
-                radius = r * 1.7f,
-                center = Offset(cx, thumbY),
-            )
-        }
-
-        if (p.glass) {
-            drawCircle(
-                Brush.radialGradient(
+                val baseR = min(size.width * 0.36f, 12.5.dp.toPx())
+                val dragR = baseR * 1.12f
+                val dragGlowR = dragR * 1.9f
+                val idleGlowR = baseR * 1.7f
+                val dragGlowBrush = Brush.radialGradient(listOf(Color.White.copy(alpha = 0.90f), Color.Transparent), Offset.Zero, dragGlowR)
+                val idleGlowBrush = Brush.radialGradient(listOf(p.accent.copy(alpha = 0.38f), Color.Transparent), Offset.Zero, idleGlowR)
+                val glassThumbIdle = Brush.radialGradient(
                     colors = listOf(Color.White, p.accent, Color.White.copy(alpha = 0.7f)),
-                    center = Offset(cx - r * 0.28f, thumbY - r * 0.35f),
-                    radius = r * 1.35f,
-                ),
-                radius = r,
-                center = Offset(cx, thumbY),
-            )
-            drawCircle(
-                color = if (dragging) Color.White else Color.White.copy(alpha = 0.72f),
-                radius = r,
-                center = Offset(cx, thumbY),
-                style = Stroke(if (dragging) 1.6.dp.toPx() else 1.dp.toPx()),
-            )
-        } else {
-            drawCircle(p.accent, r, Offset(cx, thumbY))
-            if (dragging) drawCircle(Color.White, r, Offset(cx, thumbY), style = Stroke(2.dp.toPx()))
-        }
-    }
+                    center = Offset(-baseR * 0.28f, -baseR * 0.35f),
+                    radius = baseR * 1.35f,
+                )
+                val glassThumbDrag = Brush.radialGradient(
+                    colors = listOf(Color.White, p.accent, Color.White.copy(alpha = 0.7f)),
+                    center = Offset(-dragR * 0.28f, -dragR * 0.35f),
+                    radius = dragR * 1.35f,
+                )
+                val strokeIdle = Stroke(1.dp.toPx())
+                val strokeDrag = Stroke(1.6.dp.toPx())
+                val strokePlainDrag = Stroke(2.dp.toPx())
+
+                onDrawBehind {
+                    val value = valueProvider().coerceIn(0f, 1f)
+                    val dragging = draggingProvider()
+                    val thumbY = botY - trackH * value
+
+                    drawRoundRect(trackBg, Offset(cx - trackW / 2f, 0f), Size(trackW, size.height), trackCorner)
+                    val fillTop = thumbY.coerceIn(0f, size.height)
+                    if (size.height - fillTop > 1f) {
+                        drawRoundRect(fillColor, Offset(cx - trackW / 2f, fillTop), Size(trackW, size.height - fillTop), trackCorner)
+                    }
+                    for (i in 0 until 13) {
+                        val ty = topY + trackH * i / 12f
+                        drawLine(tickColor, Offset(tickX0, ty), Offset(tickX1, ty), tickW, StrokeCap.Round)
+                    }
+
+                    val r = if (dragging) dragR else baseR
+                    translate(cx, thumbY) {
+                        if (dragging) {
+                            drawCircle(dragGlowBrush, dragGlowR, Offset.Zero)
+                        } else if (p.glass) {
+                            drawCircle(idleGlowBrush, idleGlowR, Offset.Zero)
+                        }
+                        if (p.glass) {
+                            drawCircle(if (dragging) glassThumbDrag else glassThumbIdle, r, Offset.Zero)
+                            drawCircle(
+                                color = if (dragging) Color.White else Color.White.copy(alpha = 0.72f),
+                                radius = r,
+                                center = Offset.Zero,
+                                style = if (dragging) strokeDrag else strokeIdle,
+                            )
+                        } else {
+                            drawCircle(p.accent, r, Offset.Zero)
+                            if (dragging) drawCircle(Color.White, r, Offset.Zero, style = strokePlainDrag)
+                        }
+                    }
+                }
+            }
+    )
 }
 
 @Composable
@@ -507,7 +508,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp))) {
+    BoxWithConstraints(Modifier.fillMaxSize().clip(CardOuterShape)) {
         val peek = if (count == 1) 0.dp else minOf(108.dp, maxHeight * 0.21f) * (1f - progress.value)
         VerticalPager(
             state = pager,
@@ -560,40 +561,44 @@ private fun TrackCard(
             .glassFeedCard(p, 26.dp)
             .padding(6.dp)
     ) {
-        val innerShape = RoundedCornerShape(20.dp)
         Box(
             Modifier
                 .fillMaxSize()
-                .clip(innerShape)
+                .clip(CardInnerShape)
                 .background(if (p.glass) Color.Transparent else p.well)
                 .then(
                     if (p.glass && !showArt) {
                         Modifier
-                            .drawBehind {
-                                drawRect(
-                                    Brush.verticalGradient(listOf(p.ink.copy(0.12f), p.ink.copy(0.70f)))
+                            .drawWithCache {
+                                val vGrad = Brush.verticalGradient(listOf(p.ink.copy(0.12f), p.ink.copy(0.70f)))
+                                val rGrad = Brush.radialGradient(
+                                    listOf(p.accent.copy(0.20f), Color.Transparent),
+                                    center = Offset(size.width * 0.43f, size.height * 0.46f),
+                                    radius = size.maxDimension * 0.65f,
                                 )
-                                drawRect(
-                                    Brush.radialGradient(
-                                        listOf(p.accent.copy(0.20f), Color.Transparent),
-                                        center = Offset(size.width * 0.43f, size.height * 0.46f),
-                                        radius = size.maxDimension * 0.65f,
-                                    )
-                                )
+                                onDrawBehind {
+                                    drawRect(vGrad)
+                                    drawRect(rGrad)
+                                }
                             }
-                            .border(1.dp, Color.White.copy(alpha = 0.09f), innerShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.09f), CardInnerShape)
                     } else {
                         Modifier
                     }
                 )
         ) {
-            val likeCurrentTrack = {
-                if (active) {
-                    m.lib.mixes.find { it.id == LIKES }?.let { m.include(it, s, onlyAdd = true) }
-                    heartTick++
+            val likeCurrentTrack = remember(m, s.id, active) {
+                {
+                    if (active) {
+                        m.lib.mixes.find { it.id == LIKES }?.let { m.include(it, s, onlyAdd = true) }
+                        heartTick++
+                    }
                 }
             }
-            val openTrackMenu = { if (active) m.sheet = "track" }
+            val openTrackMenu = remember(m, active) { { if (active) m.sheet = "track" } }
+            val toggleTrack = remember(m, active) { { if (active) m.toggle() } }
+            val speedProvider = remember(m) { { m.liveSpeed } }
+            val scratchHandler = remember(m) { { rate: Float, persist: Boolean -> m.setLiveSpeed(rate, persist) } }
 
             // Cover or Vinyl area (above the 40dp caption bar)
             // Single-tap play/pause is handled strictly on the circular vinyl disc inside Record().
@@ -616,12 +621,12 @@ private fun TrackCard(
                     Record(
                         armOnRecord = armOnRecord,
                         spinning = spinning,
-                        speed = m.liveSpeed,
+                        speedProvider = speedProvider,
                         interactive = active,
-                        onToggle = { if (active) m.toggle() },
+                        onToggle = toggleTrack,
                         onDoubleTap = likeCurrentTrack,
                         onLongPress = openTrackMenu,
-                        onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
+                        onScratchSpeed = scratchHandler,
                         mod = Modifier
                             .align(Alignment.BottomStart)
                             .padding(bottom = 38.dp)
@@ -664,12 +669,12 @@ private fun TrackCard(
                             Record(
                                 armOnRecord = armOnRecord,
                                 spinning = spinning,
-                                speed = m.liveSpeed,
+                                speedProvider = speedProvider,
                                 interactive = active,
-                                onToggle = { if (active) m.toggle() },
+                                onToggle = toggleTrack,
                                 onDoubleTap = likeCurrentTrack,
                                 onLongPress = openTrackMenu,
-                                onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
+                                onScratchSpeed = scratchHandler,
                                 mod = Modifier.fillMaxSize(),
                             )
                             if (active) {
@@ -804,11 +809,13 @@ private fun AudioSpectrumBar(active: Boolean, modifier: Modifier) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 SpectrumAudioProcessor.observing = true
                 try {
-                    var lastNanos = 0L
+                    var lastDrawNanos = 0L
                     while (isActive) {
                         withFrameNanos { now ->
-                            val dt = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 40f)
-                            lastNanos = now
+                            // Cap redraws at ~60fps on 120Hz displays (halves GPU/CPU draw work with identical smoothness)
+                            if (lastDrawNanos != 0L && (now - lastDrawNanos) < 15_500_000L) return@withFrameNanos
+                            val dt = if (lastDrawNanos == 0L) 16f else ((now - lastDrawNanos) / 1_000_000f).coerceIn(1f, 45f)
+                            lastDrawNanos = now
                             val src = SpectrumAudioProcessor.levels
                             val up = 1f - exp(-dt / 32f)
                             val down = 1f - exp(-dt / 120f)
@@ -885,8 +892,7 @@ private fun AudioSpectrumBar(active: Boolean, modifier: Modifier) {
 private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
     var dragging by remember { mutableStateOf(false) }
-    val value = m.liveSpeed
-    val pct = ((value - 1f) * 100f).roundToInt()
+    val pct by remember(m) { derivedStateOf { ((m.liveSpeed - 1f) * 100f).roundToInt() } }
     val modified = pct != 0
     val label = if (pct > 0) "+$pct%" else "$pct%"
 
@@ -925,7 +931,7 @@ private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
             )
         }
 
-        Canvas(
+        Box(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -955,79 +961,74 @@ private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
                         }
                     }
                 }
-        ) {
-            val cx = size.width / 2f
-            val trackW = 11.dp.toPx()
-            val pad = 10.dp.toPx()
-            val topY = pad
-            val botY = size.height - pad
-            val span = (botY - topY).coerceAtLeast(1f)
-            val midY = (topY + botY) / 2f
-            val frac = (value - 0.5f).coerceIn(0f, 1f)
-            val thumbY = botY - span * frac
+                .drawWithCache {
+                    val cx = size.width / 2f
+                    val trackW = 11.dp.toPx()
+                    val pad = 10.dp.toPx()
+                    val topY = pad
+                    val botY = size.height - pad
+                    val span = (botY - topY).coerceAtLeast(1f)
+                    val midY = (topY + botY) / 2f
+                    val trackLeft = cx - trackW / 2f
+                    val trackCorner = CornerRadius(trackW / 2f, trackW / 2f)
+                    val trackBg = if (p.glass) Color(0xB8070F17) else p.well
+                    val trackStroke = Stroke(1.dp.toPx())
+                    val borderColor = Color.White.copy(alpha = 0.28f)
+                    val centerMarkColor = Color.White.copy(alpha = 0.8f)
+                    val centerMarkW = 1.6.dp.toPx()
+                    val fillX = trackLeft + 2.dp.toPx()
+                    val fillW = trackW - 4.dp.toPx()
+                    val fillCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
 
-            // Track pill
-            drawRoundRect(
-                color = if (p.glass) Color(0xB8070F17) else p.well,
-                topLeft = Offset(cx - trackW / 2f, 0f),
-                size = Size(trackW, size.height),
-                cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
-            )
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.28f),
-                topLeft = Offset(cx - trackW / 2f, 0f),
-                size = Size(trackW, size.height),
-                cornerRadius = CornerRadius(trackW / 2f, trackW / 2f),
-                style = Stroke(1.dp.toPx()),
-            )
-            // Center 0% mark
-            drawLine(
-                color = Color.White.copy(alpha = 0.8f),
-                start = Offset(cx - trackW / 2f + 1.dp.toPx(), midY),
-                end = Offset(cx + trackW / 2f - 1.dp.toPx(), midY),
-                strokeWidth = 1.6.dp.toPx(),
-            )
-            // Accent fill from center to thumb
-            val fillTop = min(midY, thumbY)
-            val fillH = abs(midY - thumbY)
-            if (fillH > 1f) {
-                drawRoundRect(
-                    color = p.accent,
-                    topLeft = Offset(cx - trackW / 2f + 2.dp.toPx(), fillTop),
-                    size = Size(trackW - 4.dp.toPx(), fillH),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                )
-            }
-            // Gem thumb
-            val r = (if (dragging) 10.dp else 9.dp).toPx()
-            if (dragging) {
-                drawCircle(
-                    Brush.radialGradient(listOf(Color.White.copy(0.92f), Color.Transparent), Offset(cx, thumbY), r * 1.9f),
-                    r * 1.9f,
-                    Offset(cx, thumbY),
-                )
-            } else if (p.glass) {
-                drawCircle(
-                    Brush.radialGradient(listOf(p.accent.copy(0.4f), Color.Transparent), Offset(cx, thumbY), r * 1.6f),
-                    r * 1.6f,
-                    Offset(cx, thumbY),
-                )
-            }
-            if (p.glass) {
-                drawCircle(
-                    Brush.radialGradient(
+                    val idleR = 9.dp.toPx()
+                    val dragR = 10.dp.toPx()
+                    val dragGlowR = dragR * 1.9f
+                    val idleGlowR = idleR * 1.6f
+                    val dragGlowBrush = Brush.radialGradient(listOf(Color.White.copy(0.92f), Color.Transparent), Offset.Zero, dragGlowR)
+                    val idleGlowBrush = Brush.radialGradient(listOf(p.accent.copy(0.4f), Color.Transparent), Offset.Zero, idleGlowR)
+                    val thumbIdleBrush = Brush.radialGradient(
                         listOf(Color.White, p.accent, Color.White.copy(0.68f)),
-                        Offset(cx - r * 0.28f, thumbY - r * 0.35f),
-                        r * 1.35f,
-                    ),
-                    r,
-                    Offset(cx, thumbY),
-                )
-                drawCircle(Color.White.copy(0.75f), r, Offset(cx, thumbY), style = Stroke(1.dp.toPx()))
-            } else {
-                drawCircle(p.accent, r, Offset(cx, thumbY))
-            }
-        }
+                        Offset(-idleR * 0.28f, -idleR * 0.35f),
+                        idleR * 1.35f,
+                    )
+                    val thumbDragBrush = Brush.radialGradient(
+                        listOf(Color.White, p.accent, Color.White.copy(0.68f)),
+                        Offset(-dragR * 0.28f, -dragR * 0.35f),
+                        dragR * 1.35f,
+                    )
+                    val thumbRingColor = Color.White.copy(0.75f)
+
+                    onDrawBehind {
+                        val frac = (m.liveSpeed - 0.5f).coerceIn(0f, 1f)
+                        val thumbY = botY - span * frac
+
+                        drawRoundRect(trackBg, Offset(trackLeft, 0f), Size(trackW, size.height), trackCorner)
+                        drawRoundRect(borderColor, Offset(trackLeft, 0f), Size(trackW, size.height), trackCorner, style = trackStroke)
+                        drawLine(centerMarkColor, Offset(trackLeft + 1.dp.toPx(), midY), Offset(trackLeft + trackW - 1.dp.toPx(), midY), centerMarkW)
+
+                        val fillTop = min(midY, thumbY)
+                        val fillH = abs(midY - thumbY)
+                        if (fillH > 1f) {
+                            drawRoundRect(p.accent, Offset(fillX, fillTop), Size(fillW, fillH), fillCorner)
+                        }
+
+                        val r = if (dragging) dragR else idleR
+                        translate(cx, thumbY) {
+                            if (dragging) {
+                                drawCircle(dragGlowBrush, dragGlowR, Offset.Zero)
+                            } else if (p.glass) {
+                                drawCircle(idleGlowBrush, idleGlowR, Offset.Zero)
+                            }
+                            if (p.glass) {
+                                drawCircle(if (dragging) thumbDragBrush else thumbIdleBrush, r, Offset.Zero)
+                                drawCircle(thumbRingColor, r, Offset.Zero, style = trackStroke)
+                            } else {
+                                drawCircle(p.accent, r, Offset.Zero)
+                            }
+                        }
+                    }
+                }
+        )
     }
 }
 
@@ -1053,7 +1054,7 @@ internal fun VinylDiscBadge(modifier: Modifier = Modifier) {
 internal fun Record(
     armOnRecord: Boolean,
     spinning: Boolean,
-    speed: Float,
+    speedProvider: () -> Float,
     mod: Modifier,
     interactive: Boolean = false,
     onToggle: (() -> Unit)? = null,
@@ -1066,7 +1067,7 @@ internal fun Record(
     var angle by remember { mutableFloatStateOf(0f) }
     var scratching by remember { mutableStateOf(false) }
     var pressed by remember { mutableStateOf(false) }
-    val latestSpeed by rememberUpdatedState(speed)
+    val latestSpeedProvider by rememberUpdatedState(speedProvider)
     val latestToggle by rememberUpdatedState(onToggle)
     val latestDoubleTap by rememberUpdatedState(onDoubleTap)
     val latestLongPress by rememberUpdatedState(onLongPress)
@@ -1081,23 +1082,28 @@ internal fun Record(
         }
     }
 
-    val pressScale by animateFloatAsState(
+    // Keep as State<Float> (not `by`) so reading in graphicsLayer skips recomposing Record() on press/release
+    val pressScale = animateFloatAsState(
         targetValue = if (pressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
         label = "vinylPress",
     )
 
-    // VSync-aligned vinyl spin (60/120fps smooth, zero jitter, stops in background/modals)
+    // VSync-aligned vinyl spin capped at ~60fps on 120Hz displays (silky smooth, half the Choreographer load)
     LaunchedEffect(spinning, scratching, lifecycle) {
         if (spinning && !scratching) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 var lastNanos = 0L
                 while (isActive) {
                     withFrameNanos { now ->
-                        if (lastNanos != 0L) {
-                            val dtMs = ((now - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
-                            angle = (angle + dtMs * 0.04f * latestSpeed) % 360f
+                        if (lastNanos == 0L) {
+                            lastNanos = now
+                            return@withFrameNanos
                         }
+                        val elapsed = now - lastNanos
+                        if (elapsed < 15_000_000L) return@withFrameNanos
+                        val dtMs = (elapsed / 1_000_000f).coerceIn(0f, 50f)
+                        angle = (angle + dtMs * 0.04f * latestSpeedProvider()) % 360f
                         lastNanos = now
                     }
                 }
@@ -1124,7 +1130,7 @@ internal fun Record(
                 var activeScratch = false
                 var prevAngle = atan2(startRy, startRx)
                 var smoothedDTheta = 0f
-                var rawRate = latestSpeed
+                var rawRate = latestSpeedProvider()
                 val isMini = discR < 55.dp.toPx()
                 val slopPx = if (isMini) 4.dp.toPx() else 7.dp.toPx()
                 val minStartR = (discR * 0.15f).coerceAtLeast(5.dp.toPx())
@@ -1154,7 +1160,7 @@ internal fun Record(
                                     activeScratch = true
                                     scratching = true
                                     prevAngle = atan2(ry, rx)
-                                    rawRate = latestSpeed
+                                    rawRate = latestSpeedProvider()
                                     smoothedDTheta = 0f
                                     change.consume()
                                 } else {
@@ -1219,57 +1225,62 @@ internal fun Record(
 
     // Exact v1.5 220x206 turntable coordinates
     Box(mod.then(scratchModifier).then(tapModifier)) {
-        // Spinning Vinyl Disc positioned at left=11.82%, top=9.71%, w=67.27%, h=71.84%
-        Canvas(
+        // Spinning Vinyl Disc with cached geometry inside hardware RenderNode (zero per-frame allocations)
+        Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     transformOrigin = TransformOrigin(0.4545f, 0.4563f)
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    val sc = pressScale.value
+                    scaleX = sc
+                    scaleY = sc
                     rotationZ = angle
                 }
-        ) {
-            val sx = size.width / 220f
-            val sy = size.height / 206f
-            val s = min(sx, sy)
-            val cx = 100f * sx
-            val cy = 94f * sy
-            val c = Offset(cx, cy)
-            val r = 74f * s
+                .drawWithCache {
+                    val sx = size.width / 220f
+                    val sy = size.height / 206f
+                    val s = min(sx, sy)
+                    val cx = 100f * sx
+                    val cy = 94f * sy
+                    val c = Offset(cx, cy)
+                    val r = 74f * s
+                    val discStroke = Stroke(3.6f * s)
+                    val gDarkStroke = Stroke(1.4f * s)
+                    val gLightStroke = Stroke(1.2f * s)
+                    val arcR = r * (68f / 82f)
+                    val arcTopLeft = Offset(cx - arcR, cy - arcR)
+                    val arcSize = Size(arcR * 2f, arcR * 2f)
+                    val arcStroke = Stroke(4.4f * s, cap = StrokeCap.Round)
+                    val arcColor = v.arcHighlight.copy(alpha = 0.55f)
+                    val lr = r * (27f / 82f)
+                    val labelStroke = Stroke(2.2f * s)
+                    val sheenR = r * (20f / 82f)
+                    val sheenTopLeft = Offset(cx - sheenR, cy - sheenR)
+                    val sheenSize = Size(sheenR * 2f, sheenR * 2f)
+                    val sheenStroke = Stroke(2.6f * s, cap = StrokeCap.Round)
+                    val sheenColor = v.labelSheen.copy(alpha = 0.85f)
+                    val holeStroke = Stroke(1.3f * s)
 
-            drawCircle(v.discFill, r, c)
-            drawCircle(v.discStroke, r, c, style = Stroke(3.6f * s))
-            drawCircle(v.grooveDark, r * (71f / 82f), c, style = Stroke(1.4f * s))
-            drawCircle(v.grooveLight, r * (61f / 82f), c, style = Stroke(1.2f * s))
-            drawCircle(v.grooveDark, r * (51f / 82f), c, style = Stroke(1.4f * s))
-            drawCircle(v.grooveLight, r * (41f / 82f), c, style = Stroke(1.2f * s))
+                    onDrawBehind {
+                        drawCircle(v.discFill, r, c)
+                        drawCircle(v.discStroke, r, c, style = discStroke)
+                        drawCircle(v.grooveDark, r * (71f / 82f), c, style = gDarkStroke)
+                        drawCircle(v.grooveLight, r * (61f / 82f), c, style = gLightStroke)
+                        drawCircle(v.grooveDark, r * (51f / 82f), c, style = gDarkStroke)
+                        drawCircle(v.grooveLight, r * (41f / 82f), c, style = gLightStroke)
 
-            // Specular highlight arcs
-            val arcR = r * (68f / 82f)
-            val arcTopLeft = Offset(cx - arcR, cy - arcR)
-            val arcSize = Size(arcR * 2f, arcR * 2f)
-            drawArc(v.arcHighlight.copy(alpha = 0.55f), 205f, 36f, false, arcTopLeft, arcSize, style = Stroke(4.4f * s, cap = StrokeCap.Round))
-            drawArc(v.arcHighlight.copy(alpha = 0.55f), 25f, 36f, false, arcTopLeft, arcSize, style = Stroke(4.4f * s, cap = StrokeCap.Round))
+                        drawArc(arcColor, 205f, 36f, false, arcTopLeft, arcSize, style = arcStroke)
+                        drawArc(arcColor, 25f, 36f, false, arcTopLeft, arcSize, style = arcStroke)
 
-            // Center label
-            val lr = r * (27f / 82f)
-            drawCircle(v.labelFill, lr, c)
-            drawCircle(v.labelStroke, lr, c, style = Stroke(2.2f * s))
-            val sheenR = r * (20f / 82f)
-            drawArc(
-                v.labelSheen.copy(alpha = 0.85f),
-                215f,
-                55f,
-                false,
-                Offset(cx - sheenR, cy - sheenR),
-                Size(sheenR * 2f, sheenR * 2f),
-                style = Stroke(2.6f * s, cap = StrokeCap.Round),
-            )
-            drawCircle(v.innerRing, r * (14f / 82f), c)
-            drawCircle(v.discFill, r * (6f / 82f), c)
-            drawCircle(v.labelStroke, r * (6f / 82f), c, style = Stroke(1.3f * s))
-        }
+                        drawCircle(v.labelFill, lr, c)
+                        drawCircle(v.labelStroke, lr, c, style = labelStroke)
+                        drawArc(sheenColor, 215f, 55f, false, sheenTopLeft, sheenSize, style = sheenStroke)
+                        drawCircle(v.innerRing, r * (14f / 82f), c)
+                        drawCircle(v.discFill, r * (6f / 82f), c)
+                        drawCircle(v.labelStroke, r * (6f / 82f), c, style = holeStroke)
+                    }
+                }
+        )
 
         // Tonearm base + rotating tonearm with cached Paths (zero per-frame allocations!)
         Box(
@@ -1521,7 +1532,7 @@ private fun Timeline15(m: PlayerModel) {
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Text(curText, color = if (p.glass) Color(0xFFE4EDF5) else p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-            Canvas(
+            Box(
                 Modifier
                     .weight(1f)
                     .height(20.dp)
@@ -1546,34 +1557,41 @@ private fun Timeline15(m: PlayerModel) {
                             drag = null
                         }
                     }
-            ) {
-                val cy = size.height / 2f
-                val pad = 7.dp.toPx()
-                val trackH = 4.dp.toPx()
-                val startX = pad
-                val endX = size.width - pad
-                val thumbX = startX + (endX - startX) * fraction
+                    .drawWithCache {
+                        val cy = size.height / 2f
+                        val pad = 7.dp.toPx()
+                        val trackH = 4.dp.toPx()
+                        val startX = pad
+                        val endX = size.width - pad
+                        val trackColor = Color.White.copy(alpha = 0.27f)
+                        val r = 6.5.dp.toPx()
+                        val glowR = r * 1.8f
+                        val glowBrush = Brush.radialGradient(listOf(p.accent.copy(0.45f), Color.Transparent), Offset.Zero, glowR)
+                        val thumbBrush = Brush.radialGradient(
+                            listOf(Color.White, p.accent, Color.White.copy(0.65f)),
+                            Offset(-r * 0.25f, -r * 0.35f),
+                            r * 1.35f,
+                        )
+                        val ringColor = Color.White.copy(0.75f)
+                        val ringStroke = Stroke(1.dp.toPx())
 
-                drawLine(Color.White.copy(alpha = 0.27f), Offset(startX, cy), Offset(endX, cy), trackH, StrokeCap.Round)
-                drawLine(p.accent, Offset(startX, cy), Offset(thumbX, cy), trackH, StrokeCap.Round)
+                        onDrawBehind {
+                            val thumbX = startX + (endX - startX) * fraction
+                            drawLine(trackColor, Offset(startX, cy), Offset(endX, cy), trackH, StrokeCap.Round)
+                            drawLine(p.accent, Offset(startX, cy), Offset(thumbX, cy), trackH, StrokeCap.Round)
 
-                val r = 6.5.dp.toPx()
-                if (p.glass) {
-                    drawCircle(
-                        Brush.radialGradient(listOf(p.accent.copy(0.45f), Color.Transparent), Offset(thumbX, cy), r * 1.8f),
-                        r * 1.8f,
-                        Offset(thumbX, cy),
-                    )
-                    drawCircle(
-                        Brush.radialGradient(listOf(Color.White, p.accent, Color.White.copy(0.65f)), Offset(thumbX - r * 0.25f, cy - r * 0.35f), r * 1.35f),
-                        r,
-                        Offset(thumbX, cy),
-                    )
-                    drawCircle(Color.White.copy(0.75f), r, Offset(thumbX, cy), style = Stroke(1.dp.toPx()))
-                } else {
-                    drawCircle(p.accent, r, Offset(thumbX, cy))
-                }
-            }
+                            translate(thumbX, cy) {
+                                if (p.glass) {
+                                    drawCircle(glowBrush, glowR, Offset.Zero)
+                                    drawCircle(thumbBrush, r, Offset.Zero)
+                                    drawCircle(ringColor, r, Offset.Zero, style = ringStroke)
+                                } else {
+                                    drawCircle(p.accent, r, Offset.Zero)
+                                }
+                            }
+                        }
+                    }
+            )
             Text(durText, color = if (p.glass) Color(0xFFE4EDF5) else p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
         }
     }
@@ -1687,8 +1705,10 @@ private fun Shelf(m: PlayerModel) {
                             .background(p.accent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val art by produceState<ImageBitmap?>(null, mix.art) {
-                            value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
+                        val art by produceState<ImageBitmap?>(cachedMixThumbnail(mix.art), mix.art) {
+                            if (value == null && mix.art.isNotBlank()) {
+                                value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
+                            }
                         }
                         if (art != null && !m.options.optBoolean("noCovers")) {
                             Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

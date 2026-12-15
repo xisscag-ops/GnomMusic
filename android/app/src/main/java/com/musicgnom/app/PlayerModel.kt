@@ -29,6 +29,7 @@ internal suspend fun call(args: JSONObject = JSONObject(), action: (NativeCall) 
     }
 
 private val writes = Executors.newSingleThreadExecutor()
+@Stable
 internal class PlayerModel(val host: MainActivity) {
     val scope = host.lifecycleScope
     val audio = host.getSystemService(AudioManager::class.java)

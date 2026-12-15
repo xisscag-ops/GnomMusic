@@ -5,9 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
+
+private val mixThumbCache = LruCache<Int, ImageBitmap>(24)
 
 private fun thumbnail(decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -27,10 +30,20 @@ internal fun encodeArt(resolver: ContentResolver, uri: Uri): String {
     return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 }
 
+internal fun cachedMixThumbnail(art: String): ImageBitmap? {
+    if (!art.startsWith("data:image/")) return null
+    return mixThumbCache.get(art.hashCode())
+}
+
 internal fun mixThumbnail(art: String): ImageBitmap? {
     if (!art.startsWith("data:image/") || art.length > 4_000_000) return null
+    val key = art.hashCode()
+    mixThumbCache.get(key)?.let { return it }
     return runCatching {
         val bytes = Base64.decode(art.substringAfter(','), Base64.DEFAULT)
-        thumbnail { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }?.asImageBitmap()
+        thumbnail { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
+            ?.also { it.prepareToDraw() }
+            ?.asImageBitmap()
+            ?.also { mixThumbCache.put(key, it) }
     }.getOrNull()
 }

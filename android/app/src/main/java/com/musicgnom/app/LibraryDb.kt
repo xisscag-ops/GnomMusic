@@ -3,6 +3,7 @@ package com.musicgnom.app
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +26,7 @@ internal object Engine {
     fun shuffle(size: Int, first: Int) = run(4,"","",size,first,System.nanoTime())
 }
 
+@Immutable
 internal data class Song(val id: String, val key: String, val title: String, val path: String, val uri: String, val seconds: Double) {
     fun encode() = json("id" to id, "importKey" to key, "title" to title, "nativePath" to path, "contentUri" to uri,
         "duration" to seconds, "isBlobStored" to false)
@@ -32,6 +34,7 @@ internal data class Song(val id: String, val key: String, val title: String, val
         it.id = id; it.path = path; it.contentUri = uri; it.title = title; it.durationMs = (seconds * 1000).toLong()
     }
 }
+@Immutable
 internal data class Mix(val id: String, val name: String, val keys: List<String>, val art: String = "", val online: String = "") {
     fun encode() = json("id" to id, "name" to name, "trackKeys" to JSONArray(keys),
         "customArt" to art.ifBlank { null }, "onlineTracks" to online.takeIf { it.isNotBlank() }?.let { JSONArray(it) })
