@@ -61,6 +61,7 @@ internal class PlayerModel(val host: MainActivity) {
     val currentMix get() = lib.mixes.find { it.id == mixId }
     val selected get() = lib.mixes.find { it.id == lib.selected }
     val cloud = CloudControls(this)
+    val supabase = SupabaseSync(this)
     val catalog = Catalog(this)
     private var queue: List<Service.QueueItem> = emptyList()
     private var queueSent = false
@@ -89,6 +90,7 @@ internal class PlayerModel(val host: MainActivity) {
         if (options.optBoolean("autoImportMp3")) watch(true)
         checkUpdate(false)
         cloud.account()
+        supabase.onStartup()
     }
 
     fun rebuild(keep: String? = song?.id, order: List<String> = emptyList()) {
@@ -113,7 +115,7 @@ internal class PlayerModel(val host: MainActivity) {
         if (Service.isUsingNativePlayer && song?.id == Service.activeTrackId) command(Service.ACTION_SYNC_QUEUE)
     }
 
-    fun save(added: List<String> = emptyList()) {
+    fun save(added: List<String> = emptyList(), triggerCloudSync: Boolean = true) {
         if (!ready) return
         val value = lib.copy(options=options.toString())
         val context = host.applicationContext
@@ -129,6 +131,7 @@ internal class PlayerModel(val host: MainActivity) {
                 if (added.isNotEmpty()) AutoCloudJob.enqueue(context, JSONArray(added))
             } catch (e: Exception) { scope.launch { toast("Не удалось сохранить медиатеку") } }
         }
+        if (triggerCloudSync) supabase.scheduleAutoPush()
     }
 
     fun setLiveSpeed(rate: Float, persist: Boolean = false) {
@@ -286,14 +289,78 @@ internal class PlayerModel(val host: MainActivity) {
             }
         }
         if (added.isNotEmpty()) {
-            val keys = added.map { it.key }
-            lib = lib.copy(songs=added+lib.songs,removed=lib.removed-keys.toSet(),
-                mixes=lib.mixes.map { if(it.id==DOWNLOADS) it.copy(keys=keys+it.keys) else it })
+            val cloudRows = supabase.savedCloudTracks()
+            val keyRemap = HashMap<String, String>()
+            val relinked = if (cloudRows.isEmpty()) added else {
+                val byKey = cloudRows.associateBy { it.text("importKey") }
+                val byFile = cloudRows.filter { it.text("fileName").isNotBlank() }.associateBy { it.text("fileName").lowercase() }
+                val byNorm = cloudRows.filter { it.text("title").isNotBlank() }.associateBy { Engine.normalize(it.text("title")) }
+                added.map { song ->
+                    val fname = song.path.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                    val hit = byKey[song.key] ?: byFile[fname] ?: byNorm[Engine.normalize(song.title)]
+                    if (hit != null) {
+                        val cloudKey = hit.text("importKey")
+                        if (cloudKey.isNotBlank() && cloudKey != song.key) keyRemap[cloudKey] = song.key
+                        val savedTitle = hit.text("title")
+                        if (savedTitle.isNotBlank()) song.copy(title = savedTitle) else song
+                    } else song
+                }
+            }
+            val keys = relinked.map { it.key }
+            val updatedMixes = lib.mixes.map { mix ->
+                val remapped = if (keyRemap.isEmpty()) mix.keys else mix.keys.map { keyRemap[it] ?: it }.distinct()
+                if (mix.id == DOWNLOADS) mix.copy(keys = (keys + remapped).distinct()) else mix.copy(keys = remapped)
+            }
+            lib = lib.copy(songs = relinked + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes)
             rebuild()
-            save(added.map { it.id })
-            if (!scanning) toast("Добавлено треков · " + added.size)
+            save(relinked.map { it.id })
+            if (!scanning) toast("Добавлено треков · " + relinked.size)
         }
         added
+    }
+
+    fun applyCloudMetadata(payload: JSONObject, cloudTracks: JSONArray): Int {
+        val cloudRows = cloudTracks.rows()
+        val byKey = cloudRows.associateBy { it.text("importKey") }
+        val byFile = cloudRows.filter { it.text("fileName").isNotBlank() }.associateBy { it.text("fileName").lowercase() }
+        val byNorm = cloudRows.filter { it.text("title").isNotBlank() }.associateBy { Engine.normalize(it.text("title")) }
+
+        val keyRemap = HashMap<String, String>()
+        var linked = 0
+        val updatedSongs = lib.songs.map { song ->
+            val fname = song.path.substringAfterLast('/').substringAfterLast('\\').lowercase()
+            val hit = byKey[song.key] ?: byFile[fname] ?: byNorm[Engine.normalize(song.title)]
+            if (hit != null) {
+                linked++
+                val cloudKey = hit.text("importKey")
+                if (cloudKey.isNotBlank() && cloudKey != song.key) keyRemap[cloudKey] = song.key
+                val savedTitle = hit.text("title")
+                if (savedTitle.isNotBlank()) song.copy(title = savedTitle) else song
+            } else song
+        }
+
+        val mixes = payload.list("playlists").rows().map { row ->
+            val rawKeys = row.list("trackKeys").strings()
+            val mappedKeys = rawKeys.map { keyRemap[it] ?: it }.distinct()
+            Mix(row.getString("id"), row.text("name"), mappedKeys, row.text("customArt"))
+        }.toMutableList()
+        if (mixes.none { it.id == LIKES }) mixes.add(0, Mix(LIKES, "likes", emptyList()))
+        if (mixes.none { it.id == DOWNLOADS }) mixes.add(1, Mix(DOWNLOADS, "downloads", emptyList()))
+
+        val nextOptions = payload.optJSONObject("settings") ?: options
+        options = JSONObject(nextOptions.toString())
+        liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
+        Service.volumeKeyControlsEnabled = options.optBoolean("volumeKeyControls", true)
+
+        val selectedId = payload.text("selectedPlaylistId").takeIf { id -> mixes.any { it.id == id } }.orEmpty()
+        lib = lib.copy(songs = updatedSongs, mixes = mixes, selected = selectedId)
+        rebuild()
+        if (Service.isUsingNativePlayer) {
+            command(Service.ACTION_SET_EQ)
+            command(Service.ACTION_SET_SPEED)
+        }
+        save(triggerCloudSync = false)
+        return linked
     }
 
     fun editMix(mix: Mix, remove: Boolean = false) {

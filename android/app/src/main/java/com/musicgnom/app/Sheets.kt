@@ -33,6 +33,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -177,6 +180,8 @@ private fun GnomTextInput(
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 4,
     imeAction: ImeAction = ImeAction.Default,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     onImeAction: (() -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -200,11 +205,12 @@ private fun GnomTextInput(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 maxLines = maxLines,
-                keyboardOptions = KeyboardOptions(imeAction = imeAction),
+                keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
                 keyboardActions = KeyboardActions(
                     onSearch = { onImeAction?.invoke() },
                     onDone = { onImeAction?.invoke() },
                 ),
+                visualTransformation = visualTransformation,
                 textStyle = TextStyle(color = p.textLight, fontSize = 14.5.sp, lineHeight = 20.sp),
                 cursorBrush = SolidColor(p.accent),
                 modifier = Modifier.fillMaxWidth(),
@@ -1203,6 +1209,95 @@ private fun SettingsSheet(m: PlayerModel) {
     }
     GnomGhostButton("Показать все треки", { m.select("", m.song) }, modifier = Modifier.fillMaxWidth())
 
+    SectionHeader("Аккаунт по почте")
+    val sb = m.supabase
+    var showPassword by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Icon(Icons.Default.Email, null, tint = p.accent, modifier = Modifier.size(20.dp))
+            Text("Синхронизация плейлистов", color = p.textLight, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+        }
+
+        if (!sb.isSignedIn) {
+            Text(
+                "Сохраняет плейлисты, лайки, переименования треков и настройки (без MP3-файлов). После переустановки войдите по почте и нажмите «Восстановить».",
+                color = p.textMuted,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
+            GnomTextInput(
+                value = sb.emailInput,
+                onValueChange = { sb.emailInput = it },
+                placeholder = "Почта (email@example.com)",
+                keyboardType = KeyboardType.Email,
+                imeAction = ImeAction.Next,
+            )
+            GnomTextInput(
+                value = sb.passwordInput,
+                onValueChange = { sb.passwordInput = it },
+                placeholder = "Пароль (от 6 символов)",
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                onImeAction = { sb.signIn() },
+                trailing = {
+                    Text(
+                        if (showPassword) "Скрыть" else "Показать",
+                        color = p.accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { showPassword = !showPassword },
+                    )
+                },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GnomGhostButton("Регистрация", { sb.signUp() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+                GnomPrimaryButton("Войти", { sb.signIn() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+            }
+        } else {
+            Text(sb.signedInEmail, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (sb.remoteSummary.isNotBlank()) {
+                Text(sb.remoteSummary, color = p.accent, fontSize = 12.sp)
+            }
+            SheetDivider()
+            SettingRow15(
+                title = "Автосохранение",
+                subtitle = "Автоматически обновлять плейлисты, лайки и настройки в облаке",
+                checked = sb.autoSync,
+                onCheckedChange = { sb.setAutoSyncEnabled(it) },
+            )
+            SheetDivider()
+            if (sb.confirmRestore) {
+                Text(
+                    "Восстановить плейлисты, лайки и настройки из облака? Текущие списки будут заменены.",
+                    color = p.textSoft,
+                    fontSize = 12.5.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomGhostButton("Отмена", { sb.confirmRestore = false }, modifier = Modifier.weight(1f))
+                    GnomPrimaryButton("Восстановить", { sb.restoreNow() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomPrimaryButton("Сохранить", { sb.pushNow() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+                    GnomGhostButton("Восстановить", { sb.confirmRestore = true }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+                }
+                Text(
+                    "Выйти из аккаунта",
+                    color = p.textSoft,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable(enabled = !sb.busy) { sb.signOut() }.padding(top = 6.dp),
+                )
+            }
+        }
+        if (sb.status.isNotBlank()) {
+            Text(sb.status, color = p.accent, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+    }
+
     SectionHeader("Личное облако")
     Column(
         Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(14.dp),
@@ -1273,7 +1368,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.6", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.7", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
