@@ -1,8 +1,10 @@
-const CACHE_NAME = 'music-gnom-v30';
+const CACHE_NAME = 'music-gnom-v31';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './glass.css',
+  './glass.png',
   './app.js',
   './covers.js',
   './manifest.json',

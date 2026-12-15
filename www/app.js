@@ -33,31 +33,31 @@
   }
 
   const HEART_ART_GREEN = makePlaylistArt(
-    '#88aa00',
-    '#445500',
-    '#1b2403',
-    '#bbea02',
-    `<path d="M100 144 C100 144 48 112 48 77 C48 60 61 48 76 48 C86 48 95 54 100 63 C105 54 114 48 124 48 C139 48 152 60 152 77 C152 112 100 144 100 144 Z" fill="#bbea02"/>`
+    '#347971',
+    '#16403e',
+    '#0a1a22',
+    '#7cfcdc',
+    `<path d="M100 144 C100 144 48 112 48 77 C48 60 61 48 76 48 C86 48 95 54 100 63 C105 54 114 48 124 48 C139 48 152 60 152 77 C152 112 100 144 100 144 Z" fill="#7cfcdc"/>`
   );
 
   const DOWNLOADS_ART_GREEN = makePlaylistArt(
-    '#668000',
-    '#344402',
-    '#141a02',
-    '#d9ff4d',
-    `<circle cx="100" cy="100" r="66" fill="#181f03" stroke="#7f9f02" stroke-width="5"/>
-     <circle cx="100" cy="100" r="48" fill="none" stroke="#364405" stroke-width="2"/>
-     <circle cx="100" cy="100" r="22" fill="#7f9f02" stroke="#bbea02" stroke-width="2.5"/>
-     <circle cx="100" cy="100" r="6.5" fill="#181f03"/>`
+    '#34767f',
+    '#183d49',
+    '#06151b',
+    '#7cfcdc',
+    `<circle cx="100" cy="100" r="66" fill="#0e2429" stroke="#358977" stroke-width="5"/>
+     <circle cx="100" cy="100" r="48" fill="none" stroke="#296356" stroke-width="2"/>
+     <circle cx="100" cy="100" r="22" fill="#358977" stroke="#7cfcdc" stroke-width="2.5"/>
+     <circle cx="100" cy="100" r="6.5" fill="#0e2429"/>`
   );
 
   const CUSTOM_PLAYLIST_ART_GREEN = makePlaylistArt(
-    '#7f9f02',
-    '#3d4c05',
-    '#191d03',
-    '#bbea02',
-    `<circle cx="100" cy="100" r="46" fill="none" stroke="#bbea02" stroke-width="6"/>
-     <circle cx="100" cy="100" r="15" fill="#bbea02"/>`
+    '#358977',
+    '#1c4d48',
+    '#0d232b',
+    '#7cfcdc',
+    `<circle cx="100" cy="100" r="46" fill="none" stroke="#7cfcdc" stroke-width="6"/>
+     <circle cx="100" cy="100" r="15" fill="#7cfcdc"/>`
   );
 
   const HEART_ART_TAUPE = makePlaylistArt(
@@ -227,10 +227,10 @@
     lavender: 'Лаванда',
   };
   const THEME_META_COLORS = {
-    green: '#24221c',
-    taupe: '#242321',
-    sand: '#24211e',
-    lavender: '#1e1e28',
+    green: '#06161e',
+    taupe: '#1c1819',
+    sand: '#241411',
+    lavender: '#141028',
   };
 
   function getDefaultArtForPlaylist(plId) {
@@ -2476,7 +2476,7 @@
     const toolsEl = document.querySelector('.tools-capsule');
     const topRowH = toolsEl ? toolsEl.offsetHeight : 92;
 
-    const topPad = topRowH + gap;
+    const topPad = Math.min(topRowH + gap, Math.max(0, vpH - 170));
     const cardH = Math.max(170, vpH - topPad);
 
     feedLayout.vpH = vpH;
@@ -4249,6 +4249,7 @@
   function setThumbPositionFromVisual(val) {
     const clamped = Math.max(0, Math.min(100, val));
     const ratio = (100 - clamped) / 100;
+    el.volumeTrack.style.setProperty('--level', clamped + '%');
     el.volumeThumb.style.top = `calc(${VOL_THUMB_RADIUS}px + (100% - ${VOL_THUMB_RADIUS * 2}px) * ${ratio})`;
   }
 
@@ -4951,7 +4952,7 @@
 
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', THEME_META_COLORS[validTheme] || '#24221c');
+      themeMeta.setAttribute('content', THEME_META_COLORS[validTheme] || '#06161e');
     }
 
     if (el.themeSwitcher) {

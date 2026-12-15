@@ -192,7 +192,7 @@ function createCoverQueue({ enabled, current, library, changed, status }) {
   window.addEventListener('online', () => sync(true));
   function displayTitle(title) {
     if (!site.test(title)) return title;
-    return title.replace(sites, ' ').replace(/\(\s*\)|\[\s*\]/g, ' ')
+    return title.replace(/\.(mp3|wav|flac|m4a|ogg|aac|opus)$/i, '').replace(sites, ' ').replace(/\(\s*\)|\[\s*\]/g, ' ')
       .replace(/^[\s_–|\-]+|[\s_–|\-]+$/g, '').replace(/\s+/g, ' ') || title;
   }
   return { sync, forget, displayTitle };

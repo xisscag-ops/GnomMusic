@@ -5,9 +5,12 @@
 [Скачать APK из последнего релиза](https://github.com/GnomJioff/GnomMusic/releases/latest)
 
 <p>
-  <img src="docs/settings.png" width="300" alt="Настройки и выбор темы">
-  <img src="docs/playlist.png" width="300" alt="Создание плейлиста с обложкой">
+  <img src="docs/player.png" width="246" alt="Плеер с виниловой пластинкой и стеклянными панелями">
+  <img src="docs/settings.png" width="246" alt="Настройки и выбор темы">
+  <img src="docs/playlist.png" width="246" alt="Создание плейлиста с обложкой">
 </p>
+
+В настройках можно выбрать один из четырёх оттенков стекла. Фон и оформление доступны без интернета.
 
 ## Начало работы
 
