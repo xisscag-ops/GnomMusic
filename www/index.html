@@ -24,6 +24,11 @@
 <body>
   <div class="device-shell">
     <main class="app" id="app">
+      <aside class="update-box update-banner" id="updateBanner" hidden aria-label="Обновление приложения">
+        <div><strong></strong><small role="status"></small></div>
+        <button type="button" class="primary-btn update-action">Скачать</button>
+        <button type="button" id="updateLater" aria-label="Напомнить завтра">×</button>
+      </aside>
       <!-- Основная левая колонка -->
       <section class="main-col">
         <!-- Прокручиваемая лента треков -->
@@ -557,6 +562,12 @@
               <button class="ghost-btn" type="button" id="cloudStop" hidden>Остановить</button>
             </div>
 
+            <h3 id="updatesHeading" hidden>Обновления</h3>
+            <div class="sheet-group update-box" id="updateSettings" hidden>
+              <div><strong>GnomMusic</strong><small role="status"></small></div>
+              <button type="button" class="primary-btn update-action">Проверить</button>
+            </div>
+
             <h3>Копия в файле</h3>
             <div class="sheet-group backup-group">
               <span id="backupStatusText" role="status"></span>
@@ -633,6 +644,7 @@
   <script src="online.js"></script>
   <script src="cloud.js"></script>
   <script src="app.js"></script>
+  <script src="updates.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {

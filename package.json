@@ -1,10 +1,10 @@
 {
   "name": "music-by-gnom",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Music Gnom — музыкальный плеер для Android",
   "main": "www/index.html",
   "scripts": {
-    "test": "node --check www/cloud.js && node --check www/online.js && node --check www/covers.js && node --check www/app.js && node --check www/sw.js && node --test test/catalog.test.js",
+    "test": "node --check www/updates.js && node --check www/cloud.js && node --check www/online.js && node --check www/covers.js && node --check www/app.js && node --check www/sw.js && node --test test/catalog.test.js",
     "sync": "cap sync android"
   },
   "repository": {

@@ -357,3 +357,20 @@ button:focus-visible { outline:2px solid var(--accent-neon); outline-offset:-2px
   .vinyl-disc, .playlist-name-track, .like-heart, .vinyl-press-layer { animation:none !important; }
   .vinyl-tonearm, .cover-art { transition:none; }
 }
+
+.update-box { display:flex; align-items:center; gap:8px; padding:13px; font-size:14px; }
+.update-box[hidden] { display:none; }
+.update-box > div { flex:1; min-width:0; }
+.update-box small { display:block; font-size:12px; color:var(--text-muted-light); margin-top:4px; }
+.update-box .update-action { min-height:38px; padding:8px 12px; font-size:13px; }
+.update-banner {
+  position:absolute; z-index:12; left:10px; right:calc(10px + var(--side-w) + var(--gap-main));
+  top:max(10px, env(safe-area-inset-top)); min-height:var(--top-row-h);
+  padding:12px 6px 12px 14px; gap:4px; border-radius:22px;
+  color:var(--text-light); background:var(--surface-dark); box-shadow:var(--edge);
+}
+:root:not([data-appearance=plain]) .update-banner { background:linear-gradient(115deg,rgba(var(--glow),.14),transparent),rgb(var(--ink)); }
+#updateLater { font-size:22px; line-height:1; background:none; border:none; color:var(--text-muted-light); width:34px; min-height:40px; }
+@media (prefers-reduced-motion:no-preference) {
+  .update-banner:not([hidden]) { animation:glass-in .32s ease-out; }
+}
