@@ -20,11 +20,8 @@
         </aapt:attr>
     </path>
 
-    <!-- Minimalist dark emerald vinyl disc -->
-    <path
-        android:pathData="M51.4,30.4 A22.2,22.2 0 1,0 51.4,74.8 A22.2,22.2 0 1,0 51.4,30.4 Z"
-        android:strokeColor="#FF5DDCC0"
-        android:strokeWidth="1.65">
+    <!-- Minimalist dark emerald vinyl disc fill -->
+    <path android:pathData="M51.4,30.4 A22.2,22.2 0 1,0 51.4,74.8 A22.2,22.2 0 1,0 51.4,30.4 Z">
         <aapt:attr name="android:fillColor">
             <gradient
                 android:centerX="46.5"
@@ -36,6 +33,13 @@
             </gradient>
         </aapt:attr>
     </path>
+
+    <!-- Crisp mint outer rim (separate path so VectorDrawable always strokes reliably alongside gradient fill) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M51.4,30.4 A22.2,22.2 0 1,0 51.4,74.8 A22.2,22.2 0 1,0 51.4,30.4 Z"
+        android:strokeColor="#FF5DDCC0"
+        android:strokeWidth="1.65" />
 
     <!-- Subtle inner hairline groove -->
     <path

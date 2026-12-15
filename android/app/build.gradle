@@ -14,8 +14,8 @@ android {
     defaultConfig {
         applicationId "com.musicgnom.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 34
-        versionName "2.0.21"
+        versionCode 35
+        versionName "2.0.22"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -32,6 +32,8 @@ android {
     buildTypes {
         release {
             minifyEnabled true
+            shrinkResources true
+            signingConfig signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
