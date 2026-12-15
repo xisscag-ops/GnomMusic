@@ -245,3 +245,46 @@ button:focus-visible { outline:2px solid var(--accent-neon); outline-offset:-2px
   .feed-empty-actions { margin-top:0; gap:4px; }
   .feed-empty-actions button { min-height:32px; padding:6px 12px; }
 }
+/* Search and playlist import */
+.online-sheet { max-height:100%; gap:12px; }
+.online-sheet [hidden], #resumeImport[hidden] { display:none; }
+.online-sheet form { display:grid; gap:9px; }
+.online-sheet .search-input-wrap { padding:4px 4px 4px 12px; }
+.online-sheet button, .online-sheet input, .online-sheet textarea { font-family:inherit; }
+.online-sheet textarea, #onlineName {
+  background:#050b136e; color:var(--text-light); font-size:14px; line-height:1.45;
+  border:1px solid var(--border-soft); border-radius:14px; resize:none; width:100%;
+  user-select:text; -webkit-user-select:text; padding:11px 12px;
+}
+.online-sheet textarea:focus, #onlineName:focus { outline:1px solid var(--accent-neon); }
+.online-sheet small, #onlineFeedback { font-size:12px; color:var(--text-muted-light); line-height:1.45; }
+#onlineFeedback { color:var(--accent-neon); overflow-wrap:anywhere; }
+#onlineFeedback:empty, #onlineResults:empty { display:none; }
+.online-tabs, .online-buttons { display:flex; gap:7px; }
+.online-tabs { background:#050a1244; border-radius:16px; padding:4px; }
+.online-tabs button {
+  flex:1; padding:10px 0; border-radius:13px; font-size:14px; border:0;
+  background:transparent; color:var(--text-muted-light); font-weight:600;
+}
+.online-tabs [aria-pressed=true] { color:var(--accent-neon); background:var(--lens); box-shadow:var(--sheen); }
+.online-buttons button { flex:1 1 auto; padding:10px 7px; }
+.online-sheet button:disabled { opacity:.58; }
+#onlineResults {
+  overflow-y:auto; overscroll-behavior:contain; min-height:0;
+  scrollbar-color:var(--border-soft) transparent; scrollbar-width:thin;
+}
+.online-row {
+  display:flex; gap:10px; align-items:center; padding:11px 3px;
+  border-top:1px solid var(--border-soft); font-size:14px; font-weight:500;
+}
+.online-row > span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.online-row small { display:block; font-weight:400; margin-top:3px; }
+.online-row button { min-height:37px; color:var(--accent-neon); }
+.online-row button:disabled { background:none; box-shadow:none; }
+#onlineCancel { color:#ffbcb4; }
+#onlineSearchBtn { width:100%; min-height:38px; }
+@media (max-height:510px) {
+  .online-sheet { gap:7px; padding:10px; overflow:auto; }
+  .online-sheet > * { flex-shrink:0; }
+  #onlineResults { overflow:visible; }
+}

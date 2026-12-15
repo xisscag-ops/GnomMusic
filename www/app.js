@@ -403,6 +403,7 @@
       name: pl.name,
       customArt: pl.customArt || null,
       trackKeys: collectPlaylistTrackKeys(pl, byId, loadedKeys),
+      onlineTracks: pl.onlineTracks,
     }));
 
     return {
@@ -545,6 +546,10 @@
         art: item.customArt ? `url('${item.customArt}')` : getDefaultArtForPlaylist(item.id),
         trackIds: [],
         pendingTrackKeys: Array.isArray(item.trackKeys) ? item.trackKeys.filter(Boolean) : [],
+        onlineTracks: Array.isArray(item.onlineTracks) ? item.onlineTracks.slice(0, 2000)
+          .filter(row => typeof row?.title === 'string').map(row => ({
+            title: row.title.slice(0, 250), trackId: typeof row.trackId === 'string' ? row.trackId : undefined,
+          })) : undefined,
       }));
     } else {
       refreshPlaylistDefaultArts();
@@ -885,7 +890,7 @@
     return (parts[parts.length - 1] || '').replace(/\.[^/.]+$/, '');
   }
 
-  function addNativeMp3EntriesToDownloads(entries, { silent = false } = {}) {
+  function addNativeMp3EntriesToDownloads(entries, { silent = false, keepSelection = false } = {}) {
     if (!Array.isArray(entries) || entries.length === 0) {
       updateAutoImportStatusUI();
       return 0;
@@ -949,8 +954,8 @@
         rebuildFeed({
           playlistId: state.selectedPlaylistId,
           startIndex: 0,
-          preserveTime: Boolean(keepCurrentId && state.isPlaying),
-          keepTrackId: state.isPlaying ? keepCurrentId : null,
+          preserveTime: Boolean(keepCurrentId && (state.isPlaying || keepSelection)),
+          keepTrackId: state.isPlaying || keepSelection ? keepCurrentId : null,
         });
       } else {
         coverQueue.sync();
@@ -3821,6 +3826,10 @@
 
     el.playlistModalTitle.textContent = pl.name;
     el.playlistModalSub.textContent = pluralTracks(plTracks.length);
+    const missing = pl.onlineTracks?.filter(t => !t.trackId).length || 0;
+    const resume = document.getElementById('resumeImport');
+    resume.hidden = !missing;
+    resume.textContent = 'Найти недостающие треки · ' + missing;
 
     el.playlistModalCover.innerHTML = '';
     const coverArt = document.createElement('div');
@@ -3836,7 +3845,7 @@
     if (plTracks.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'playlist-empty-msg';
-      empty.textContent = pl.id === DOWNLOADS_PLAYLIST_ID
+      empty.textContent = missing ? 'Список сохранён. Откройте поиск недостающих треков, чтобы выбрать записи.' : pl.id === DOWNLOADS_PLAYLIST_ID
         ? 'Включите автодобавление MP3 в настройках или выберите файлы в меню «Создать плейлист».'
         : 'Чтобы добавить текущий трек, нажмите «+» и выберите этот плейлист.';
       el.playlistTracksList.appendChild(empty);
@@ -4534,6 +4543,10 @@
     el.modalPlaylist.hidden = true;
     el.modalRenameTrack.hidden = true;
     el.modalSearch.hidden = true;
+    if (!onlineModal.hidden) {
+      onlineMusic.cancel();
+      onlineModal.hidden = true;
+    }
     el.modalEq.hidden = true;
     el.modalAdd.hidden = true;
     el.modalSettings.hidden = true;
@@ -4773,10 +4786,50 @@
     pullAllPhoneMp3s({ closeModalOnSuccess: false });
   });
 
+  const onlineModal = document.getElementById('modalOnline');
+  const onlineMusic = createOnlineMusic({
+    library: () => tracks,
+    open: openModal,
+    close: closeAllModals,
+    showList: openPlaylistModal,
+    addSong(file, song) {
+      if (!file?.path) throw new Error('Файл не сохранён');
+      state.deletedMp3Keys.delete(file.path);
+      addNativeMp3EntriesToDownloads([{ ...file, title: song.title }], { silent: true, keepSelection: true });
+      const track = tracks.find(t => t.nativePath === file.path);
+      if (!track) throw new Error('Не удалось добавить трек');
+      saveLibraryState(true);
+      return track;
+    },
+    storeList(draft) {
+      let pl = draft.playlist;
+      if (!pl) {
+        pl = { id: 'p_' + Date.now(), customArt: null, art: getDefaultArtForPlaylist('custom'), trackIds: [] };
+        playlists.push(pl);
+      }
+      pl.name = draft.name;
+      pl.onlineTracks = draft.rows.map(({ title, trackId }) => ({ title, trackId }));
+      pl.trackIds = [...new Set([...pl.onlineTracks.map(t => t.trackId).filter(Boolean), ...pl.trackIds])];
+      if (state.selectedPlaylistId === pl.id) {
+        rebuildFeed({ playlistId: pl.id, preserveTime: true, keepTrackId: getCurrentTrack()?.id });
+      } else {
+        renderPlaylists();
+      }
+      saveLibraryState(true);
+      return pl;
+    },
+  });
+  document.getElementById('onlineSearchBtn').onclick = () => onlineMusic.start('song', el.searchTracksInput.value);
+  document.getElementById('onlineImportBtn').onclick = () => onlineMusic.start('list');
+  document.getElementById('resumeImport').onclick = () => {
+    const pl = playlists.find(p => p.id === state.openedPlaylistId);
+    if (pl?.onlineTracks) onlineMusic.resume(pl);
+  };
+
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', closeAllModals);
   });
-  [el.modalPlaylist, el.modalPlaylistEdit, el.modalRenameTrack, el.modalSearch, el.modalEq, el.modalAdd, el.modalSettings].forEach((backdrop) => {
+  [el.modalPlaylist, el.modalPlaylistEdit, el.modalRenameTrack, el.modalSearch, el.modalEq, el.modalAdd, el.modalSettings, onlineModal].forEach((backdrop) => {
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) closeAllModals();
     });

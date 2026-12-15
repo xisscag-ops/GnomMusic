@@ -225,6 +225,7 @@
             <button type="button" class="danger-btn" id="btnDeleteOpenedPlaylist" aria-label="Удалить плейлист">🗑 Удалить</button>
           </div>
 
+          <button type="button" class="ghost-btn" id="resumeImport" hidden></button>
           <div class="playlist-tracks-list" id="playlistTracksList"></div>
         </div>
       </div>
@@ -323,11 +324,49 @@
             <button type="button" class="search-clear-btn" id="btnClearSearch" aria-label="Очистить поиск" hidden>✕</button>
           </div>
 
+          <button type="button" class="ghost-btn" id="onlineSearchBtn">Поиск в интернете и импорт плейлиста</button>
           <div class="search-results-meta" id="searchResultsMeta">0 треков</div>
           <div class="playlist-tracks-list search-results-list" id="searchResultsList"></div>
         </div>
       </div>
 
+      <div class="modal-backdrop modal-backdrop-search" id="modalOnline" hidden>
+        <section class="modal-sheet online-sheet" role="dialog" aria-modal="true" aria-labelledby="onlineHeading">
+          <div class="modal-head">
+            <h2 id="onlineHeading">Музыка из сети</h2>
+            <button type="button" class="modal-close" data-close-modal aria-label="Закрыть">✕</button>
+          </div>
+          <div class="online-tabs">
+            <button type="button" id="songMode" aria-pressed="true">Трек</button>
+            <button type="button" id="listMode" aria-pressed="false">Плейлист</button>
+          </div>
+          <form id="internetSearch">
+            <div class="search-input-wrap">
+              <input id="onlineQuery" type="search" maxlength="180" required placeholder="Исполнитель или трек" aria-label="Поиск на Audius" enterkeyhint="search">
+              <button type="submit" class="primary-btn">Найти</button>
+            </div>
+            <small>Полные треки, открытые для скачивания на Audius. Файлы сохраняются в «downloads».</small>
+          </form>
+          <form id="internetImport" hidden>
+            <textarea id="onlineSource" required rows="3" maxlength="500000" aria-label="Ссылка на плейлист или названия песен" placeholder="Ссылка на плейлист или список песен&#10;Исполнитель — название"></textarea>
+            <small>Публичные плейлисты Яндекс Музыки, Spotify и Deezer. Можно вставить по одной песне на строку.</small>
+            <div class="online-buttons">
+              <button type="button" class="ghost-btn" id="onlineChoose">TXT / M3U</button>
+              <input id="onlineFile" type="file" accept=".txt,.m3u,.m3u8,text/plain" hidden>
+              <button type="submit" class="primary-btn">Разобрать список</button>
+            </div>
+          </form>
+          <button type="button" id="backToImport" class="ghost-btn" hidden>← К списку</button>
+          <input id="onlineName" type="text" maxlength="40" aria-label="Название импортируемого плейлиста" hidden>
+          <div id="onlineFeedback" role="status" aria-live="polite"></div>
+          <div id="onlineResults"></div>
+          <div class="online-buttons" id="onlineActions" hidden>
+            <button type="button" class="ghost-btn" id="onlineSave">Сохранить</button>
+            <button type="button" class="primary-btn" id="onlineBatch">Скачать совпадения</button>
+          </div>
+          <button type="button" class="ghost-btn" id="onlineCancel" hidden>Остановить</button>
+        </section>
+      </div>
       <!-- Модальное окно: Эквалайзер -->
       <div class="modal-backdrop" id="modalEq" hidden>
         <div class="modal-sheet">
@@ -384,6 +423,11 @@
               <button type="button" class="library-action" id="btnPullAllPhoneMp3">
                 <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm5-2 6 6"/></svg>
                 <span><strong>Найти все MP3</strong><small>Собрать треки в «downloads»</small></span>
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+              </button>
+              <button type="button" class="library-action" id="onlineImportBtn">
+                <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+                <span><strong>Импорт из интернета</strong><small>Плейлист по ссылке или трек по названию</small></span>
                 <svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
               </button>
               <button type="button" class="library-action" id="btnShareTrackTelegram">
@@ -538,6 +582,7 @@
   </template>
 
   <script src="covers.js"></script>
+  <script src="online.js"></script>
   <script src="app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
