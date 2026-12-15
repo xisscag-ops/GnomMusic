@@ -537,7 +537,12 @@
               </div>
               <div id="cloudAccount" hidden>
                 <strong id="cloudUser"></strong>
-                <p>Сохраняйте треки, плейлисты и настройки в папке GnomMusic. Обновляйте копию после изменений.</p>
+                <label class="setting-row">
+                  <span>Автосохранение<small>Новые треки через Wi-Fi или мобильную сеть. При первой загрузке сохраняется вся медиатека.</small></span>
+                  <input id="cloudAuto" type="checkbox" role="switch" checked>
+                </label>
+                <small id="cloudQueue" role="status"></small>
+                <p>«Сохранить» обновит всю копию, включая плейлисты и настройки.</p>
                 <div class="cloud-actions">
                   <button class="primary-btn" id="cloudBackup" type="button">Сохранить</button>
                   <button class="ghost-btn" id="cloudRestore" type="button">Восстановить</button>

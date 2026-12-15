@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import okhttp3.MediaType;
 import okhttp3.RequestBody;
 import okhttp3.Response;
@@ -80,15 +82,44 @@ final class CloudLibrary {
     }
 
     int backup(JSONObject data, String etag, Source source) throws Exception {
+        return write(data, etag, source, null, null);
+    }
+
+    // Only the explicit manual backup may replace an existing library.
+    int append(JSONObject data, Set<String> added, Source source) throws Exception {
+        Copy remote = inspect();
+        return write(data, remote.etag, source, remote.data, added);
+    }
+
+    private int write(JSONObject data, String etag, Source source, JSONObject previous, Set<String> added) throws Exception {
         JSONArray rows = data.getJSONArray("tracks");
+        if (rows.length() == 0 && added != null) return 0;
         if (rows.length() == 0) throw new Problem("Нет треков для сохранения");
         if (etag.isEmpty()) client.mkdir();
         Map<String,String> keys = new HashMap<>();
+        JSONArray output = new JSONArray();
+        Map<String,String> known = new HashMap<>();
+        if (previous != null) {
+            JSONArray old = previous.getJSONArray("tracks");
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject track = old.getJSONObject(i);
+                known.put(track.getString("id"), track.getString("importKey"));
+            }
+        }
         int uploaded = 0;
         for (int i = 0; i < rows.length(); i++) {
             client.check();
             progress.report(true, i + 1, rows.length());
             JSONObject row = rows.getJSONObject(i);
+            if (added != null) {
+                String id = row.getString("id");
+                if (known.containsKey(id)) {
+                    keys.put(row.getString("importKey"), known.get(id));
+                    continue;
+                }
+                if (previous != null && !added.contains(id)) continue;
+                if (row.optBoolean("isBlobStored")) continue;
+            }
             String ext = row.optString("extension", ".mp3");
             if (!ext.matches("\\.(mp3|wav|ogg|flac|m4a|aac|opus|mp4|webm)")) throw new Problem("Неизвестный формат трека");
             File temp = File.createTempFile("nextcloud-", ".part", cache);
@@ -104,14 +135,17 @@ final class CloudLibrary {
                     client.put(name, RequestBody.create(AUDIO, temp), "");
                     uploaded++;
                 }
-                String key = "cloud-" + i + "-" + hash;
+                String key = previous == null ? "cloud-" + i + "-" + hash : "cloud-" + java.util.UUID.randomUUID();
                 keys.put(row.getString("importKey"), key);
                 row.put("importKey", key).put("cloudFile", name).put("size", temp.length());
                 row.remove("nativePath");
                 row.remove("contentUri");
                 row.remove("extension");
+                output.put(row);
             } finally { temp.delete(); }
         }
+        if (output.length() == 0) return 0;
+        data.put("tracks", output);
         data.put("activeTrackKey", keys.get(data.optString("activeTrackKey")));
         data.put("cloudVersion", 1).put("deletedMp3Keys", new JSONArray()).put("renamedTitles", new JSONObject());
         JSONArray lists = data.getJSONArray("playlists");
@@ -123,6 +157,34 @@ final class CloudLibrary {
                 if (key != null) mapped.put(key);
             }
             list.put("trackKeys", mapped);
+        }
+        if (previous != null) {
+            JSONArray old = previous.getJSONArray("tracks");
+            for (int i = 0; i < old.length(); i++) output.put(old.get(i));
+            previous.put("tracks", output).put("updatedAt", data.getLong("updatedAt"));
+            JSONArray originals = previous.getJSONArray("playlists");
+            Map<String,JSONObject> byId = new HashMap<>();
+            for (int i = 0; i < originals.length(); i++) {
+                JSONObject list = originals.getJSONObject(i);
+                byId.put(list.optString("id"), list);
+            }
+            for (int i = 0; i < lists.length(); i++) {
+                JSONObject list = lists.getJSONObject(i);
+                JSONArray incoming = list.getJSONArray("trackKeys");
+                JSONObject existing = byId.get(list.optString("id"));
+                if (existing == null) {
+                    if (incoming.length() > 0) originals.put(list);
+                    continue;
+                }
+                JSONArray members = existing.getJSONArray("trackKeys");
+                Set<String> seen = new HashSet<>();
+                for (int k = 0; k < members.length(); k++) seen.add(members.getString(k));
+                for (int k = 0; k < incoming.length(); k++) {
+                    String key = incoming.getString(k);
+                    if (seen.add(key)) members.put(key);
+                }
+            }
+            data = previous;
         }
         byte[] manifest = data.toString().getBytes(UTF_8);
         if (manifest.length > MAX_JSON) throw new Problem("Список медиатеки превышает 16 МБ");

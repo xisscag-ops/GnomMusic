@@ -1,6 +1,6 @@
 {
   "name": "music-by-gnom",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Music Gnom — музыкальный плеер для Android",
   "main": "www/index.html",
   "scripts": {

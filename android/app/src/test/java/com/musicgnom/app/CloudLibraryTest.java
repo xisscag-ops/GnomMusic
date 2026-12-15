@@ -108,6 +108,21 @@ public class CloudLibraryTest {
         assertEquals("plain", data.getJSONObject("settings").getString("appearance"));
     }
 
+    @Test public void autoSaveOnlyReadsNewSongsAndKeepsRemoteTracks() throws Exception {
+        CloudLibrary library = new CloudLibrary(client(), temp.newFolder(), temp.newFolder(), (u,i,n) -> {});
+        java.util.Set<String> ids = java.util.Collections.singleton("t1");
+        assertEquals(1, library.append(snapshot(), ids, row -> new ByteArrayInputStream(SONG)));
+        JSONObject next = snapshot();
+        next.getJSONArray("tracks").getJSONObject(0).put("id", "t2");
+        assertEquals(1, library.append(next, java.util.Collections.singleton("t2"),
+            row -> new ByteArrayInputStream(new byte[]{1,2,3})));
+        assertEquals(0, library.append(snapshot(), ids, row -> { throw new AssertionError("Reopened existing file"); }));
+        JSONObject copy = library.restore(tag());
+        assertEquals(2, copy.getJSONArray("tracks").length());
+        assertEquals(2, copy.getJSONArray("playlists").getJSONObject(0).getJSONArray("trackKeys").length());
+        assertEquals(2, revision);
+    }
+
     @Test public void missingFileCorruptionAndCancellationDoNotPublishOrRestorePartialCopy() throws Exception {
         NextcloudClient client = client();
         File dir = temp.newFolder();

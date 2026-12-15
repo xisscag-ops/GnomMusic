@@ -79,6 +79,7 @@ public class NextcloudPlugin extends Plugin {
         run(call, (client, store, result) -> {
             JSONObject account = client.connect(call.getString("server", ""), this::open);
             client.check();
+            AutoCloudJob.configure(getContext(), true);
             store.save(account);
             describe(account, result);
         });
@@ -87,6 +88,7 @@ public class NextcloudPlugin extends Plugin {
     @PluginMethod
     public void logout(PluginCall call) {
         run(call, (client, store, result) -> {
+            AutoCloudJob.configure(getContext(), false);
             boolean revoked = false;
             try {
                 client.use(store.read());
@@ -96,6 +98,16 @@ public class NextcloudPlugin extends Plugin {
             } finally { store.clear(); }
             result.put("revoked", revoked);
         });
+    }
+
+    @PluginMethod
+    public void autoSave(PluginCall call) {
+        try {
+            if (call.getData().has("enabled")) AutoCloudJob.configure(getContext(), call.getBoolean("enabled", true));
+            JSObject result = new JSObject();
+            AutoCloudJob.status(getContext(), result);
+            call.resolve(result);
+        } catch (Exception ex) { call.reject("Не удалось проверить очередь Nextcloud"); }
     }
 
     private CloudLibrary library(NextcloudClient client, NextcloudAccount store) throws Exception {

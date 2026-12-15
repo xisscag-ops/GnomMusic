@@ -3,6 +3,8 @@
 
     <!-- Интернет и локальные аудиофайлы -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
@@ -47,6 +49,10 @@
             </intent-filter>
 
         </activity>
+
+        <service android:name=".AutoCloudJob"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
 
         <!-- Нативный фоновый аудиосервис Music Gnom -->
         <service

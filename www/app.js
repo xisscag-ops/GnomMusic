@@ -431,7 +431,7 @@
     };
   }
 
-  function flushNativeLibrarySave(rawJson = null) {
+  function flushNativeLibrarySave(rawJson = null, addedIds = []) {
     if (nativeSaveTimer !== null) {
       clearTimeout(nativeSaveTimer);
       nativeSaveTimer = null;
@@ -440,7 +440,7 @@
     if (!nativeStorage || typeof nativeStorage.saveState !== 'function') return;
     try {
       const json = rawJson || JSON.stringify(buildLibrarySnapshot());
-      nativeStorage.saveState({ json }).catch(() => {});
+      nativeStorage.saveState({ json, addedIds }).catch(() => {});
     } catch (_) {}
   }
 
@@ -451,7 +451,7 @@
     el.backupStatusText.textContent = `Автосохранение: ${pluralTracks(tCount)}, плейлистов: ${pCount}`;
   }
 
-  function saveLibraryState(immediateNative = false) {
+  function saveLibraryState(immediateNative = false, addedIds = []) {
     try {
       const snap = buildLibrarySnapshot();
       state.libraryUpdatedAt = snap.updatedAt;
@@ -465,7 +465,7 @@
       } catch (_) {}
 
       if (immediateNative) {
-        flushNativeLibrarySave(json);
+        flushNativeLibrarySave(json, addedIds);
       } else {
         if (nativeSaveTimer !== null) clearTimeout(nativeSaveTimer);
         nativeSaveTimer = setTimeout(() => {
@@ -893,6 +893,7 @@
     }
 
     const dl = ensureDownloadsPlaylist();
+    const addedIds = [];
     let addedCount = 0;
     const hadNoTracks = tracks.length === 0;
 
@@ -941,6 +942,7 @@
       if (!dl.trackIds.includes(newTrack.id)) {
         dl.trackIds.unshift(newTrack.id);
       }
+      addedIds.push(newTrack.id);
       addedCount += 1;
     });
 
@@ -963,7 +965,7 @@
         openPlaylistModal(dl);
       }
 
-      saveLibraryState(false);
+      saveLibraryState(true, addedIds);
 
       if (!silent) {
         showToast(`В «downloads» добавлено MP3: ${addedCount}`);

@@ -247,6 +247,7 @@ public class LibraryStoragePlugin extends Plugin {
             } catch (Throwable ignored) {
             }
 
+            AutoCloudJob.enqueue(ctx, call.getArray("addedIds"));
             MusicWidgetProvider.updateAllWidgets(ctx);
 
             JSObject res = new JSObject();

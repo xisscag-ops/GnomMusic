@@ -11,11 +11,37 @@ function setupCloud({ snapshot, restore, pluralTracks, busy }) {
     status.hidden = !text;
   }
 
+  let queueTimer;
+  async function refreshQueue(options = {}) {
+    clearTimeout(queueTimer);
+    if (!api?.autoSave || get('Account').hidden) return;
+    try {
+      const info = await api.autoSave(options);
+      get('Auto').checked = info.enabled;
+      const label = !info.enabled ? 'Автосохранение выключено' :
+        info.syncing ? 'Сохраняем музыку в Nextcloud…' :
+        info.queued ? 'В очереди · ' + pluralTracks(info.queued) +
+          (info.problem ? '. ' + info.problem + ' Повторим позже.' : '') :
+        info.lastSync ? 'Последнее автосохранение · ' + new Date(info.lastSync).toLocaleString('ru-RU') :
+        'Новые треки сохранятся автоматически';
+      get('Queue').textContent = label;
+      if (info.queued && !document.hidden && !get('Panel').closest('[hidden]')) {
+        queueTimer = setTimeout(refreshQueue, 5000);
+      }
+    } catch (error) { message(error.message); }
+  }
+  get('Auto').onchange = () => refreshQueue({ enabled: get('Auto').checked });
+  document.getElementById('btnSettings').addEventListener('click', () => refreshQueue());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !panel.closest('[hidden]')) refreshQueue();
+  });
+
   function account(info) {
     get('Connect').hidden = !!info.user;
     get('Account').hidden = !info.user;
     get('User').textContent = info.user ? info.user + ' · ' + info.host : '';
     if (info.server) get('Server').value = info.server;
+    refreshQueue();
   }
 
   function controls() {
@@ -55,7 +81,7 @@ function setupCloud({ snapshot, restore, pluralTracks, busy }) {
     if (!server) return message('Введите адрес сервера Nextcloud.');
     message('Подтвердите доступ в браузере и вернитесь в плеер.');
     account(await api.connect({ server }));
-    message('Аккаунт подключён. Выберите сохранение или восстановление.');
+    message('Аккаунт подключён. Автосохранение новых треков включено.');
   });
   get('Logout').onclick = () => run(async () => {
     message('Отключаем аккаунт…');

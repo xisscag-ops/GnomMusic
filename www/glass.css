@@ -289,10 +289,12 @@ button:focus-visible { outline:2px solid var(--accent-neon); outline-offset:-2px
 .cloud-heading svg { width:32px; color:var(--accent-neon); }
 .cloud p { margin:6px 0 10px; font-size:13px; line-height:1.45; color:var(--text-muted-light); }
 .cloud #cloudStatus { margin:10px 0 0; color:var(--accent-neon); }
-.cloud input {
+.cloud input[type=url] {
   width:100%; min-height:42px; color:var(--text-light); font:inherit; border-radius:12px;
   padding:0 10px; background:#0003; border:1px solid var(--border-soft); user-select:text; -webkit-user-select:text;
 }
+.cloud .setting-row { margin-top:8px; border-block:1px solid var(--line); }
+.cloud #cloudQueue { color:var(--accent-neon); margin-top:9px; }
 .cloud input:focus { outline:1px solid var(--accent-neon); }
 .cloud input::placeholder { color:var(--text-dim); }
 .cloud-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
