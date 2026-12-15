@@ -262,27 +262,71 @@ public class MediaPlaybackService extends Service {
 
     // Independent of the track envelope and audio focus. All callbacks run on mainHandler.
     private float eqGain = 1f;
-    private float eqStartGain;
+    private float eqStartGain = 1f;
     private long eqRampStart;
-    private boolean fadingToEq;
-    private static final float EQ_FLOOR = 0.62f;
-    private static final long EQ_DOWN_MS = 300L, EQ_UP_MS = 420L;
+    private boolean eqAttaching;
+    private boolean eqHoldingSilence;
+    private boolean eqMorphing;
+    private final float[] eqRenderedBands = new float[] { 0f, 0f, 0f, 0f, 0f };
+    private final float[] eqStartBands = new float[] { 0f, 0f, 0f, 0f, 0f };
+    private final float[] eqTargetBands = new float[] { 0f, 0f, 0f, 0f, 0f };
+    private static final long EQ_ATTACH_DOWN_MS = 85L, EQ_ATTACH_HOLD_MS = 28L, EQ_MORPH_MS = 220L;
+
+    private boolean isEqAttachedToCurrentSession() {
+        if (mediaPlayer == null) return false;
+        try {
+            int sid = mediaPlayer.getAudioSessionId();
+            return sid > 0 && attachedEqSessionId == sid && (nativeDynamics != null || nativeEqualizer != null);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     private void changeEqualizer(int[] bands) {
         if (java.util.Arrays.equals(currentEqBands, bands)) return;
         currentEqBands = bands;
         activeEqBands = bands.clone();
+        for (int i = 0; i < 5; i++) eqTargetBands[i] = bands[i];
+
         if (!isUsingNativePlayer || !isPlayingNow || mediaPlayer == null) {
             cancelEqFade();
+            for (int i = 0; i < 5; i++) eqRenderedBands[i] = bands[i];
             // The latest settings are applied before start() on prepare/resume.
             return;
         }
-        // While fading out, just replace the target. During fade-in, reverse from here.
-        if (fadingToEq) return;
+
+        boolean targetHasNonZero = false;
+        for (int db : bands) {
+            if (db != 0) {
+                targetHasNonZero = true;
+                break;
+            }
+        }
+        boolean attached = isEqAttachedToCurrentSession();
+        if (!attached && !targetHasNonZero) {
+            cancelEqFade();
+            for (int i = 0; i < 5; i++) eqRenderedBands[i] = 0f;
+            return;
+        }
+
+        // If already fading to silence to attach DSP, keep fading with the updated target bands.
+        if (eqAttaching) return;
+
         mainHandler.removeCallbacks(eqFadeStep);
-        fadingToEq = true;
-        eqStartGain = eqGain;
+        for (int i = 0; i < 5; i++) eqStartBands[i] = eqRenderedBands[i];
         eqRampStart = SystemClock.uptimeMillis();
+        if (!attached) {
+            // Attach DSP once during brief silence so Android AudioFlinger never clicks/pops
+            eqAttaching = true;
+            eqHoldingSilence = false;
+            eqMorphing = false;
+            eqStartGain = eqGain;
+        } else {
+            // DSP already attached: smoothly interpolate the 5 band gains with zero click/crackle
+            eqAttaching = false;
+            eqHoldingSilence = false;
+            eqMorphing = true;
+        }
         mainHandler.post(eqFadeStep);
     }
 
@@ -292,29 +336,67 @@ public class MediaPlaybackService extends Service {
                 cancelEqFade();
                 return;
             }
-            long elapsed = SystemClock.uptimeMillis() - eqRampStart;
-            if (fadingToEq) {
-                float duration = Math.max(36f, EQ_DOWN_MS * (eqStartGain - EQ_FLOOR) / (1f - EQ_FLOOR));
-                eqGain = eqStartGain + (EQ_FLOOR - eqStartGain) * smoothstep(elapsed / duration);
-                applyEffectiveNativeVolume(currentFadeGain);
-                if (elapsed >= duration) {
-                    applyNativeEqualizer();
-                    fadingToEq = false;
-                    eqRampStart = SystemClock.uptimeMillis();
+            long now = SystemClock.uptimeMillis();
+            long elapsed = now - eqRampStart;
+
+            if (eqAttaching) {
+                if (!eqHoldingSilence) {
+                    float t = smoothstep(elapsed / (float) EQ_ATTACH_DOWN_MS);
+                    eqGain = eqStartGain * (1f - t);
+                    applyEffectiveNativeVolume(currentFadeGain);
+                    if (elapsed >= EQ_ATTACH_DOWN_MS) {
+                        eqGain = 0f;
+                        applyEffectiveNativeVolume(currentFadeGain);
+                        for (int i = 0; i < 5; i++) {
+                            eqRenderedBands[i] = 0f;
+                            eqStartBands[i] = 0f;
+                        }
+                        ensureNativeEqualizerAttached();
+                        applyRenderedEqualizerGains();
+                        eqHoldingSilence = true;
+                        eqRampStart = now;
+                    }
+                } else if (elapsed >= EQ_ATTACH_HOLD_MS) {
+                    eqAttaching = false;
+                    eqHoldingSilence = false;
+                    eqMorphing = true;
+                    eqStartGain = 0f;
+                    eqRampStart = now;
                 }
-            } else {
-                eqGain = EQ_FLOOR + (1f - EQ_FLOOR) * smoothstep(elapsed / (float) EQ_UP_MS);
-                applyEffectiveNativeVolume(currentFadeGain);
-                if (elapsed >= EQ_UP_MS) return;
+                mainHandler.postDelayed(this, 14L);
+                return;
             }
-            mainHandler.postDelayed(this, 12L);
+
+            if (eqMorphing) {
+                float t = smoothstep(elapsed / (float) EQ_MORPH_MS);
+                for (int i = 0; i < 5; i++) {
+                    eqRenderedBands[i] = eqStartBands[i] + (eqTargetBands[i] - eqStartBands[i]) * t;
+                }
+                applyRenderedEqualizerGains();
+                if (eqGain < 1f) {
+                    eqGain = eqStartGain + (1f - eqStartGain) * t;
+                    applyEffectiveNativeVolume(currentFadeGain);
+                }
+                if (elapsed >= EQ_MORPH_MS) {
+                    for (int i = 0; i < 5; i++) eqRenderedBands[i] = eqTargetBands[i];
+                    applyRenderedEqualizerGains();
+                    eqGain = 1f;
+                    applyEffectiveNativeVolume(currentFadeGain);
+                    eqMorphing = false;
+                    return;
+                }
+                mainHandler.postDelayed(this, 16L);
+            }
         }
     };
 
     private void cancelEqFade() {
         mainHandler.removeCallbacks(eqFadeStep);
-        fadingToEq = false;
+        eqAttaching = false;
+        eqHoldingSilence = false;
+        eqMorphing = false;
         eqGain = 1f;
+        eqStartGain = 1f;
     }
 
     private void startFadeScheduler() {
@@ -886,7 +968,9 @@ public class MediaPlaybackService extends Service {
         return 0f;
     }
 
-    private void applyNativeEqualizer() {
+    private static final float[] EQ_UPPER_CUTOFFS = new float[] { 120f, 460f, 1800f, 7200f, 20000f };
+
+    private void ensureNativeEqualizerAttached() {
         if (mediaPlayer == null) return;
         int sessionId;
         try {
@@ -896,64 +980,38 @@ public class MediaPlaybackService extends Service {
         }
         if (sessionId <= 0) return;
 
-        // Если аудиосессия сменилась — пересоздаём эффекты для новой сессии
         if (attachedEqSessionId != 0 && attachedEqSessionId != sessionId) {
             releaseNativeEqualizer();
         }
-
-        boolean hasNonZero = false;
-        for (int db : currentEqBands) {
-            if (db != 0) {
-                hasNonZero = true;
-                break;
-            }
-        }
-
-        if (!hasNonZero) {
-            if (nativeDynamics != null) {
-                try { nativeDynamics.setEnabled(false); } catch (Throwable ignored) {}
-            }
-            if (nativeEqualizer != null) {
-                try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
-            }
+        if (attachedEqSessionId == sessionId && (nativeDynamics != null || nativeEqualizer != null)) {
             return;
         }
 
-        // Оставляем запас до цифрового потолка при усилении любой полосы.
-        float peak = 0f;
-        for (int db : currentEqBands) peak = Math.max(peak, db);
-        float headroom = peak > 0 ? peak + 1f : 0f;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                if (nativeDynamics == null) {
-                    DynamicsProcessing.Config.Builder cfgBuilder = new DynamicsProcessing.Config.Builder(
-                        DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                        1,
-                        true,
-                        5,
-                        false,
-                        0,
-                        false,
-                        0,
-                        true
-                    );
-                    DynamicsProcessing.Config cfg = cfgBuilder.build();
-                    nativeDynamics = new DynamicsProcessing(100, sessionId, cfg);
-                    attachedEqSessionId = sessionId;
-                }
+                DynamicsProcessing.Config cfg = new DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    1,
+                    true,
+                    5,
+                    false,
+                    0,
+                    false,
+                    0,
+                    true
+                ).build();
+                nativeDynamics = new DynamicsProcessing(100, sessionId, cfg);
+                attachedEqSessionId = sessionId;
 
-                // Верхние границы 5 полос (геометрические середины между 60, 230, 910, 3600, 14000 Гц)
-                final float[] upperCutoffs = new float[] { 120f, 460f, 1800f, 7200f, 20000f };
                 DynamicsProcessing.Eq preEq = new DynamicsProcessing.Eq(true, true, 5);
                 for (int i = 0; i < 5; i++) {
                     DynamicsProcessing.EqBand band = preEq.getBand(i);
                     band.setEnabled(true);
-                    band.setCutoffFrequency(upperCutoffs[i]);
-                    band.setGain(currentEqBands[i] - headroom);
+                    band.setCutoffFrequency(EQ_UPPER_CUTOFFS[i]);
+                    band.setGain(0f);
                 }
                 nativeDynamics.setPreEqAllChannelsTo(preEq);
 
-                // Мягкий лимитер защищает от хрипов при сильном усилении басов/верхов
                 DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
                     true,
                     true,
@@ -967,13 +1025,11 @@ public class MediaPlaybackService extends Service {
                 nativeDynamics.setLimiterAllChannelsTo(limiter);
                 nativeDynamics.setEnabled(true);
 
-                // При активном DynamicsProcessing отключаем старый Equalizer, чтобы не конфликтовали
                 if (nativeEqualizer != null) {
                     try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
                 }
                 return;
             } catch (Throwable ignored) {
-                // Если на конкретном устройстве DynamicsProcessing недоступен — откатываемся на Equalizer
                 if (nativeDynamics != null) {
                     try { nativeDynamics.release(); } catch (Throwable ignored2) {}
                     nativeDynamics = null;
@@ -981,30 +1037,65 @@ public class MediaPlaybackService extends Service {
             }
         }
 
-        // 2. Универсальный фоллбэк: высокий приоритет Equalizer + интерполяция на ВСЕ аппаратные полосы
         try {
-            if (nativeEqualizer == null) {
-                nativeEqualizer = new Equalizer(100, sessionId);
-                attachedEqSessionId = sessionId;
-            }
-            short numBands = nativeEqualizer.getNumberOfBands();
-            short[] range = nativeEqualizer.getBandLevelRange();
-            short minLevel = range[0];
-            short maxLevel = range[1];
-
-            for (short i = 0; i < numBands; i++) {
-                float centerHz = nativeEqualizer.getCenterFreq(i) / 1000.0f;
-                float interpDb = interpolateEqGainDb(centerHz, currentEqBands) - headroom;
-                float scaledMb = (interpDb >= 0f)
-                    ? (interpDb / 12.0f) * maxLevel
-                    : (interpDb / 12.0f) * Math.abs(minLevel);
-                short clamped = (short) Math.max(minLevel, Math.min(maxLevel, Math.round(scaledMb)));
-                nativeEqualizer.setBandLevel(i, clamped);
-            }
+            nativeEqualizer = new Equalizer(100, sessionId);
+            attachedEqSessionId = sessionId;
             nativeEqualizer.setEnabled(true);
         } catch (Throwable ignored) {
         }
+    }
 
+    private void applyRenderedEqualizerGains() {
+        float peak = 0f;
+        for (float db : eqRenderedBands) peak = Math.max(peak, db);
+        float headroom = peak > 0.05f ? peak + 1f : 0f;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && nativeDynamics != null) {
+            try {
+                for (int i = 0; i < 5; i++) {
+                    DynamicsProcessing.EqBand band = new DynamicsProcessing.EqBand(true, EQ_UPPER_CUTOFFS[i], eqRenderedBands[i] - headroom);
+                    nativeDynamics.setPreEqBandAllChannelsTo(i, band);
+                }
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (nativeEqualizer != null) {
+            try {
+                int[] rounded = new int[5];
+                for (int i = 0; i < 5; i++) rounded[i] = Math.round(eqRenderedBands[i]);
+                short numBands = nativeEqualizer.getNumberOfBands();
+                short[] range = nativeEqualizer.getBandLevelRange();
+                short minLevel = range[0];
+                short maxLevel = range[1];
+                for (short i = 0; i < numBands; i++) {
+                    float centerHz = nativeEqualizer.getCenterFreq(i) / 1000.0f;
+                    float interpDb = interpolateEqGainDb(centerHz, rounded) - headroom;
+                    float scaledMb = (interpDb >= 0f)
+                        ? (interpDb / 12.0f) * maxLevel
+                        : (interpDb / 12.0f) * Math.abs(minLevel);
+                    short clamped = (short) Math.max(minLevel, Math.min(maxLevel, Math.round(scaledMb)));
+                    nativeEqualizer.setBandLevel(i, clamped);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void applyNativeEqualizer() {
+        if (mediaPlayer == null) return;
+        boolean hasNonZero = false;
+        for (int i = 0; i < 5; i++) {
+            eqRenderedBands[i] = currentEqBands[i];
+            eqTargetBands[i] = currentEqBands[i];
+            if (currentEqBands[i] != 0) hasNonZero = true;
+        }
+        if (!hasNonZero && !isEqAttachedToCurrentSession()) {
+            return;
+        }
+        ensureNativeEqualizerAttached();
+        applyRenderedEqualizerGains();
     }
 
     private void releaseMediaPlayer() {

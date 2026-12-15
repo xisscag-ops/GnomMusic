@@ -1295,7 +1295,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.3", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.4", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
@@ -1419,7 +1419,7 @@ private fun ColumnScope.InternetSheet(m: PlayerModel, initialImport: Boolean) {
                 )
             }
             Text(
-                "Полные треки, открытые для скачивания на Audius. Файлы сохраняются в «downloads».",
+                "Открытые треки и ремиксы (Audius, ccMixter, Archive.org) + 30с превью Deezer. Файлы сохраняются в «downloads».",
                 color = p.textMuted,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,

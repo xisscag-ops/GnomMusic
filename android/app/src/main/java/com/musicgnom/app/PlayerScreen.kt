@@ -186,21 +186,22 @@ private fun Sidebar(m: PlayerModel) {
         }
     }
 
-    // Silky v1.5 exponential inertia glide (slightly slower follow + gentle deceleration to stop)
-    LaunchedEffect(targetVol, draggingVol) {
-        var lastNanos = 0L
-        while (abs(targetVol - visualVol) > 0.0005f) {
-            withFrameNanos { now ->
-                if (lastNanos != 0L) {
-                    val dtMs = ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
-                    val tauMs = if (draggingVol) 130f else 165f
+    // Silky v1.5 exponential inertia glide: starts moving immediately on frame 1, lags slightly on fast drags, glides softly to a stop
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            snapshotFlow { abs(targetVol - visualVol) > 0.0004f }.first { it }
+            var lastNanos = 0L
+            while (abs(targetVol - visualVol) > 0.0004f) {
+                withFrameNanos { now ->
+                    val dtMs = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
+                    lastNanos = now
+                    val tauMs = if (draggingVol) 45f else 95f
                     val alpha = 1f - exp(-dtMs / tauMs)
                     visualVol += (targetVol - visualVol) * alpha
                 }
-                lastNanos = now
             }
+            visualVol = targetVol
         }
-        visualVol = targetVol
     }
 
     Column(

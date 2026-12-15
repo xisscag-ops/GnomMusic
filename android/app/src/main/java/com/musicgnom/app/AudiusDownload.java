@@ -37,8 +37,11 @@ final class AudiusDownload {
 
     void copyArchive(String rawUrl, File temp, Progress progress) throws IOException {
         URL parsed = new URL(rawUrl);
-        if (!"https".equals(parsed.getProtocol()) || !"archive.org".equalsIgnoreCase(parsed.getHost())
-            || parsed.getPath() == null || !parsed.getPath().startsWith("/download/")) {
+        String host = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase(java.util.Locale.ROOT);
+        String path = parsed.getPath() == null ? "" : parsed.getPath();
+        boolean allowed = ("archive.org".equals(host) && path.startsWith("/download/"))
+            || ("ccmixter.org".equals(host) && path.startsWith("/content/"));
+        if (!"https".equals(parsed.getProtocol()) || !allowed) {
             throw new IOException("Недопустимый адрес файла");
         }
         copyFrom(parsed, temp, progress);
