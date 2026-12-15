@@ -22,6 +22,7 @@ internal class MainActivity : VolumeActivity() {
     private var picking: NativeCall? = null
     private var requesting: NativeCall? = null
     internal lateinit var model: PlayerModel
+    private val playbackListener = PlaybackEvents.Listener { message -> model.receive(message) }
     private val audio = registerForActivityResult(StartActivityForResult()) { result ->
         picking?.let { files.onPickAudioResult(it, result) }
         picking = null
@@ -72,15 +73,32 @@ internal class MainActivity : VolumeActivity() {
         }
         return handled
     }
+    internal fun ensurePlaybackListener() {
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+            && PlaybackEvents.listener !== playbackListener) {
+            PlaybackEvents.listener = playbackListener
+            MediaPlaybackService.resumeProgress()
+        }
+    }
     override fun onStart() {
         super.onStart()
-        PlaybackEvents.listener = PlaybackEvents.Listener { message -> model.receive(message) }
+        PlaybackEvents.listener = playbackListener
         MediaPlaybackService.resumeProgress()
         model.receive("state")
         scanner.handleOnResume()
     }
+    override fun onResume() {
+        super.onResume()
+        if (PlaybackEvents.listener !== playbackListener) {
+            PlaybackEvents.listener = playbackListener
+            MediaPlaybackService.resumeProgress()
+            model.receive("state")
+        }
+    }
     override fun onStop() {
-        PlaybackEvents.listener = null
+        if (PlaybackEvents.listener === playbackListener) {
+            PlaybackEvents.listener = null
+        }
         super.onStop()
     }
     override fun onDestroy() {

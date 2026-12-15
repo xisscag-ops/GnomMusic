@@ -225,6 +225,7 @@ internal class PlayerModel(val host: MainActivity) {
 
     fun command(action: String, at: Long = 0) {
         val track = song ?: return
+        host.ensurePlaybackListener()
         val intent = Intent(host,Service::class.java).setAction(action)
             .putExtra("positionMs", at).putExtra("playbackRate",speed).putExtra("bands",bands)
             .putExtra("eqBands", bands).putExtra("activeIndex",index)
@@ -256,17 +257,24 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     fun receive(event: String) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            host.runOnUiThread { receive(event) }
+            return
+        }
         if (event == "nativeError") toast("Не удалось воспроизвести трек")
         if (event == "togglePlayPause") { toggle(); return }
         if (event == "next" || event == "prev") { play(index + if(event=="next") 1 else -1); return }
         if (event != "progress") {
             volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
             playing = Service.isPlayingNow
-            if (Service.isUsingNativePlayer && Service.activeTrackId != song?.id && (playing || event=="track")) {
-                if (options.optBoolean("shuffle")) rebuild(Service.activeTrackId,JSONArray(Service.activeQueueIdsJson).strings())
-                val target = feed.indexOfFirst { it.id == Service.activeTrackId }
-                if (target >= 0) index = target
-            }
+        } else if (playing != Service.isPlayingNow) {
+            playing = Service.isPlayingNow
+        }
+        if (Service.isUsingNativePlayer && Service.activeTrackId.isNotEmpty()
+            && Service.activeTrackId != song?.id && (playing || event == "track")) {
+            if (options.optBoolean("shuffle")) rebuild(Service.activeTrackId,JSONArray(Service.activeQueueIdsJson).strings())
+            val target = feed.indexOfFirst { it.id == Service.activeTrackId }
+            if (target >= 0) index = target
         }
         if (Service.activeTrackId == song?.id) {
             position = Service.activePositionMs

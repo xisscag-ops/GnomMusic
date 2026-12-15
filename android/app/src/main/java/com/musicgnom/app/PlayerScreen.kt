@@ -1466,6 +1466,12 @@ private fun Transport(m: PlayerModel) {
                 }
 
                 // Glowing Play / Pause Gem Orb
+                val isPlaying = m.playing
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isPlaying) 1f else 0.96f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+                    label = "playPauseScale",
+                )
                 Box(
                     Modifier
                         .size(64.dp)
@@ -1474,9 +1480,9 @@ private fun Transport(m: PlayerModel) {
                         .clickable { m.toggle() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(Modifier.size(30.dp)) {
+                    Canvas(Modifier.size(30.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
                         val dark = p.pillDark
-                        if (m.playing) {
+                        if (isPlaying) {
                             val barW = size.width * 0.19f
                             val barH = size.height * 0.62f
                             val top = (size.height - barH) / 2f
@@ -1536,7 +1542,7 @@ private fun Timeline15(m: PlayerModel) {
                 Modifier
                     .weight(1f)
                     .height(20.dp)
-                    .pointerInput(m.duration) {
+                    .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             fun frac(x: Float): Float {
@@ -1545,16 +1551,23 @@ private fun Timeline15(m: PlayerModel) {
                             }
                             var cur = frac(down.position.x)
                             drag = cur
-                            drag(down.id) {
-                                cur = frac(it.position.x)
-                                drag = cur
-                                it.consume()
+                            var completed = false
+                            try {
+                                completed = drag(down.id) {
+                                    cur = frac(it.position.x)
+                                    drag = cur
+                                    it.consume()
+                                }
+                            } finally {
+                                val dur = m.duration
+                                if (completed && dur > 0L) {
+                                    m.position = (cur * dur).toLong()
+                                    if (MediaPlaybackService.isUsingNativePlayer) {
+                                        m.command(MediaPlaybackService.ACTION_SEEK_NATIVE, m.position)
+                                    }
+                                }
+                                drag = null
                             }
-                            m.position = (cur * m.duration).toLong()
-                            if (MediaPlaybackService.isUsingNativePlayer) {
-                                m.command(MediaPlaybackService.ACTION_SEEK_NATIVE, m.position)
-                            }
-                            drag = null
                         }
                     }
                     .drawWithCache {
@@ -1576,7 +1589,8 @@ private fun Timeline15(m: PlayerModel) {
                         val ringStroke = Stroke(1.dp.toPx())
 
                         onDrawBehind {
-                            val thumbX = startX + (endX - startX) * fraction
+                            val f = drag ?: (m.position.toFloat() / m.duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val thumbX = startX + (endX - startX) * f
                             drawLine(trackColor, Offset(startX, cy), Offset(endX, cy), trackH, StrokeCap.Round)
                             drawLine(p.accent, Offset(startX, cy), Offset(thumbX, cy), trackH, StrokeCap.Round)
 

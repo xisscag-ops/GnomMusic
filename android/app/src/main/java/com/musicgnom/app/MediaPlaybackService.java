@@ -714,25 +714,34 @@ public class MediaPlaybackService extends Service {
         playWhenPrepared = true;
         if (mediaPlayer != null && currentSourceKey != null) {
             try {
-                pausedByTransientFocus = false;
-                isDucked = false;
-                requestAudioFocus();
-                resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
-                applyEffectiveNativeVolume(0.2f);
-                applyNativeEqualizer();
-                mediaPlayer.play();
-                applyNativePlaybackSpeed(false);
-                isUsingNativePlayer = true;
-                isPlayingNow = true;
-                currentPositionMs = mediaPlayer.getCurrentPosition();
-                activePositionMs = currentPositionMs;
-                updateMediaSessionState();
-                applyVolumeRoutingMode();
-                updateNotification();
-                startProgressTicker();
-                startFadeScheduler();
-                PlaybackEvents.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
-                return;
+                int state = mediaPlayer.getPlaybackState();
+                if (state == Player.STATE_READY || state == Player.STATE_BUFFERING || state == Player.STATE_ENDED) {
+                    pausedByTransientFocus = false;
+                    isDucked = false;
+                    requestAudioFocus();
+                    if (state == Player.STATE_ENDED) {
+                        mediaPlayer.seekTo(0);
+                    }
+                    resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
+                    applyEffectiveNativeVolume(0.2f);
+                    applyNativeEqualizer();
+                    mediaPlayer.play();
+                    applyNativePlaybackSpeed(false);
+                    isUsingNativePlayer = true;
+                    isPlayingNow = true;
+                    currentPositionMs = mediaPlayer.getCurrentPosition();
+                    long dur = mediaPlayer.getDuration();
+                    if (dur > 0) currentDurationMs = dur;
+                    activePositionMs = currentPositionMs;
+                    activeDurationMs = currentDurationMs;
+                    updateMediaSessionState();
+                    applyVolumeRoutingMode();
+                    updateNotification();
+                    startProgressTicker();
+                    startFadeScheduler();
+                    PlaybackEvents.dispatchPlaybackState(true, currentPositionMs, currentDurationMs);
+                    return;
+                }
             } catch (Throwable ignored) {
             }
         }
@@ -833,7 +842,23 @@ public class MediaPlaybackService extends Service {
 
     static void resumeProgress() {
         MediaPlaybackService service = runningInstance;
-        if (service != null) service.mainHandler.post(service::startProgressTicker);
+        if (service != null) {
+            service.mainHandler.post(() -> {
+                service.screenIsOff = false;
+                if (service.isUsingNativePlayer && service.mediaPlayer != null) {
+                    try {
+                        service.currentPositionMs = service.mediaPlayer.getCurrentPosition();
+                        long dur = service.mediaPlayer.getDuration();
+                        if (dur > 0) service.currentDurationMs = dur;
+                        activePositionMs = service.currentPositionMs;
+                        activeDurationMs = service.currentDurationMs;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                PlaybackEvents.dispatchPlaybackState(isPlayingNow, activePositionMs, activeDurationMs);
+                service.startProgressTicker();
+            });
+        }
     }
 
     private void startProgressTicker() {
@@ -1798,8 +1823,9 @@ public class MediaPlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         boolean isSyncOnly = intent != null && ACTION_SYNC_QUEUE.equals(intent.getAction());
-        boolean fgLaunch = intent != null && intent.getBooleanExtra("isForegroundLaunch", false);
-        if (!foregroundStarted && (!isSyncOnly || fgLaunch || isPlayingNow)) {
+        boolean fgLaunch = intent != null && (intent.getBooleanExtra("isForegroundLaunch", false)
+            || ACTION_PLAY_NATIVE.equals(intent.getAction()));
+        if (fgLaunch || (!foregroundStarted && (!isSyncOnly || isPlayingNow))) {
             startInForegroundCompat(buildNotification());
         }
 
