@@ -10,6 +10,14 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
+  <script>
+    // Restore the palette before loading any wallpaper.
+    try {
+      const settings = JSON.parse(localStorage.getItem('music_gnom_settings_v2') || '{}');
+      if (settings.appearance === 'plain') document.documentElement.dataset.appearance = 'plain';
+      if (['taupe', 'sand', 'lavender'].includes(settings.theme)) document.documentElement.dataset.theme = settings.theme;
+    } catch (_) {}
+  </script>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="glass.css" />
 </head>
@@ -449,7 +457,11 @@
             <button class="modal-close" data-close-modal type="button" aria-label="Закрыть"><svg class="sheet-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
           </div>
           <div class="sheet-content">
-            <h3>Тема</h3>
+            <h3>Оформление</h3>
+            <div class="online-tabs appearance-options" id="appearancePicker" role="group" aria-label="Стиль интерфейса">
+              <button type="button" data-appearance-choice="glass" aria-pressed="true">Жидкое стекло</button>
+              <button type="button" data-appearance-choice="plain" aria-pressed="false">Обычный</button>
+            </div>
             <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Цвет интерфейса">
               <button type="button" class="theme-chip is-active" data-theme-choice="green" aria-pressed="true">
                 <span class="theme-swatch" aria-hidden="true"></span>Зелёный
@@ -509,7 +521,38 @@
             </div>
             <button type="button" class="ghost-btn full-width-btn" id="btnResetPlaylistFilter">Показать все треки</button>
 
-            <h3>Резервная копия</h3>
+            <h3>Личное облако</h3>
+            <div class="sheet-group cloud" id="cloudPanel">
+              <div class="cloud-heading">
+                <svg viewBox="0 0 52 24" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true"><circle cx="26" cy="12" r="9"/><circle cx="7" cy="12" r="5"/><circle cx="45" cy="12" r="5"/><path d="M12 12h5m18 0h5"/></svg>
+                <strong>Nextcloud</strong>
+              </div>
+              <div id="cloudConnect">
+                <p>Создайте аккаунт по почте у провайдера Nextcloud. Введите адрес сервера из письма и подтвердите вход в браузере.</p>
+                <input type="url" inputmode="url" placeholder="https://cloud.example.com" id="cloudServer" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Адрес сервера Nextcloud">
+                <div class="cloud-actions">
+                  <button class="ghost-btn" id="cloudSignup" type="button">Регистрация</button>
+                  <button class="primary-btn" id="cloudLogin" type="button">Войти</button>
+                </div>
+              </div>
+              <div id="cloudAccount" hidden>
+                <strong id="cloudUser"></strong>
+                <p>Сохраняйте треки, плейлисты и настройки в папке GnomMusic. Обновляйте копию после изменений.</p>
+                <div class="cloud-actions">
+                  <button class="primary-btn" id="cloudBackup" type="button">Сохранить</button>
+                  <button class="ghost-btn" id="cloudRestore" type="button">Восстановить</button>
+                </div>
+                <button class="cloud-link" id="cloudLogout" type="button">Выйти из аккаунта</button>
+              </div>
+              <p id="cloudStatus" role="status" hidden></p>
+              <div id="cloudConfirm" class="cloud-actions" hidden>
+                <button class="ghost-btn" id="cloudNo" type="button">Отмена</button>
+                <button class="primary-btn" id="cloudYes" type="button">Продолжить</button>
+              </div>
+              <button class="ghost-btn" type="button" id="cloudStop" hidden>Остановить</button>
+            </div>
+
+            <h3>Копия в файле</h3>
             <div class="sheet-group backup-group">
               <span id="backupStatusText" role="status"></span>
               <button type="button" class="ghost-btn" id="btnExportTelegram">В Telegram</button>
@@ -583,6 +626,7 @@
 
   <script src="covers.js"></script>
   <script src="online.js"></script>
+  <script src="cloud.js"></script>
   <script src="app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {

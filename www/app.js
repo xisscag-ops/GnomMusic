@@ -201,7 +201,8 @@
     importedMp3Keys: new Set(),
     deletedMp3Keys: new Set(),
     renamedTitles: {}, // { [importKey || id]: 'Новое название' }
-    theme: 'green', // 'green' | 'taupe'
+    theme: 'green',
+    appearance: 'glass',
     autoImportMp3: false,
     noCovers: false,
     autoPlayOnScroll: true,
@@ -417,6 +418,7 @@
       activeTrackKey: activeTrackKey || null,
       settings: {
         theme: state.theme,
+        appearance: state.appearance,
         autoImportMp3: state.autoImportMp3,
         noCovers: state.noCovers,
         autoPlayOnScroll: state.autoPlayOnScroll,
@@ -454,11 +456,13 @@
       const snap = buildLibrarySnapshot();
       state.libraryUpdatedAt = snap.updatedAt;
       const json = JSON.stringify(snap);
-      localStorage.setItem(LIBRARY_STORAGE_KEY, json);
-      // Дублируем в старые ключи для обратной совместимости
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(snap.settings));
-      localStorage.setItem(RENAMED_TRACKS_KEY, JSON.stringify(snap.renamedTitles));
-      localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(snap.playlists));
+      // Large libraries can exceed the WebView quota. Always flush the native copy.
+      try {
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(snap.settings));
+        localStorage.setItem(LIBRARY_STORAGE_KEY, json);
+        localStorage.setItem(RENAMED_TRACKS_KEY, JSON.stringify(snap.renamedTitles));
+        localStorage.setItem(PLAYLISTS_STORAGE_KEY, JSON.stringify(snap.playlists));
+      } catch (_) {}
 
       if (immediateNative) {
         flushNativeLibrarySave(json);
@@ -499,6 +503,7 @@
 
   function applySettingsObject(saved) {
     if (!saved || typeof saved !== 'object') return;
+    state.appearance = saved.appearance === 'plain' ? 'plain' : 'glass';
     if (VALID_THEMES.includes(saved.theme)) state.theme = saved.theme;
     if (typeof saved.autoImportMp3 === 'boolean') state.autoImportMp3 = saved.autoImportMp3;
     if (typeof saved.noCovers === 'boolean') state.noCovers = saved.noCovers;
@@ -869,17 +874,8 @@
     const count = dl ? getPlaylistTracks(dl).length : 0;
     const hasNative = Boolean(getNativeScannerPlugin());
 
-    if (customNote) {
-      el.autoImportStatus.textContent = customNote;
-    } else if (!state.autoImportMp3) {
-      el.autoImportStatus.textContent = count > 0
-        ? `Выключено • в «downloads»: ${count} MP3`
-        : 'Выключено';
-    } else if (hasNative) {
-      el.autoImportStatus.textContent = `Активно • в «downloads»: ${count} MP3`;
-    } else {
-      el.autoImportStatus.textContent = `Активно для загрузок • в «downloads»: ${count}`;
-    }
+    el.autoImportStatus.textContent = customNote ||
+      (state.autoImportMp3 ? 'Активно' : 'Выключено') + ' · ' + pluralTracks(count);
 
     el.btnScanMp3Now.textContent = hasNative ? 'Сканировать MP3' : 'Выбрать MP3';
   }
@@ -1268,20 +1264,32 @@
       gain.cancelScheduledValues(now);
       gain.setValueAtTime(currentGain, now);
     }
-    const switchTime = playing ? now + 0.184 : now;
-    if (playing) gain.linearRampToValueAtTime(0, now + 0.16);
-    eqNodes.forEach((node, idx) => {
-      node.gain.cancelScheduledValues(now);
-      node.gain.setValueAtTime(webEqTarget[idx], switchTime);
-    });
     const peak = Math.max(0, ...webEqTarget);
     const target = peak ? Math.pow(10, -(peak + 1) / 20) : 1;
+    // Match native smoothstep without stacking dips when retargeted.
+    const ramp = (param, start, from, to, duration) => {
+      for (let i = 1; i <= 20; i++) {
+        const t = i / 20;
+        param.linearRampToValueAtTime(from + (to - from) * smoothstep01(t), start + duration * t);
+      }
+    };
+    const switchTime = now + .30;
+    const floor = Math.min(gain.value, target * .62);
     if (playing) {
-      gain.setValueAtTime(0, switchTime + 0.012);
-      gain.linearRampToValueAtTime(target, switchTime + 0.272);
-    } else {
-      gain.setValueAtTime(target, now);
-    }
+      ramp(gain, now, gain.value, floor, .30);
+      gain.setValueAtTime(floor, switchTime + .06);
+      ramp(gain, switchTime + .06, floor, target, .42);
+    } else gain.setValueAtTime(target, now);
+    eqNodes.forEach((node, idx) => {
+      const band = node.gain;
+      const before = band.value;
+      band.cancelScheduledValues(now);
+      if (playing) {
+        band.setValueAtTime(before, now);
+        band.setValueAtTime(before, switchTime);
+        ramp(band, switchTime, before, webEqTarget[idx], .06);
+      } else band.setValueAtTime(webEqTarget[idx], now);
+    });
   }
 
   function syncEqToActiveEngine(persist = false) {
@@ -1393,6 +1401,8 @@
   function updateSlotSpeedUI(slot, displayRate = speedMotion.visual) {
     if (!slot || !slot.speedReadout || !slot.speedThumb || !slot.speedFill) return;
     const rate = clampSpeed(displayRate);
+    if (slot.displayRate === rate) return;
+    slot.displayRate = slot.visible ? rate : null;
     const deltaPct = Math.round((rate - 1.0) * 100);
     const label = formatSpeedPercent(rate);
 
@@ -1428,7 +1438,8 @@
       try {
         const anims = slot.vinylDisc.getAnimations();
         for (let j = 0; j < anims.length; j++) {
-          anims[j].playbackRate = rate;
+          if (anims[j].updatePlaybackRate) anims[j].updatePlaybackRate(rate);
+          else anims[j].playbackRate = rate;
         }
       } catch (_) {}
     }
@@ -1560,9 +1571,10 @@
           if (!sameOrder) {
             const byId = new Map(state.feedTracks.map((t) => [t.id, t]));
             const reordered = ids.map((id) => byId.get(id)).filter(Boolean);
+            const included = new Set(reordered);
             // Добавляем любые не-нативные треки, если такие есть
             state.feedTracks.forEach((t) => {
-              if (!reordered.includes(t)) reordered.push(t);
+              if (!included.has(t)) reordered.push(t);
             });
             if (reordered.length === state.feedTracks.length) {
               const targetIdx = Math.max(0, reordered.findIndex((t) => t.id === trackId));
@@ -2392,6 +2404,7 @@
     slot.trackId = track.id;
 
     if (trackChanged) {
+      slot.deckMotion?.cancel();
       resetSlotDeleteConfirm(slot);
       resetSlotLikeHeart(slot);
       resetSlotVinylPress(slot);
@@ -2405,8 +2418,23 @@
     const nextArt = trackArtwork(track);
     const wantVinyl = !nextArt;
     if (slot.isVinyl !== wantVinyl) {
+      // Only measure the stationary current card when its artwork arrives.
+      const animate = !trackChanged && slot.isActive && !wantVinyl && !state.noCovers &&
+        !motion.dragging && !motion.gliding && !document.hidden &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const deck = animate && slot.cover.querySelector('.turntable');
+      const from = deck && deck.getBoundingClientRect();
       slot.cover.classList.toggle('is-vinyl', wantVinyl);
       slot.isVinyl = wantVinyl;
+      slot.deckMotion?.cancel();
+      if (from?.width && deck.animate) {
+        const to = deck.getBoundingClientRect();
+        if (to.width) slot.deckMotion = deck.animate([
+          { transformOrigin: '0 0', transform: 'translate(' + (from.x - to.x) + 'px,' +
+            (from.y - to.y) + 'px) scale(' + from.width / to.width + ')' },
+          { transformOrigin: '0 0', transform: 'none' },
+        ], { duration: 480, easing: 'cubic-bezier(.22,.72,.26,1)' });
+      }
     }
 
     if (slot.artValue !== nextArt) {
@@ -2470,6 +2498,7 @@
       if (!slot.visible) {
         slot.el.style.display = '';
         slot.visible = true;
+        slot.displayRate = null;
       }
 
       const y = feedLayout.topPad + vIdx * stride - feedScrollY;
@@ -2834,26 +2863,25 @@
 
     let duration;
     let m0;
-    if (isSingleStepSnap) {
-      duration = Math.max(190, Math.min(310, 275 - Math.min(75, speed * 45)));
-      m0 = 2.2;
-    } else if (speed > 0.15) {
-      const tMin = Math.min(720, 200 + Math.sqrt(trackSpan) * 135);
-      const tMax = Math.min(1260, 260 + Math.sqrt(trackSpan) * 235);
-      duration = Math.max(tMin, Math.min(tMax, (2.15 * Math.abs(delta)) / speed));
-      const rawM0 = (releaseVelPxMs * duration) / delta;
-      m0 = Math.max(1.6, Math.min(2.85, rawM0));
+    // Ease buttons from rest and carry the release velocity into a swipe.
+    // A slope in [0, 3] keeps the Hermite curve monotonic.
+    const moving = speed > .08 && releaseVelPxMs * delta > 0;
+    const distance = Math.sqrt(trackSpan);
+    if (isSingleStepSnap || !moving) {
+      duration = Math.max(190, Math.min(460, 160 + distance * 225 - Math.min(80, speed * 24)));
     } else {
-      duration = Math.max(210, Math.min(440, 175 + Math.sqrt(trackSpan) * 165));
-      m0 = 2.15;
+      const minMs = Math.min(720, 210 + distance * 140);
+      const maxMs = Math.min(1260, 255 + distance * 260);
+      duration = Math.max(minMs, Math.min(maxMs, 2.15 * Math.abs(delta) / speed));
     }
-
-    const startTime = performance.now();
+    m0 = moving ? Math.min(3, releaseVelPxMs * duration / delta) : 0;
+    let lastFrame = performance.now(), elapsed = 0;
     motion.gliding = true;
     setSwipingBodyState(true);
 
     function tick(now) {
-      const elapsed = now - startTime;
+      elapsed += Math.max(0, Math.min(40, now - lastFrame));
+      lastFrame = now;
       const u = Math.min(1, elapsed / duration);
       const u2 = u * u;
       const u3 = u2 * u;
@@ -2870,7 +2898,6 @@
         setSwipingBodyState(false);
         feedScrollY = targetTop;
         feedVirtualIndex = safeVIdx;
-        renderFeedViewport(false);
         commitActiveTrackIndex(safeVIdx, shouldPlay);
       }
     }
@@ -2894,12 +2921,13 @@
       const dt = Math.min(34, Math.max(1, now - lastT));
       lastT = now;
 
-      const nextTop = feedScrollY + v * dt;
+      const friction = Math.exp(-0.0024 * dt);
+      const nextTop = feedScrollY + v * (1 - friction) / 0.0024;
       const nextPos = circular ? nextTop : Math.max(0, Math.min(maxTop, nextTop));
       feedScrollY = nextPos;
       const visualVIdx = renderFeedViewport(false);
 
-      v *= Math.exp(-0.0024 * dt);
+      v *= friction;
 
       const hitEdge = !circular && ((nextPos === 0 && v < 0) || (nextPos === maxTop && v > 0));
       if (Math.abs(v) > 0.04 && !hitEdge) {
@@ -3365,12 +3393,12 @@
         cancelVinylScratch(false);
         motion.pendingDrag = false;
         motion.dragging = true;
-        motion.dragBaseY = e.clientY;
+        motion.dragBaseY = motion.startY + Math.sign(dy) * threshold;
         motion.dragBaseScrollTop = feedScrollY;
         motion.samples = [];
         pushSample(e.clientY, performance.now());
 
-            el.feedScroller.classList.add('is-dragging');
+        el.feedScroller.classList.add('is-dragging');
         el.controlsDock.classList.add('is-dragging');
         setSwipingBodyState(true);
         motion.suppressClickUntil = performance.now() + 500;
@@ -3555,6 +3583,7 @@
   // ==========================================================================
   // Stationary Controls Rendering & Handlers
   // ==========================================================================
+  let lastProgressTrack = null, lastProgressPct = 0;
   let lastShownCurrentLabel = '';
   let lastShownDurationLabel = '';
 
@@ -3569,6 +3598,8 @@
         el.timeDuration.textContent = '0:00';
         lastShownDurationLabel = '0:00';
       }
+      lastProgressTrack = null;
+      el.progressTrack.classList.remove('is-advancing');
       el.progressFill.style.width = '0%';
       el.progressThumb.style.left = '0%';
       el.progressTrack.setAttribute('aria-valuenow', '0');
@@ -3601,7 +3632,11 @@
       lastShownDurationLabel = durLabel;
     }
 
-    el.progressFill.style.width = `${pct}%`;
+    el.progressTrack.classList.toggle('is-advancing', state.isPlaying && !seeking &&
+      lastProgressTrack === track && pct >= lastProgressPct && pct - lastProgressPct < 2);
+    lastProgressTrack = track;
+    lastProgressPct = pct;
+    el.progressFill.style.width = pct + '%';
     el.progressThumb.style.left = `${pct}%`;
     el.progressTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
   }
@@ -4176,6 +4211,20 @@
 
   function renderPlaylists() {
     const current = getCurrentTrack();
+    // A track change only moves badges. Keep scroll, focus and marquee animations.
+    const buttons = el.playlistsStrip.children;
+    if (playlists.length && buttons.length === playlists.length && playlists.every((pl, i) =>
+      buttons[i].playlist === pl && buttons[i].renderedName === pl.name && buttons[i].renderedArt === pl.art)) {
+      playlists.forEach((pl, i) => {
+        const button = buttons[i];
+        const added = Boolean(current && pl.trackIds.includes(current.id));
+        button.classList.toggle('has-track', added);
+        button.classList.toggle('is-selected', state.selectedPlaylistId === pl.id);
+        if (added) button.setAttribute('aria-label', pl.name + ', текущий трек добавлен');
+        else button.removeAttribute('aria-label');
+      });
+      return;
+    }
     el.playlistsStrip.innerHTML = '';
 
     if (playlists.length === 0) {
@@ -4194,6 +4243,9 @@
       btn.type = 'button';
       btn.className = `playlist-item${hasTrack ? ' has-track' : ''}${isSelected ? ' is-selected' : ''}`;
 
+      btn.playlist = pl;
+      btn.renderedName = pl.name;
+      btn.renderedArt = pl.art;
       const nameEl = document.createElement('span');
       if (hasTrack) btn.setAttribute("aria-label", pl.name + ", текущий трек добавлен");
       nameEl.className = 'playlist-name';
@@ -4381,8 +4433,10 @@
 
     setThumbPositionFromVisual(volMotion.visual);
     const shownValue = Math.round(volMotion.visual);
-    el.volumeValue.textContent = String(shownValue);
-    el.volumeTrack.setAttribute('aria-valuenow', String(shownValue));
+    if (el.volumeValue.textContent !== String(shownValue)) {
+      el.volumeValue.textContent = String(shownValue);
+      el.volumeTrack.setAttribute('aria-valuenow', String(shownValue));
+    }
 
     if (!state.usingSystemVolume) {
       htmlAudio.volume = Math.min(1, volMotion.visual / 100 * webDuckFactor * htmlFadeGain);
@@ -5056,7 +5110,20 @@
   // ==========================================================================
   // Тема интерфейса (Зелёный / Камень) и Экспорт/Импорт резервной копии
   // ==========================================================================
+  const appearancePicker = document.getElementById('appearancePicker');
+  appearancePicker.addEventListener('click', event => {
+    const option = event.target.closest('[data-appearance-choice]');
+    if (!option || state.appearance === option.dataset.appearanceChoice) return;
+    state.appearance = option.dataset.appearanceChoice;
+    applyTheme(state.theme, false);
+    saveLibraryState(true);
+  });
+
   function applyTheme(themeId, persist = true) {
+    document.documentElement.dataset.appearance = state.appearance;
+    for (const button of appearancePicker.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.appearanceChoice === state.appearance));
+    }
     const validTheme = VALID_THEMES.includes(themeId) ? themeId : 'green';
     state.theme = validTheme;
 
@@ -5068,7 +5135,9 @@
 
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', THEME_META_COLORS[validTheme] || '#06161e');
+      themeMeta.setAttribute('content', state.appearance === 'plain'
+        ? getComputedStyle(document.documentElement).getPropertyValue('--plain-bg').trim()
+        : THEME_META_COLORS[validTheme]);
     }
 
     if (el.themeSwitcher) {
@@ -5117,6 +5186,10 @@
 
   // Экспорт и импорт полной резервной копии (.zip с аудиофайлами + обратная совместимость с .json)
   let backupTransferBusy = false;
+  const cloudBusy = setupCloud({
+    snapshot: buildLibrarySnapshot, restore: applyImportedBackupText,
+    pluralTracks, busy: () => backupTransferBusy,
+  });
 
   function setBackupTransferBusy(busy, statusMsg = null) {
     backupTransferBusy = busy;
@@ -5163,7 +5236,7 @@
   };
 
   async function handleExportBackup(target = 'share') {
-    if (backupTransferBusy) return;
+    if (backupTransferBusy || cloudBusy()) return showToast('Дождитесь окончания операции с копией');
     const nativeStorage = getNativeLibraryStoragePlugin();
     const json = JSON.stringify(buildLibrarySnapshot(), null, 2);
 
@@ -5233,8 +5306,12 @@
       showToast('Некорректный файл копии');
       return;
     }
+    if (state.isPlaying) pauseAudioPlayback();
+    state.isPlaying = false;
     applyLibrarySnapshot(snap);
     syncSettingsCheckboxesUI();
+    buildEqUI();
+    syncEqToActiveEngine(false);
     applyTheme(state.theme, false);
     await restoreStoredBlobsFromIdb();
     restoreFeedAfterHydration();
@@ -5261,7 +5338,7 @@
 
   if (el.btnImportBackup && el.backupImportInput) {
     el.btnImportBackup.addEventListener('click', async () => {
-      if (backupTransferBusy) return;
+      if (backupTransferBusy || cloudBusy()) return showToast('Дождитесь окончания операции с копией');
       const nativeStorage = getNativeLibraryStoragePlugin();
       if (nativeStorage && typeof nativeStorage.importBackupFile === 'function') {
         setBackupTransferBusy(true, 'Выберите файл копии (.zip или .json)...');

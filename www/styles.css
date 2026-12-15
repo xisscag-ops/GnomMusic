@@ -402,7 +402,7 @@ body {
 .app:not(.no-covers) .track-cover:not(.is-vinyl) .vinyl-stage { width:100%; height:100%; max-height:none; }
 .app:not(.no-covers) .track-cover:not(.is-vinyl) .turntable {
   inset:auto auto 0 -3%; width:min(42%, 114px); aspect-ratio:220/206;
-  filter:drop-shadow(0 2px 4px #0009);
+  /* Keep the spinning record on its own composited layer. */
 }
 
 .app:not(.no-covers) .track-cover:not(.is-vinyl) .speed-control {
@@ -465,7 +465,7 @@ body {
   height: 100%;
   pointer-events: none;
   transform: scale3d(1, 1, 1);
-  transition: transform 0.11s ease-out;
+  transition: transform 0.18s ease-out;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -503,7 +503,7 @@ body {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20180%20180%22%20fill=%22none%22%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2282%22%20fill=%22%23181f03%22%20stroke=%22%235c7202%22%20stroke-width=%224%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2271%22%20stroke=%22%232c3705%22%20stroke-width=%221.6%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2261%22%20stroke=%22%23364406%22%20stroke-width=%221.4%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2251%22%20stroke=%22%232c3705%22%20stroke-width=%221.6%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2241%22%20stroke=%22%23364406%22%20stroke-width=%221.4%22/%3E%3Cpath%20d=%22M%2032%2052%20A%2068%2068%200%200%201%2064%2027%22%20stroke=%22%23668000%22%20stroke-width=%225%22%20stroke-linecap=%22round%22%20opacity=%220.55%22/%3E%3Cpath%20d=%22M%20148%20128%20A%2068%2068%200%200%201%20116%20153%22%20stroke=%22%23668000%22%20stroke-width=%225%22%20stroke-linecap=%22round%22%20opacity=%220.55%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2227%22%20fill=%22%237f9f02%22%20stroke=%22%23bbea02%22%20stroke-width=%222.5%22/%3E%3Cpath%20d=%22M%2074%2078%20A%2020%2020%200%200%201%20102%2074%22%20stroke=%22%23d8ff4d%22%20stroke-width=%223%22%20stroke-linecap=%22round%22%20opacity=%220.85%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2214%22%20fill=%22%235c7202%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%226%22%20fill=%22%23181f03%22%20stroke=%22%23bbea02%22%20stroke-width=%221.5%22/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20180%20180%22%20fill=%22none%22%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2282%22%20fill=%22%23102e30%22%20stroke=%22%2329877a%22%20stroke-width=%224%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2271%22%20stroke=%22%231a4c46%22%20stroke-width=%221.6%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2261%22%20stroke=%22%23255d58%22%20stroke-width=%221.4%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2251%22%20stroke=%22%231a4c46%22%20stroke-width=%221.6%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2241%22%20stroke=%22%23255d58%22%20stroke-width=%221.4%22/%3E%3Cpath%20d=%22M%2032%2052%20A%2068%2068%200%200%201%2064%2027%22%20stroke=%22%2344978c%22%20stroke-width=%225%22%20stroke-linecap=%22round%22%20opacity=%220.55%22/%3E%3Cpath%20d=%22M%20148%20128%20A%2068%2068%200%200%201%20116%20153%22%20stroke=%22%2344978c%22%20stroke-width=%225%22%20stroke-linecap=%22round%22%20opacity=%220.55%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2227%22%20fill=%22%2343a993%22%20stroke=%22%2374e1c4%22%20stroke-width=%222.5%22/%3E%3Cpath%20d=%22M%2074%2078%20A%2020%2020%200%200%201%20102%2074%22%20stroke=%22%23befff0%22%20stroke-width=%223%22%20stroke-linecap=%22round%22%20opacity=%220.85%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%2214%22%20fill=%22%2329877a%22/%3E%3Ccircle%20cx=%2290%22%20cy=%2290%22%20r=%226%22%20fill=%22%23102e30%22%20stroke=%22%2374e1c4%22%20stroke-width=%221.5%22/%3E%3C/svg%3E");
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
@@ -535,15 +535,15 @@ body {
 }
 
 .vinyl-tonearm-base {
-  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20220%20206%22%20fill=%22none%22%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%2215%22%20fill=%22%231b2303%22%20stroke=%22%235c7202%22%20stroke-width=%222.6%22/%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%2210%22%20fill=%22%233a4a05%22/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20220%20206%22%20fill=%22none%22%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%2215%22%20fill=%22%230e3133%22%20stroke=%22%2329877a%22%20stroke-width=%222.6%22/%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%2210%22%20fill=%22%2321645e%22/%3E%3C/svg%3E");
 }
 
 .vinyl-tonearm {
-  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20220%20206%22%20fill=%22none%22%3E%3Cpath%20d=%22M%20190%20166%20C%20174%20170%20164%20176%20152%20174%20C%20141%20172%20134%20160%20125%20145%22%20stroke=%22%230f1402%22%20stroke-width=%227%22%20stroke-linecap=%22round%22%20opacity=%220.45%22/%3E%3Cpath%20d=%22M%20190%20164%20C%20174%20168%20164%20174%20152%20172%20C%20141%20170%20134%20158%20125%20143%22%20stroke=%22%238aa80a%22%20stroke-width=%225.2%22%20stroke-linecap=%22round%22/%3E%3Cpath%20d=%22M%20186%20164.5%20C%20172%20168%20163%20172.5%20153%20170.8%20C%20143.5%20169%20136%20158%20128%20145%22%20stroke=%22%23d7f75b%22%20stroke-width=%221.6%22%20stroke-linecap=%22round%22%20opacity=%220.8%22/%3E%3Cg%20transform=%22translate(124%20142)%20rotate(34)%22%3E%3Crect%20x=%22-5.5%22%20y=%22-11%22%20width=%2211%22%20height=%2217%22%20rx=%223%22%20fill=%22%23252f00%22%20stroke=%22%23bbea02%22%20stroke-width=%222%22/%3E%3Ccircle%20cx=%220%22%20cy=%22-6%22%20r=%221.8%22%20fill=%22%23bbea02%22/%3E%3C/g%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%227.5%22%20fill=%22%237f9f02%22%20stroke=%22%23bbea02%22%20stroke-width=%222%22/%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%222.8%22%20fill=%22%23181f03%22/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20220%20206%22%20fill=%22none%22%3E%3Cpath%20d=%22M%20190%20166%20C%20174%20170%20164%20176%20152%20174%20C%20141%20172%20134%20160%20125%20145%22%20stroke=%22%230a1e22%22%20stroke-width=%227%22%20stroke-linecap=%22round%22%20opacity=%220.45%22/%3E%3Cpath%20d=%22M%20190%20164%20C%20174%20168%20164%20174%20152%20172%20C%20141%20170%20134%20158%20125%20143%22%20stroke=%22%2355bda9%22%20stroke-width=%225.2%22%20stroke-linecap=%22round%22/%3E%3Cpath%20d=%22M%20186%20164.5%20C%20172%20168%20163%20172.5%20153%20170.8%20C%20143.5%20169%20136%20158%20128%20145%22%20stroke=%22%23b6ffea%22%20stroke-width=%221.6%22%20stroke-linecap=%22round%22%20opacity=%220.8%22/%3E%3Cg%20transform=%22translate(124%20142)%20rotate(34)%22%3E%3Crect%20x=%22-5.5%22%20y=%22-11%22%20width=%2211%22%20height=%2217%22%20rx=%223%22%20fill=%22%23163d39%22%20stroke=%22%2374e1c4%22%20stroke-width=%222%22/%3E%3Ccircle%20cx=%220%22%20cy=%22-6%22%20r=%221.8%22%20fill=%22%2374e1c4%22/%3E%3C/g%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%227.5%22%20fill=%22%2343a993%22%20stroke=%22%2374e1c4%22%20stroke-width=%222%22/%3E%3Ccircle%20cx=%22190%22%20cy=%22164%22%20r=%222.8%22%20fill=%22%23102e30%22/%3E%3C/svg%3E");
   /* Ось вращения точно в центре шарнира (190, 164) внутри viewBox 220x206 */
   transform-origin: 86.3636% 79.6116%;
   transform: rotate(-28deg) translateZ(0);
-  transition: transform 1.35s cubic-bezier(.42, 0, .22, 1);
+  transition: transform 1.48s cubic-bezier(.38, 0, .24, 1);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
@@ -656,7 +656,7 @@ body.is-bg .vinyl-tonearm {
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease, background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+  transition: opacity 0.2s ease, background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.2s cubic-bezier(.2,.7,.25,1);
 }
 
 .feed-card.is-active .track-delete-btn {
@@ -888,7 +888,7 @@ body.is-bg .vinyl-tonearm {
   justify-content: center;
   cursor: pointer;
   touch-action: none;
-  transition: transform 0.12s ease, color 0.15s ease;
+  transition: transform 0.2s cubic-bezier(.2,.7,.25,1), color 0.15s ease;
 }
 
 .icon-toggle-btn:active {
@@ -932,7 +932,7 @@ body.is-bg .vinyl-tonearm {
   align-items: center;
   cursor: pointer;
   touch-action: none;
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.2s cubic-bezier(.2,.7,.25,1), background-color 0.12s ease;
 }
 
 .step-prev {
@@ -974,7 +974,7 @@ body.is-bg .vinyl-tonearm {
   cursor: pointer;
   touch-action: none;
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.2s cubic-bezier(.2,.7,.25,1), background-color 0.12s ease;
 }
 
 .play-pause-btn:active {
@@ -1045,7 +1045,7 @@ body.is-bg .vinyl-tonearm {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: background-color 0.18s ease, color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.2s cubic-bezier(.2,.7,.25,1), box-shadow 0.18s ease;
 }
 
 .playlist-choice {
@@ -1068,7 +1068,7 @@ body.is-bg .vinyl-tonearm {
   justify-content: center;
   padding: 0;
   cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.16s ease, color 0.16s ease;
+  transition: transform 0.2s cubic-bezier(.2,.7,.25,1), background-color 0.16s ease, color 0.16s ease;
 }
 
 .playlists-add-btn:active {
@@ -1280,7 +1280,7 @@ body.is-bg .vinyl-tonearm {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.12s ease;
+  transition: transform 0.2s cubic-bezier(.2,.7,.25,1);
 }
 
 .tool-btn:active {
@@ -2201,7 +2201,7 @@ body.is-bg .vinyl-tonearm {
   border-left: 2.4px solid #ffffff;
   border-bottom: 2.4px solid #ffffff;
   transform: translateY(-1px) rotate(-45deg) scale(0);
-  transition: transform 0.12s ease;
+  transition: transform 0.2s cubic-bezier(.2,.7,.25,1);
 }
 
 .edit-track-checkbox:checked {

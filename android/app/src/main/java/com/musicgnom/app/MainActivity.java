@@ -29,6 +29,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalMediaScannerPlugin.class);
         registerPlugin(CoverArtPlugin.class);
         registerPlugin(MusicDownloadsPlugin.class);
+        registerPlugin(NextcloudPlugin.class);
         registerPlugin(BackgroundMediaPlugin.class);
         registerPlugin(LibraryStoragePlugin.class);
         super.onCreate(savedInstanceState);

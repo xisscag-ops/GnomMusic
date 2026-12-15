@@ -248,7 +248,8 @@ public class MediaPlaybackService extends Service {
     private float eqStartGain;
     private long eqRampStart;
     private boolean fadingToEq;
-    private boolean eqMuted;
+    private static final float EQ_FLOOR = 0.62f;
+    private static final long EQ_DOWN_MS = 300L, EQ_UP_MS = 420L;
 
     private void changeEqualizer(int[] bands) {
         if (java.util.Arrays.equals(currentEqBands, bands)) return;
@@ -263,7 +264,6 @@ public class MediaPlaybackService extends Service {
         if (fadingToEq) return;
         mainHandler.removeCallbacks(eqFadeStep);
         fadingToEq = true;
-        eqMuted = false;
         eqStartGain = eqGain;
         eqRampStart = SystemClock.uptimeMillis();
         mainHandler.post(eqFadeStep);
@@ -277,24 +277,18 @@ public class MediaPlaybackService extends Service {
             }
             long elapsed = SystemClock.uptimeMillis() - eqRampStart;
             if (fadingToEq) {
-                float duration = Math.max(12f, 160f * eqStartGain);
-                eqGain = eqStartGain * (1f - smoothstep(elapsed / duration));
+                float duration = Math.max(36f, EQ_DOWN_MS * (eqStartGain - EQ_FLOOR) / (1f - EQ_FLOOR));
+                eqGain = eqStartGain + (EQ_FLOOR - eqStartGain) * smoothstep(elapsed / duration);
                 applyEffectiveNativeVolume(currentFadeGain);
                 if (elapsed >= duration) {
-                    // Let the player reach silence before reconfiguring hardware effects.
-                    if (!eqMuted) {
-                        eqMuted = true;
-                        mainHandler.postDelayed(this, 24L);
-                        return;
-                    }
                     applyNativeEqualizer();
                     fadingToEq = false;
                     eqRampStart = SystemClock.uptimeMillis();
                 }
             } else {
-                eqGain = smoothstep(elapsed / 260f);
+                eqGain = EQ_FLOOR + (1f - EQ_FLOOR) * smoothstep(elapsed / (float) EQ_UP_MS);
                 applyEffectiveNativeVolume(currentFadeGain);
-                if (elapsed >= 260L) return;
+                if (elapsed >= EQ_UP_MS) return;
             }
             mainHandler.postDelayed(this, 12L);
         }

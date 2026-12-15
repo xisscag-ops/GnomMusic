@@ -162,7 +162,7 @@ public class LibraryStoragePlugin extends Plugin {
         ctx.startActivity(chooser);
     }
 
-    private InputStream openTrackInputStream(Context ctx, String path, String contentUriStr) {
+    static InputStream openTrackInputStream(Context ctx, String path, String contentUriStr) {
         if (contentUriStr != null && !contentUriStr.isEmpty()) {
             try {
                 InputStream is = ctx.getContentResolver().openInputStream(Uri.parse(contentUriStr));
@@ -182,7 +182,7 @@ public class LibraryStoragePlugin extends Plugin {
         return null;
     }
 
-    private String extractAudioExtension(String path, String title) {
+    static String extractAudioExtension(String path, String title) {
         String source = (path != null && !path.isEmpty()) ? path : (title != null ? title : "");
         int dot = source.lastIndexOf('.');
         if (dot >= 0 && dot < source.length() - 1) {
