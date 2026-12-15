@@ -1295,7 +1295,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.2", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.3", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
@@ -1374,6 +1374,10 @@ private fun ColumnScope.InternetSheet(m: PlayerModel, initialImport: Boolean) {
     val c = m.catalog
     var importMode by remember(initialImport) { mutableStateOf(initialImport) }
 
+    DisposableEffect(Unit) {
+        onDispose { c.stopPreview() }
+    }
+
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             m.job {
@@ -1427,17 +1431,38 @@ private fun ColumnScope.InternetSheet(m: PlayerModel, initialImport: Boolean) {
                 Modifier.weight(1f, fill = false).heightIn(max = 360.dp),
             ) {
                 items(c.songs, key = { it.id }) { track ->
+                    val isPreview = c.previewId == track.id
                     SheetDivider()
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(track.format.uppercase(), color = p.textMuted, fontSize = 11.5.sp)
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .then(if (isPreview) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
+                                .clickable { c.togglePreview(track) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = when {
+                                    isPreview && c.previewLoading -> "…"
+                                    isPreview -> "■"
+                                    else -> "▶"
+                                },
+                                color = if (isPreview) p.pillDark else p.accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
-                        GnomGhostButton("Скачать", { c.save(track) }, minHeight = 36.dp, accentText = true)
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = p.textLight, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("${track.source.uppercase()} · ${track.format.uppercase()}", color = p.textMuted, fontSize = 11.sp)
+                        }
+                        if (track.downloadable) {
+                            GnomGhostButton("Скачать", { c.save(track) }, minHeight = 36.dp, accentText = true)
+                        }
                     }
                 }
             }

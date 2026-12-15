@@ -175,19 +175,33 @@ private fun Sidebar(m: PlayerModel) {
     val p = LocalPalette.current
     var draggingVol by remember { mutableStateOf(false) }
     var targetVol by remember { mutableFloatStateOf(if (m.maxVolume > 0) m.volume.toFloat() / m.maxVolume else 0f) }
+    var visualVol by remember { mutableFloatStateOf(targetVol) }
+    var lastSentStep by remember { mutableIntStateOf(m.volume) }
 
-    LaunchedEffect(m.volume, draggingVol) {
-        if (!draggingVol && m.maxVolume > 0) {
+    // Only sync from system volume when hardware volume buttons changed it (never snap back after slider release!)
+    LaunchedEffect(m.volume) {
+        if (!draggingVol && m.volume != lastSentStep && m.maxVolume > 0) {
+            lastSentStep = m.volume
             targetVol = (m.volume.toFloat() / m.maxVolume).coerceIn(0f, 1f)
         }
     }
 
-    val animatedVol by animateFloatAsState(
-        targetValue = targetVol,
-        animationSpec = if (draggingVol) snap() else tween(140, easing = FastOutSlowInEasing),
-        label = "smoothVol",
-    )
-    val displayVol = if (draggingVol) targetVol else animatedVol
+    // Silky v1.5 exponential inertia glide (slightly slower follow + gentle deceleration to stop)
+    LaunchedEffect(targetVol, draggingVol) {
+        var lastNanos = 0L
+        while (abs(targetVol - visualVol) > 0.0005f) {
+            withFrameNanos { now ->
+                if (lastNanos != 0L) {
+                    val dtMs = ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
+                    val tauMs = if (draggingVol) 130f else 165f
+                    val alpha = 1f - exp(-dtMs / tauMs)
+                    visualVol += (targetVol - visualVol) * alpha
+                }
+                lastNanos = now
+            }
+        }
+        visualVol = targetVol
+    }
 
     Column(
         Modifier.width(46.dp).fillMaxHeight(),
@@ -232,21 +246,22 @@ private fun Sidebar(m: PlayerModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                (displayVol * 100f).roundToInt().coerceIn(0, 100).toString(),
+                (visualVol * 100f).roundToInt().coerceIn(0, 100).toString(),
                 color = p.textLight,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
             VolumeRail15(
-                value = displayVol,
+                value = visualVol,
                 dragging = draggingVol,
                 onDragState = { draggingVol = it },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { frac ->
                 targetVol = frac
                 val level = (frac * m.maxVolume).roundToInt().coerceIn(0, m.maxVolume)
-                if (level != m.volume) {
+                if (level != lastSentStep) {
+                    lastSentStep = level
                     m.audio.setStreamVolume(3, level, 0)
                     m.volume = level
                 }
@@ -504,7 +519,7 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
 
                 if (showArt) {
                     Image(art!!, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    // Mini spinning vinyl turntable in bottom-left above caption (exact v1.5)
+                    // Mini spinning vinyl turntable in bottom-left above caption (interactive even with cover art!)
                     Record(
                         armOnRecord = armOnRecord,
                         spinning = spinning,
@@ -514,28 +529,56 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                         mod = Modifier
                             .align(Alignment.BottomStart)
                             .padding(bottom = 38.dp)
-                            .width(108.dp)
+                            .width(116.dp)
                             .aspectRatio(220f / 206f),
                     )
+                    // Speed control along right edge when cover art is shown (exact v1.5)
+                    if (active) {
+                        SpeedControl15(
+                            m = m,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 4.dp, top = 44.dp, bottom = 54.dp)
+                                .fillMaxHeight(0.64f)
+                                .width(40.dp),
+                        )
+                    }
                 } else {
-                    // Full centered vinyl turntable above caption (exact v1.5)
+                    // Full centered vinyl stage with speed slider positioned directly above the tonearm pivot (exact v1.5: left=86.36%, top=7%, bottom=30%)
                     Box(
                         Modifier
                             .fillMaxSize()
                             .padding(bottom = 40.dp, start = 4.dp, end = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Record(
-                            armOnRecord = armOnRecord,
-                            spinning = spinning,
-                            speed = m.liveSpeed,
-                            interactive = active,
-                            onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
-                            mod = Modifier
-                                .fillMaxHeight(0.86f)
+                        BoxWithConstraints(
+                            Modifier
+                                .fillMaxHeight(0.88f)
                                 .heightIn(max = 260.dp)
-                                .aspectRatio(220f / 206f),
-                        )
+                                .aspectRatio(220f / 206f)
+                        ) {
+                            val stageW = maxWidth
+                            val stageH = maxHeight
+                            Record(
+                                armOnRecord = armOnRecord,
+                                spinning = spinning,
+                                speed = m.liveSpeed,
+                                interactive = active,
+                                onScratchSpeed = { rate, persist -> m.setLiveSpeed(rate, persist) },
+                                mod = Modifier.fillMaxSize(),
+                            )
+                            if (active) {
+                                val sliderW = 40.dp
+                                val pivotX = stageW * 0.8636f
+                                SpeedControl15(
+                                    m = m,
+                                    modifier = Modifier
+                                        .offset(x = (pivotX - sliderW / 2f).coerceIn(0.dp, (stageW - sliderW).coerceAtLeast(0.dp)), y = stageH * 0.05f)
+                                        .width(sliderW)
+                                        .height(stageH * 0.65f),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -559,16 +602,6 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                             modifier = Modifier.size(19.dp),
                         )
                     }
-
-                    // Right-side vertical speed & pitch control above the tonearm
-                    SpeedControl15(
-                        m = m,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp, bottom = 52.dp, top = 16.dp)
-                            .fillMaxHeight(0.62f)
-                            .width(44.dp),
-                    )
                 }
 
                 // Double-tap heart burst animation
@@ -848,15 +881,17 @@ internal fun Record(
                 val startRx = down.position.x - cx
                 val startRy = down.position.y - cy
                 val startR = hypot(startRx, startRy)
-                if (startR > discR * 1.10f) return@awaitEachGesture
+                if (startR > discR * 1.15f) return@awaitEachGesture
 
                 pressed = true
                 var activeScratch = false
                 var prevAngle = atan2(startRy, startRx)
                 var smoothedDTheta = 0f
                 var rawRate = latestSpeed
-                val slopPx = 7.dp.toPx()
-                val minStartR = 14.dp.toPx()
+                val isMini = discR < 55.dp.toPx()
+                val slopPx = if (isMini) 4.dp.toPx() else 7.dp.toPx()
+                val minStartR = (discR * 0.15f).coerceAtLeast(5.dp.toPx())
+                val minMoveR = (discR * 0.13f).coerceAtLeast(4.dp.toPx())
 
                 try {
                     while (true) {
@@ -875,7 +910,7 @@ internal fun Record(
                                 val r0 = startR.coerceAtLeast(1f)
                                 val radial = abs(dx * startRx + dy * startRy) / r0
                                 val tangential = abs(-dx * startRy + dy * startRx) / r0
-                                if (startR >= minStartR && tangential >= radial * 0.85f) {
+                                if (startR >= minStartR && tangential >= radial * (if (isMini) 0.65f else 0.85f)) {
                                     activeScratch = true
                                     scratching = true
                                     prevAngle = atan2(ry, rx)
@@ -889,7 +924,7 @@ internal fun Record(
                             }
                         } else {
                             change.consume()
-                            if (r >= 14.dp.toPx()) {
+                            if (r >= minMoveR) {
                                 val curAngle = atan2(ry, rx)
                                 var dTheta = curAngle - prevAngle
                                 if (dTheta > PI) dTheta -= (PI * 2).toFloat()
@@ -1165,7 +1200,7 @@ private fun Transport(m: PlayerModel) {
                     .size(38.dp)
                     .clip(CircleShape)
                     .then(if (shuffle && p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 6.dp) else Modifier)
-                    .clickable { m.set("shuffle", !shuffle) },
+                    .clickable { m.toggleShuffle() },
                 contentAlignment = Alignment.Center,
             ) {
                 IconShuffle15(if (shuffle) p.accent else p.iconMuted)

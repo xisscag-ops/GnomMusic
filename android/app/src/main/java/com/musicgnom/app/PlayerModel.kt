@@ -158,6 +158,55 @@ internal class PlayerModel(val host: MainActivity) {
         save()
     }
 
+    fun toggleShuffle() {
+        val next = !options.optBoolean("shuffle")
+        options = JSONObject(options.toString()).put("shuffle", next)
+        val cur = song
+        val n = feed.size
+        if (cur != null && n > 2) {
+            val prev = feed[Math.floorMod(index - 1, n)]
+            val all = lib.songs
+            val base = selected?.let { mix ->
+                val byKey = all.associateBy { it.key }
+                mix.keys.mapNotNull { byKey[it] }
+            }?.ifEmpty { all } ?: all
+
+            if (base.size == n) {
+                val afterCur = if (next) {
+                    val rest = base.filter { it.id != cur.id && it.id != prev.id }
+                    if (rest.size > 1) Engine.shuffle(rest.size, 0).map { rest[it] } else rest
+                } else {
+                    val curPos = base.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+                    (1 until base.size)
+                        .map { base[(curPos + it) % base.size] }
+                        .filter { it.id != cur.id && it.id != prev.id }
+                }
+                val result = arrayOfNulls<Song>(n)
+                result[Math.floorMod(index - 1, n)] = prev
+                result[index] = cur
+                var slot = Math.floorMod(index + 1, n)
+                for (item in afterCur) {
+                    while (result[slot] != null) slot = Math.floorMod(slot + 1, n)
+                    result[slot] = item
+                    slot = Math.floorMod(slot + 1, n)
+                }
+                val rotated = result.filterNotNull()
+                if (rotated.size == n) {
+                    feed = rotated
+                    queue = feed.map { it.item() }
+                    queueSent = false
+                    if (Service.isUsingNativePlayer && cur.id == Service.activeTrackId) {
+                        command(Service.ACTION_SYNC_QUEUE)
+                    }
+                    save()
+                    return
+                }
+            }
+        }
+        rebuild()
+        save()
+    }
+
     fun command(action: String, at: Long = 0) {
         val track = song ?: return
         val intent = Intent(host,Service::class.java).setAction(action)
@@ -313,12 +362,19 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     fun checkUpdate(force: Boolean) = job {
+        if (force) updateText = "Проверяю обновления…"
         try {
-            update = call(json("force" to force),host.updates::check)
+            update = call(json("force" to force), host.updates::check)
             val version = update.text("version")
-            updateVisible = version.isNotBlank() && (force || prefs.getLong("later$version",0) <= System.currentTimeMillis())
-            updateText = if (version.isEmpty()) "Версия актуальна" else "Доступна версия $version"
-        } catch (_: Exception) { if (force) toast("Проверка недоступна") }
+            updateVisible = version.isNotBlank() && (force || prefs.getLong("later$version", 0) <= System.currentTimeMillis())
+            updateText = if (version.isEmpty()) "Установлена последняя версия" else "Доступна версия $version"
+            if (force) toast(updateText)
+        } catch (_: Exception) {
+            if (force) {
+                updateText = "Проверка недоступна"
+                toast("Проверка обновлений недоступна")
+            }
+        }
     }
 
     fun install() = job {

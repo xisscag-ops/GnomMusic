@@ -63,8 +63,9 @@ public class AppUpdatesPlugin extends NativeFeature {
                 long age = System.currentTimeMillis() - prefs.getLong("time", 0);
                 boolean refresh = call.getBoolean("force", false) || cached == null || age < 0 || age > 21600000;
                 String data = cached;
+                String endpoint = current != null && current.startsWith("2.") ? AppRelease.API_ALL : AppRelease.API;
                 if (refresh) {
-                    try (Response response = request(AppRelease.API).execute()) {
+                    try (Response response = request(endpoint).execute()) {
                         if (!response.isSuccessful()) throw new IOException();
                         data = response.body().string();
                     } catch (IOException e) {
@@ -73,7 +74,11 @@ public class AppUpdatesPlugin extends NativeFeature {
                         refresh = false;
                     }
                 }
-                release = AppRelease.parse(new JSONObject(data), current);
+                if (data.trim().startsWith("[")) {
+                    release = AppRelease.parseList(new org.json.JSONArray(data), current);
+                } else {
+                    release = AppRelease.parse(new JSONObject(data), current);
+                }
                 if (refresh) prefs.edit().putString("latest", data).putLong("time", System.currentTimeMillis()).apply();
                 ResultData result = new ResultData();
                 result.put("installed", current);

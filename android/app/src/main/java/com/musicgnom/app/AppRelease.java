@@ -6,6 +6,7 @@ import org.json.JSONObject;
 
 final class AppRelease {
     static final String API = "https://api.github.com/repos/GnomJioff/GnomMusic/releases/latest";
+    static final String API_ALL = "https://api.github.com/repos/GnomJioff/GnomMusic/releases?per_page=10";
     final String version, url, digest;
     final long size;
 
@@ -27,7 +28,11 @@ final class AppRelease {
     }
 
     static AppRelease parse(JSONObject release, String installed) throws Exception {
-        if (release.optBoolean("draft") || release.optBoolean("prerelease")) return null;
+        return parse(release, installed, false);
+    }
+
+    static AppRelease parse(JSONObject release, String installed, boolean allowPrerelease) throws Exception {
+        if (release.optBoolean("draft") || (!allowPrerelease && release.optBoolean("prerelease"))) return null;
         String version = release.getString("tag_name").replaceFirst("^v", "");
         if (!newer(version, installed)) return null;
         String file = "GnomMusic-" + version + ".apk";
@@ -43,5 +48,22 @@ final class AppRelease {
             }
         }
         throw new IOException("Missing verified release asset");
+    }
+
+    static AppRelease parseList(JSONArray releases, String installed) {
+        boolean includePre = installed != null && installed.startsWith("2.");
+        AppRelease best = null;
+        for (int i = 0; i < releases.length(); i++) {
+            try {
+                JSONObject item = releases.optJSONObject(i);
+                if (item == null) continue;
+                AppRelease cand = parse(item, installed, includePre);
+                if (cand != null && (best == null || newer(cand.version, best.version))) {
+                    best = cand;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return best;
     }
 }

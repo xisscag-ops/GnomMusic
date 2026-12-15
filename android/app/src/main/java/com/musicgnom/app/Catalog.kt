@@ -1,5 +1,7 @@
 package com.musicgnom.app
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
@@ -72,7 +74,14 @@ internal class CloudControls(private val m: PlayerModel) {
     }
 }
 
-internal data class Remote(val id: String, val title: String, val format: String, val source: String = "audius")
+internal data class Remote(
+    val id: String,
+    val title: String,
+    val format: String,
+    val source: String = "audius",
+    val previewUrl: String = "",
+    val downloadable: Boolean = true,
+)
 internal class Catalog(private val model: PlayerModel) {
     private val http = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS).build()
     private val userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -83,7 +92,11 @@ internal class Catalog(private val model: PlayerModel) {
     var info by mutableStateOf("")
     var target by mutableStateOf("")
     var pendingTitle by mutableStateOf("")
+    var previewId by mutableStateOf("")
+    var previewLoading by mutableStateOf(false)
     private var task: Job? = null
+    private var previewJob: Job? = null
+    private var previewPlayer: MediaPlayer? = null
 
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         val req = Request.Builder()
@@ -129,27 +142,40 @@ internal class Catalog(private val model: PlayerModel) {
         return ""
     }
 
+    private fun translitRu(text: String): String {
+        val map = mapOf(
+            'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d", 'е' to "e", 'ё' to "e",
+            'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
+            'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
+            'ф' to "f", 'х' to "h", 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
+            'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya",
+        )
+        return buildString {
+            for (ch in text.lowercase()) append(map[ch] ?: ch)
+        }
+    }
+
     private suspend fun findAudius(term: String): List<Remote> {
         val raw = get("https://api.audius.co/v1/tracks/search?limit=40&is_downloadable=true&app_name=GnomMusic&query=" + Uri.encode(term.replace(" - ", " ")))
         return JSONObject(raw).list("data").rows().mapNotNull { item ->
             val format = item.text("orig_filename").substringAfterLast('.').lowercase()
             val artist = item.optJSONObject("user")?.text("name").orEmpty()
             val title = item.text("title")
+            val id = item.text("id")
             if (!item.optBoolean("is_downloadable") || item.optBoolean("is_download_gated") || item.optBoolean("is_unlisted")
                 || !item.isNull("download_conditions") || item.optJSONObject("download")?.text("url").isNullOrEmpty()
                 || format !in listOf("mp3", "wav", "flac", "m4a", "aac", "ogg")) null
-            else Remote(item.text("id"), if (title.startsWith("$artist - ", true)) title else "$artist - $title", format, "audius")
+            else Remote(id, if (title.startsWith("$artist - ", true)) title else "$artist - $title", format, "audius", "https://api.audius.co/v1/tracks/$id/stream", true)
         }
     }
 
-    private suspend fun findArchive(term: String): List<Remote> {
-        val words = term.replace(" - ", " ").trim().split(Regex("\\s+")).filter { it.length >= 2 }.take(6)
+    private suspend fun queryArchive(term: String, rows: Int = 25): List<Remote> {
+        val clean = term.replace(" - ", " ").replace("\"", " ").trim()
+        val words = clean.split(Regex("\\s+")).filter { it.length >= 2 }.take(6)
         if (words.isEmpty()) return emptyList()
-        val q = "mediatype:audio AND (" + words.joinToString(" AND ") { w ->
-            val esc = w.replace("\"", "")
-            "(title:(\"$esc\") OR creator:(\"$esc\"))"
-        } + ")"
-        val url = "https://archive.org/advancedsearch.php?q=" + Uri.encode(q) + "&fl[]=identifier,title,creator&rows=25&output=json"
+        val clause = words.joinToString(" AND ") { w -> "(title:($w) OR creator:($w) OR subject:($w))" }
+        val q = "mediatype:audio AND ($clause)"
+        val url = "https://archive.org/advancedsearch.php?q=" + Uri.encode(q) + "&fl[]=identifier,title,creator&sort[]=downloads+desc&rows=$rows&output=json"
         val docs = JSONObject(get(url)).optJSONObject("response")?.list("docs")?.rows().orEmpty()
         return docs.mapNotNull { doc ->
             val id = doc.text("identifier")
@@ -162,15 +188,94 @@ internal class Catalog(private val model: PlayerModel) {
             if (id.isBlank() || title.isBlank()) null
             else {
                 val label = if (creator.isBlank() || title.startsWith("$creator - ", true)) title else "$creator - $title"
-                Remote(id, label, "mp3", "archive")
+                Remote(id, label, "mp3", "archive", "", true)
             }
         }
     }
 
-    private suspend fun find(term: String): Pair<List<Remote>, String> {
+    private suspend fun findArchive(term: String): List<Remote> {
+        val primary = runCatching { queryArchive(term, 25) }.getOrDefault(emptyList())
+        val latin = translitRu(term)
+        val extra = if (latin != term.lowercase() && primary.size < 12) {
+            runCatching { queryArchive(latin, 25) }.getOrDefault(emptyList())
+        } else emptyList()
+        return (primary + extra).distinctBy { it.id }
+    }
+
+    private suspend fun findDeezerPreviews(term: String): List<Remote> {
+        val raw = get("https://api.deezer.com/search?q=" + Uri.encode(term.replace(" - ", " ")) + "&limit=20")
+        return JSONObject(raw).list("data").rows().mapNotNull { item ->
+            val preview = item.text("preview")
+            val artist = item.optJSONObject("artist")?.text("name").orEmpty()
+            val title = item.text("title")
+            val id = "dz_" + item.text("id")
+            if (preview.isBlank() || title.isBlank()) null
+            else Remote(id, if (artist.isBlank()) title else "$artist - $title", "превью 30с", "deezer", preview, false)
+        }
+    }
+
+    private suspend fun findDownloadable(term: String): Pair<List<Remote>, String> {
         val audius = runCatching { findAudius(term) }.getOrNull()
-        if (audius != null) return audius to "Audius"
-        return findArchive(term) to "Archive.org"
+        if (!audius.isNullOrEmpty()) return audius to "Audius"
+        val archive = findArchive(term)
+        return archive to "Archive.org"
+    }
+
+    fun stopPreview() {
+        previewJob?.cancel()
+        previewJob = null
+        previewLoading = false
+        previewId = ""
+        runCatching {
+            previewPlayer?.stop()
+            previewPlayer?.release()
+        }
+        previewPlayer = null
+    }
+
+    fun togglePreview(track: Remote) {
+        if (previewId == track.id) {
+            stopPreview()
+            return
+        }
+        stopPreview()
+        previewId = track.id
+        previewLoading = true
+        if (model.playing) model.command(MediaPlaybackService.ACTION_PAUSE_NATIVE)
+        previewJob = model.job {
+            try {
+                val url = when {
+                    track.previewUrl.isNotBlank() -> track.previewUrl
+                    track.source == "archive" -> resolveArchiveUrl(track.id)
+                    else -> "https://api.audius.co/v1/tracks/${track.id}/stream"
+                }
+                val mp = withContext(Dispatchers.IO) {
+                    MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                .build()
+                        )
+                        setDataSource(url)
+                        prepare()
+                    }
+                }
+                if (previewId != track.id) {
+                    mp.release()
+                    return@job
+                }
+                mp.setOnCompletionListener {
+                    model.scope.launch { stopPreview() }
+                }
+                previewPlayer = mp
+                previewLoading = false
+                mp.start()
+            } catch (e: Exception) {
+                stopPreview()
+                model.toast(e.message ?: "Не удалось воспроизвести превью")
+            }
+        }
     }
 
     fun run(block: suspend () -> Unit) {
@@ -182,11 +287,18 @@ internal class Catalog(private val model: PlayerModel) {
         }
     }
     fun search() = run {
-        val (found, source) = find(query)
-        songs = found
-        info = "$source · открыто для скачивания · ${found.size}"
+        stopPreview()
+        val (full, source) = findDownloadable(query)
+        val previews = if (full.size < 12) runCatching { findDeezerPreviews(query) }.getOrDefault(emptyList()) else emptyList()
+        songs = full + previews
+        info = if (previews.isNotEmpty()) {
+            "$source · к скачиванию: ${full.size} · превью Deezer: ${previews.size}"
+        } else {
+            "$source · открыто для скачивания · ${full.size}"
+        }
     }
     fun cancel() {
+        stopPreview()
         task?.cancel()
         model.job { call(action = model.host.downloads::cancel) }
     }
@@ -205,6 +317,7 @@ internal class Catalog(private val model: PlayerModel) {
         return "https://archive.org/download/${Uri.encode(id)}/$encodedPath"
     }
     private suspend fun download(track: Remote): Song {
+        stopPreview()
         val prefix = if (track.source == "archive") "/archive-" else "/audius-"
         val safeId = track.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64)
         model.lib.songs.firstOrNull { it.path.contains("$prefix$safeId.") }?.let { return it }
@@ -224,6 +337,10 @@ internal class Catalog(private val model: PlayerModel) {
         model.editMix(list.copy(keys = (ordered + list.keys + song.key).distinct(), online = entries.toString()))
     }
     fun save(track: Remote) = run {
+        if (!track.downloadable) {
+            info = "Для этого трека доступно только превью"
+            return@run
+        }
         val song = download(track)
         if (target.isNotBlank()) {
             attach(song, pendingTitle)
@@ -234,15 +351,33 @@ internal class Catalog(private val model: PlayerModel) {
     fun batch(mix: Mix) = run {
         target = mix.id
         val missing = JSONArray(mix.online).rows().filter { it.text("trackId").isBlank() }
+        var matched = 0
         missing.forEachIndexed { index, row ->
             val title = row.text("title")
-            info = "Поиск " + (index + 1) + " из " + missing.size
-            val (results, _) = find(title)
-            val exact = results.singleOrNull { Engine.normalize(it.title) == Engine.normalize(title) }
-            if (exact != null) attach(download(exact), title)
-            delay(600)
+            info = "Поиск ${index + 1} из ${missing.size} · найдено $matched"
+            val (results, _) = findDownloadable(title)
+            val normTarget = Engine.normalize(title)
+            val translitTarget = Engine.normalize(translitRu(title))
+            val targetWords = normTarget.split(' ').filter { it.length >= 2 }.toSet()
+            val translitWords = translitTarget.split(' ').filter { it.length >= 2 }.toSet()
+            val best = results.firstOrNull { cand ->
+                val n = Engine.normalize(cand.title)
+                if (n == normTarget || n == translitTarget) true
+                else {
+                    val cw = n.split(' ').filter { it.length >= 2 }.toSet()
+                    (targetWords.isNotEmpty() && cw.intersect(targetWords).size >= (targetWords.size * 0.75).toInt().coerceAtLeast(1)) ||
+                        (translitWords.isNotEmpty() && cw.intersect(translitWords).size >= (translitWords.size * 0.75).toInt().coerceAtLeast(1))
+                }
+            }
+            if (best != null) {
+                runCatching {
+                    attach(download(best), title)
+                    matched++
+                }
+            }
+            delay(400)
         }
-        info = "Поиск завершён"
+        info = "Поиск завершён · скачано $matched из ${missing.size}"
     }
     fun importList() = run {
         val (name,titles) = withContext(Dispatchers.IO) { parse(link.trim()) }
