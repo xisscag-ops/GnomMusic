@@ -1221,7 +1221,32 @@ private fun SettingsSheet(m: PlayerModel) {
             Text("Синхронизация плейлистов", color = p.textLight, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
         }
 
-        if (!sb.isSignedIn) {
+        if (!sb.isSignedIn && sb.awaitingOtp) {
+            Text(
+                "Введите код подтверждения из письма, отправленного на ${sb.emailInput.trim()}:",
+                color = p.textMuted,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+            )
+            GnomTextInput(
+                value = sb.otpInput,
+                onValueChange = { sb.otpInput = it.filter { ch -> ch.isDigit() }.take(8) },
+                placeholder = "Код из письма (6 цифр)",
+                keyboardType = KeyboardType.Number,
+                imeAction = ImeAction.Done,
+                onImeAction = { sb.verifyOtp() },
+            )
+            GnomPrimaryButton(
+                text = "Подтвердить код",
+                onClick = { sb.verifyOtp() },
+                enabled = !sb.busy && sb.otpInput.length >= 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GnomGhostButton("Ещё раз", { sb.resendOtp() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+                GnomGhostButton("Назад", { sb.cancelOtp() }, enabled = !sb.busy, modifier = Modifier.weight(1f))
+            }
+        } else if (!sb.isSignedIn) {
             Text(
                 "Сохраняет плейлисты, лайки, переименования треков и настройки (без MP3-файлов). После переустановки войдите по почте и нажмите «Восстановить».",
                 color = p.textMuted,
@@ -1368,7 +1393,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.7", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.8", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

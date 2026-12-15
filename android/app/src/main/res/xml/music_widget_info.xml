@@ -11,4 +11,4 @@
     android:previewLayout="@layout/widget_music_gnom"
     android:description="@string/widget_description"
     android:resizeMode="horizontal|vertical"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen|keyguard" />

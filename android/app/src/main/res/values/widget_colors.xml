@@ -1,6 +1,10 @@
 <resources>
-    <color name="widget_green">#C4F54A</color>
-    <color name="widget_taupe">#E3C0A2</color>
-    <color name="widget_sand">#FFD3A2</color>
-    <color name="widget_lavender">#CBB6FF</color>
+    <color name="widget_green">#5DF8D0</color>
+    <color name="widget_taupe">#F0D8C7</color>
+    <color name="widget_sand">#FFCA8D</color>
+    <color name="widget_lavender">#D0B8FF</color>
+    <color name="widget_plain_green">#93CFBA</color>
+    <color name="widget_plain_taupe">#D4C0B2</color>
+    <color name="widget_plain_sand">#E2BA8D</color>
+    <color name="widget_plain_lavender">#C1B5E1</color>
 </resources>

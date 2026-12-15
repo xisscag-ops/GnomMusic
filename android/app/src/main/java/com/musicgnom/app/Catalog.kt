@@ -219,39 +219,129 @@ internal class Catalog(private val model: PlayerModel) {
         ).map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotBlank() }.distinct()
     }
 
+    private fun phoneticWord(word: String): String {
+        val sb = StringBuilder(word.length * 2)
+        for (ch in word.lowercase()) {
+            when (ch) {
+                'а' -> sb.append('a')
+                'б' -> sb.append('b')
+                'в', 'w' -> sb.append('v')
+                'г' -> sb.append('g')
+                'д' -> sb.append('d')
+                'е', 'ё', 'э' -> sb.append('e')
+                'ж' -> sb.append("zh")
+                'з' -> sb.append('z')
+                'и', 'й', 'ы', 'y' -> sb.append('i')
+                'к', 'c', 'q' -> sb.append('k')
+                'л' -> sb.append('l')
+                'м' -> sb.append('m')
+                'н' -> sb.append('n')
+                'о' -> sb.append('o')
+                'п' -> sb.append('p')
+                'р' -> sb.append('r')
+                'с' -> sb.append('s')
+                'т' -> sb.append('t')
+                'у' -> sb.append('u')
+                'ф' -> sb.append('f')
+                'х' -> sb.append('h')
+                'ц' -> sb.append("ts")
+                'ч' -> sb.append("ch")
+                'ш', 'щ' -> sb.append("sh")
+                'ъ', 'ь' -> Unit
+                'ю' -> sb.append("yu")
+                'я' -> sb.append("ya")
+                else -> if (ch.isLetterOrDigit()) sb.append(ch)
+            }
+        }
+        val out = StringBuilder(sb.length)
+        var prev = '\u0000'
+        for (i in 0 until sb.length) {
+            val ch = sb[i]
+            if (!ch.isLetter() || ch != prev) {
+                out.append(ch)
+                prev = ch
+            }
+        }
+        return out.toString()
+    }
+
+    private fun editDistLe(a: String, b: String, maxD: Int): Boolean {
+        val n = a.length
+        val m = b.length
+        if (kotlin.math.abs(n - m) > maxD) return false
+        if (maxD == 0) return a == b
+        if (n == 0 || m == 0) return maxOf(n, m) <= maxD
+        var prev2 = IntArray(m + 1)
+        var prev1 = IntArray(m + 1) { it }
+        var curr = IntArray(m + 1)
+        for (i in 1..n) {
+            curr[0] = i
+            var rowMin = i
+            for (j in 1..m) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                var v = minOf(prev1[j] + 1, curr[j - 1] + 1, prev1[j - 1] + cost)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    v = minOf(v, prev2[j - 2] + 1)
+                }
+                curr[j] = v
+                if (v < rowMin) rowMin = v
+            }
+            if (rowMin > maxD) return false
+            val tmp = prev2; prev2 = prev1; prev1 = curr; curr = tmp
+        }
+        return prev1[m] <= maxD
+    }
+
     private fun tokenize(text: String): Set<String> =
         Engine.normalize(text).split(' ').filter { it.length >= 2 && it !in setOf("feat", "ft", "prod", "official", "audio", "the") }.toSet()
 
     private fun relevanceScore(rawQuery: String, variants: List<String>, track: Remote, wantRemix: Boolean): Int {
         val normTitle = Engine.normalize(track.title)
         if (normTitle.isBlank()) return -1
+        if (track.durationSec > 1200) return -1
+
         val titleVariants = translitVariants(normTitle).map { Engine.normalize(it) }.distinct()
         val normVariants = variants.map { Engine.normalize(it) }.filter { it.isNotBlank() }.distinct()
-
-        // Drop obvious audiobooks / podcasts / multi-hour recordings (> 20 min)
-        if (track.durationSec > 1200) return -1
+        val titlePhonWords = tokenize(normTitle).map { phoneticWord(it) }.filter { it.isNotEmpty() }
+        val titlePhonJoined = titlePhonWords.joinToString(" ")
 
         var bestMatch = 0
         for (qv in normVariants) {
             val qWords = tokenize(qv)
             if (qWords.isEmpty()) continue
+            val qPhonWords = qWords.map { phoneticWord(it) }.filter { it.isNotEmpty() }
+            val qPhonJoined = qPhonWords.joinToString(" ")
+
+            if (qPhonJoined.isNotEmpty() && titlePhonJoined.contains(qPhonJoined)) {
+                bestMatch = maxOf(bestMatch, if (titlePhonJoined == qPhonJoined) 135 else 102)
+            }
+
             for (tv in titleVariants) {
                 var s = 0
                 if (tv == qv) s = 140
-                else if (tv.contains(qv)) s = 105
+                else if (tv.contains(qv)) s = 108
                 else {
                     val tWords = tokenize(tv)
-                    val exactHits = qWords.count { qw -> tWords.any { tw -> tw == qw || (qw.length >= 4 && tw.startsWith(qw)) } }
-                    val ratio = exactHits.toFloat() / qWords.size
-                    if (exactHits == qWords.size) s = 88
+                    val hits = qWords.count { qw ->
+                        val qpw = phoneticWord(qw)
+                        val maxD = if (qpw.length >= 7) 2 else if (qpw.length >= 4) 1 else 0
+                        tWords.any { tw ->
+                            tw == qw || (qw.length >= 4 && tw.startsWith(qw)) || run {
+                                val tpw = phoneticWord(tw)
+                                tpw == qpw || (qpw.length >= 3 && tpw.contains(qpw)) ||
+                                    (maxD > 0 && editDistLe(qpw, tpw, maxD))
+                            }
+                        }
+                    }
+                    val ratio = hits.toFloat() / qWords.size
+                    if (hits == qWords.size) s = 88
                     else if (ratio >= 0.5f) s = (ratio * 72f).toInt()
-                    else if (qWords.size == 1 && tv.contains(qWords.first())) s = 55
+                    else if (qWords.size == 1 && titlePhonWords.any { it.contains(qPhonJoined) }) s = 60
                 }
                 if (s > bestMatch) bestMatch = s
             }
         }
 
-        // Reject unrelated junk from open catalogs
         if (bestMatch < 42) return -1
 
         var score = bestMatch
@@ -539,14 +629,19 @@ internal class Catalog(private val model: PlayerModel) {
                     val ccm = ccmDef.await()
                     val archive = archiveDef.await()
 
-                    // Query expansion: if Deezer discovered an exact artist for a song-only query, also check open catalogs for "artist + query"
+                    // Query expansion: if Deezer/iTunes corrected a typo or discovered the exact artist/title, also query open catalogs with it!
                     val expanded = mutableListOf<Remote>()
-                    val topDeezer = deezer.firstOrNull()
-                    if (topDeezer != null && audius.size + openverse.size + archive.size < 6) {
-                        val expandedTerm = topDeezer.title
-                        if (!expandedTerm.equals(effectiveQuery, ignoreCase = true)) {
-                            val expVariants = translitVariants(expandedTerm)
-                            val expArchive = runCatching { queryArchivePhraseAndWords(expVariants, 15) }.getOrDefault(emptyList())
+                    val correctedTerms = (deezer.take(2) + itunes.take(1))
+                        .map { it.title }
+                        .filter { !it.equals(effectiveQuery, ignoreCase = true) }
+                        .distinct()
+                        .take(2)
+                    if (correctedTerms.isNotEmpty() && audius.size + openverse.size + archive.size < 8) {
+                        for (expTerm in correctedTerms) {
+                            val expVariants = translitVariants(expTerm)
+                            val expTitleOnly = expTerm.substringAfter(" - ", expTerm)
+                            val allExpVariants = (expVariants + translitVariants(expTitleOnly)).distinct()
+                            val expArchive = runCatching { queryArchivePhraseAndWords(allExpVariants, 15) }.getOrDefault(emptyList())
                             val expOv = runCatching { findOpenverse(expVariants.getOrElse(1) { expVariants.first() }) }.getOrDefault(emptyList())
                             expanded.addAll(expArchive)
                             expanded.addAll(expOv)

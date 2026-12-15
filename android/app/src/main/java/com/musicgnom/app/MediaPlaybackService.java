@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
@@ -119,6 +121,11 @@ public class MediaPlaybackService extends Service {
     private String currentTrackId = "";
     private String currentTitle = "Music Gnom";
     private String currentArtist = "Music Gnom";
+    private String currentTrackPath = "";
+    private String currentTrackUri = "";
+    private String currentArtKey = "";
+    private volatile Bitmap currentArtBitmap = null;
+    private final java.util.concurrent.ExecutorService artWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private long currentDurationMs = 0L;
     private long currentPositionMs = 0L;
     private int[] currentEqBands = new int[] { 0, 0, 0, 0, 0 };
@@ -1185,7 +1192,11 @@ public class MediaPlaybackService extends Service {
 
             releaseMediaPlayer();
 
-            ExoPlayer preparedPlayer = new ExoPlayer.Builder(this).build();
+            currentTrackPath = path != null ? path : "";
+            currentTrackUri = contentUri != null ? contentUri : "";
+            loadLockscreenArtworkAsync(activeTrackId, currentTitle, currentTrackPath, currentTrackUri);
+
+            ExoPlayer preparedPlayer = buildExoPlayerWithSpectrum();
             mediaPlayer = preparedPlayer;
             currentSourceKey = sourceKey;
             preparedPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL);
@@ -1252,10 +1263,88 @@ public class MediaPlaybackService extends Service {
         }
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    private ExoPlayer buildExoPlayerWithSpectrum() {
+        androidx.media3.exoplayer.DefaultRenderersFactory factory = new androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            @Override
+            protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(
+                Context context,
+                boolean enableFloatOutput,
+                boolean enableAudioTrackPlaybackParams
+            ) {
+                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { SpectrumAudioProcessor.INSTANCE })
+                    .build();
+            }
+        };
+        return new ExoPlayer.Builder(this, factory).build();
+    }
+
+    private void loadLockscreenArtworkAsync(String trackId, String title, String path, String contentUri) {
+        final String key = (trackId != null ? trackId : "") + "|" + (title != null ? title : "");
+        if (key.equals(currentArtKey) && currentArtBitmap != null) return;
+        currentArtKey = key;
+        currentArtBitmap = null;
+        artWorker.execute(() -> {
+            Bitmap bmp = null;
+            try {
+                // 1. Check cached cover saved by CoverArtPlugin
+                org.json.JSONArray arr = new org.json.JSONArray();
+                arr.put(trackId != null ? trackId : "");
+                arr.put(title != null ? title : "");
+                java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+                byte[] dig = md.digest(arr.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                StringBuilder hex = new StringBuilder(64);
+                for (byte b : dig) hex.append(String.format("%02x", b));
+                java.io.File coverFile = new java.io.File(new java.io.File(getFilesDir(), "cover_art"), hex.toString() + ".jpg");
+                if (coverFile.isFile()) {
+                    BitmapFactory.Options opts = new BitmapFactory.Options();
+                    opts.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
+                    opts.inSampleSize = 1;
+                    while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512) opts.inSampleSize *= 2;
+                    opts.inJustDecodeBounds = false;
+                    bmp = BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
+                }
+                // 2. Fallback to embedded picture inside audio file
+                if (bmp == null && ((path != null && !path.isEmpty()) || (contentUri != null && !contentUri.isEmpty()))) {
+                    android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
+                    try {
+                        if (contentUri != null && !contentUri.isEmpty()) mmr.setDataSource(this, Uri.parse(contentUri));
+                        else mmr.setDataSource(path);
+                        byte[] pic = mmr.getEmbeddedPicture();
+                        if (pic != null && pic.length > 0) {
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            opts.inJustDecodeBounds = true;
+                            BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                            opts.inSampleSize = 1;
+                            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512) opts.inSampleSize *= 2;
+                            opts.inJustDecodeBounds = false;
+                            bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                        }
+                    } finally {
+                        try { mmr.release(); } catch (Throwable ignored) {}
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (bmp != null && key.equals(currentArtKey)) {
+                currentArtBitmap = bmp;
+                mainHandler.post(() -> {
+                    if (key.equals(currentArtKey)) {
+                        updateMediaSessionState();
+                        updateNotification();
+                    }
+                });
+            }
+        });
+    }
+
     private void pauseNativeInternal(boolean abandonFocus) {
         stopProgressTicker();
         stopFadeScheduler();
         stopSpeedRamp();
+        SpectrumAudioProcessor.clear();
         currentPlaybackSpeed = targetPlaybackSpeed;
         isPlayingNow = false;
         if (mediaPlayer != null) {
@@ -1285,6 +1374,7 @@ public class MediaPlaybackService extends Service {
             );
             channel.setDescription("Фоновое воспроизведение и управление музыкой");
             channel.setShowBadge(false);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
                 nm.createNotificationChannel(channel);
@@ -1316,6 +1406,20 @@ public class MediaPlaybackService extends Service {
             @Override
             public void onSkipToPrevious() {
                 handleNativePrev();
+            }
+
+            @Override
+            public void onSeekTo(long pos) {
+                if (mediaPlayer != null && isUsingNativePlayer) {
+                    long target = Math.max(0L, pos);
+                    try {
+                        mediaPlayer.seekTo(target);
+                        currentPositionMs = target;
+                        activePositionMs = target;
+                        updateMediaSessionState();
+                        PlaybackEvents.dispatchProgress(currentPositionMs, currentDurationMs, isPlayingNow);
+                    } catch (Throwable ignored) {}
+                }
             }
 
             @Override
@@ -1513,18 +1617,30 @@ public class MediaPlaybackService extends Service {
     private void updateMediaSessionState() {
         if (mediaSession == null) return;
         try {
-            MediaMetadata metadata = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
-                .build();
-            mediaSession.setMetadata(metadata);
+            String displayTitle = currentTitle != null ? currentTitle : "Music Gnom";
+            String displayArtist = currentArtist != null ? currentArtist : "Music Gnom";
+            int dash = displayTitle.indexOf(" - ");
+            if (dash > 0 && dash + 3 < displayTitle.length()) {
+                displayArtist = displayTitle.substring(0, dash).trim();
+                displayTitle = displayTitle.substring(dash + 3).trim();
+            }
+            MediaMetadata.Builder meta = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, displayTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, displayArtist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs);
+            Bitmap art = currentArtBitmap;
+            if (art != null && !art.isRecycled()) {
+                meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+                meta.putBitmap(MediaMetadata.METADATA_KEY_ART, art);
+            }
+            mediaSession.setMetadata(meta.build());
 
             long actions = PlaybackState.ACTION_PLAY
                 | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT
-                | PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+                | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                | PlaybackState.ACTION_SEEK_TO;
 
             PlaybackState state = new PlaybackState.Builder()
                 .setActions(actions)
@@ -1567,10 +1683,19 @@ public class MediaPlaybackService extends Service {
             ? getApplicationInfo().icon
             : android.R.drawable.ic_media_play;
 
+        String notifTitle = currentTitle != null ? currentTitle : "Music Gnom";
+        String notifSub = isPlayingNow ? "Воспроизведение" : "На паузе";
+        int dashIdx = notifTitle.indexOf(" - ");
+        if (dashIdx > 0 && dashIdx + 3 < notifTitle.length()) {
+            notifSub = notifTitle.substring(0, dashIdx).trim();
+            notifTitle = notifTitle.substring(dashIdx + 3).trim();
+        }
+
         builder.setSmallIcon(smallIcon)
-            .setContentTitle(currentTitle)
-            .setContentText(isPlayingNow ? "Воспроизведение" : "На паузе")
+            .setContentTitle(notifTitle)
+            .setContentText(notifSub)
             .setContentIntent(contentPi)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOngoing(isPlayingNow)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(
@@ -1594,6 +1719,11 @@ public class MediaPlaybackService extends Service {
                     makeServiceActionIntent(ACTION_NEXT, 3)
                 ).build()
             );
+
+        Bitmap largeIcon = currentArtBitmap;
+        if (largeIcon != null && !largeIcon.isRecycled()) {
+            builder.setLargeIcon(largeIcon);
+        }
 
         if (mediaSession != null) {
             builder.setStyle(
@@ -1811,6 +1941,8 @@ public class MediaPlaybackService extends Service {
             unregisterReceiver(noisyAndScreenReceiver);
         } catch (Throwable ignored) {
         }
+        SpectrumAudioProcessor.clear();
+        artWorker.shutdownNow();
         if (mediaSession != null) {
             try {
                 mediaSession.setActive(false);

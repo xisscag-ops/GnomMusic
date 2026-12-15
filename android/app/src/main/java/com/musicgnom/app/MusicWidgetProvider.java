@@ -17,15 +17,22 @@ import android.widget.RemoteViews;
 import java.util.Map;
 
 public class MusicWidgetProvider extends AppWidgetProvider {
+    public static final String KEY_ACTIVE_APPEARANCE = "active_appearance";
     private static final int LARGE_WIDTH = 280;
     private static final int LARGE_HEIGHT = 120;
-    private static final int COMPACT_WITH_VINYL = 300;
+    private static final int COMPACT_WITH_VINYL = 240;
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
     private static volatile boolean hasWidgets;
 
     @Override
     public void onDisabled(Context context) {
-        hasWidgets = false;
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        if (manager != null) {
+            int[] compactIds = manager.getAppWidgetIds(new ComponentName(context, CompactMusicWidgetProvider.class));
+            hasWidgets = compactIds != null && compactIds.length > 0;
+        } else {
+            hasWidgets = false;
+        }
     }
 
     static void refreshProgress(Context context) {
@@ -46,17 +53,55 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         if (manager == null) return;
         try {
-            update(context, manager, manager.getAppWidgetIds(new ComponentName(context, MusicWidgetProvider.class)));
+            int[] mainIds = manager.getAppWidgetIds(new ComponentName(context, MusicWidgetProvider.class));
+            int[] miniIds = manager.getAppWidgetIds(new ComponentName(context, CompactMusicWidgetProvider.class));
+            hasWidgets = (mainIds != null && mainIds.length > 0) || (miniIds != null && miniIds.length > 0);
+            if (mainIds != null && mainIds.length > 0) update(context, manager, mainIds);
+            if (miniIds != null && miniIds.length > 0) updateCompact(context, manager, miniIds);
         } catch (RuntimeException error) {
             Log.w("MusicWidget", "Could not refresh widgets", error);
         }
     }
 
-    private static void update(Context context, AppWidgetManager manager, int[] ids) {
-        hasWidgets = ids.length > 0;
-        if (!hasWidgets) return;
+    static void updateCompact(Context context, AppWidgetManager manager, int[] ids) {
+        if (ids == null || ids.length == 0) return;
+        hasWidgets = true;
         SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
         String theme = prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME, "green");
+        boolean plain = "plain".equals(prefs.getString(KEY_ACTIVE_APPEARANCE, "glass"));
+        String title = MediaPlaybackService.activeTitle;
+        if (title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+
+        Intent intent = new Intent(context, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent open = PendingIntent.getActivity(context, 210, intent, FLAGS);
+        PendingIntent prev = control(context, MediaPlaybackService.ACTION_PREV, 211);
+        PendingIntent toggle = control(context, MediaPlaybackService.ACTION_PLAY_PAUSE, 212);
+        PendingIntent next = control(context, MediaPlaybackService.ACTION_NEXT, 213);
+
+        RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
+        RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
+        narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            manager.updateAppWidget(ids, new RemoteViews(Map.of(
+                new SizeF(1, 1), narrow,
+                new SizeF(COMPACT_WITH_VINYL, 1), small
+            )));
+        } else {
+            for (int id : ids) {
+                Bundle sizes = manager.getAppWidgetOptions(id);
+                int width = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
+                manager.updateAppWidget(id, width >= COMPACT_WITH_VINYL ? small : narrow);
+            }
+        }
+    }
+
+    private static void update(Context context, AppWidgetManager manager, int[] ids) {
+        if (ids == null || ids.length == 0) return;
+        hasWidgets = true;
+        SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
+        String theme = prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME, "green");
+        boolean plain = "plain".equals(prefs.getString(KEY_ACTIVE_APPEARANCE, "glass"));
         String title = MediaPlaybackService.activeTitle;
         if (title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
 
@@ -67,9 +112,9 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         PendingIntent toggle = control(context, MediaPlaybackService.ACTION_PLAY_PAUSE, 202);
         PendingIntent next = control(context, MediaPlaybackService.ACTION_NEXT, 203);
 
-        RemoteViews large = render(context, true, theme, title, open, prev, toggle, next);
-        RemoteViews small = render(context, false, theme, title, open, prev, toggle, next);
-        RemoteViews narrow = render(context, false, theme, title, open, prev, toggle, next);
+        RemoteViews large = render(context, true, theme, plain, title, open, prev, toggle, next);
+        RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
+        RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
         narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             manager.updateAppWidget(ids, new RemoteViews(Map.of(
@@ -78,7 +123,6 @@ public class MusicWidgetProvider extends AppWidgetProvider {
                 new SizeF(LARGE_WIDTH, LARGE_HEIGHT), large
             )));
         } else {
-            // До Android 12 лаунчер сообщает границы сразу для обеих ориентаций.
             for (int id : ids) {
                 Bundle sizes = manager.getAppWidgetOptions(id);
                 int width = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
@@ -100,28 +144,33 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         return PendingIntent.getForegroundService(ctx, code, command, FLAGS);
     }
 
-    private static RemoteViews render(Context ctx, boolean large, String theme, String title,
+    private static RemoteViews render(Context ctx, boolean large, String theme, boolean plain, String title,
                                       PendingIntent open, PendingIntent prev, PendingIntent toggle, PendingIntent next) {
         RemoteViews views = new RemoteViews(ctx.getPackageName(),
             large ? R.layout.widget_music_gnom : R.layout.widget_music_compact);
-        int background = R.drawable.widget_bg_green;
-        int button = R.drawable.widget_btn_play_green;
-        int accent = R.color.widget_green;
+        int background;
+        int button;
+        int accent;
         switch (theme) {
             case "taupe":
-                background = R.drawable.widget_bg_taupe;
+                background = plain ? R.drawable.widget_bg_plain_taupe : R.drawable.widget_bg_taupe;
                 button = R.drawable.widget_btn_play_taupe;
-                accent = R.color.widget_taupe;
+                accent = plain ? R.color.widget_plain_taupe : R.color.widget_taupe;
                 break;
             case "sand":
-                background = R.drawable.widget_bg_sand;
+                background = plain ? R.drawable.widget_bg_plain_sand : R.drawable.widget_bg_sand;
                 button = R.drawable.widget_btn_play_sand;
-                accent = R.color.widget_sand;
+                accent = plain ? R.color.widget_plain_sand : R.color.widget_sand;
                 break;
             case "lavender":
-                background = R.drawable.widget_bg_lavender;
+                background = plain ? R.drawable.widget_bg_plain_lavender : R.drawable.widget_bg_lavender;
                 button = R.drawable.widget_btn_play_lavender;
-                accent = R.color.widget_lavender;
+                accent = plain ? R.color.widget_plain_lavender : R.color.widget_lavender;
+                break;
+            default:
+                background = plain ? R.drawable.widget_bg_plain_green : R.drawable.widget_bg_green;
+                button = R.drawable.widget_btn_play_green;
+                accent = plain ? R.color.widget_plain_green : R.color.widget_green;
                 break;
         }
         int color = ctx.getColor(accent);

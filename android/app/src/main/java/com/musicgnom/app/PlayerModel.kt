@@ -87,6 +87,7 @@ internal class PlayerModel(val host: MainActivity) {
         receive("state")
         Service.volumeKeyControlsEnabled = options.optBoolean("volumeKeyControls",true)
         ready = true
+        syncWidgetTheme()
         if (options.optBoolean("autoImportMp3")) watch(true)
         checkUpdate(false)
         cloud.account()
@@ -147,11 +148,22 @@ internal class PlayerModel(val host: MainActivity) {
         }
     }
 
+    private fun syncWidgetTheme() {
+        val theme = options.text("theme").ifBlank { "green" }
+        val appearance = options.text("appearance").ifBlank { "glass" }
+        prefs.edit()
+            .putString(LibraryStoragePlugin.KEY_ACTIVE_THEME, theme)
+            .putString(MusicWidgetProvider.KEY_ACTIVE_APPEARANCE, appearance)
+            .apply()
+        MusicWidgetProvider.updateAllWidgets(host.applicationContext)
+    }
+
     fun set(key: String, value: Any) {
         options = JSONObject(options.toString()).put(key,value)
         if (key == "playbackRate") liveSpeed = (value as? Number)?.toFloat()?.coerceIn(0.5f, 1.5f) ?: liveSpeed
         if (key == "volumeKeyControls") Service.volumeKeyControlsEnabled = value == true
         when(key) {
+            "theme", "appearance" -> syncWidgetTheme()
             "shuffle" -> rebuild()
             "repeat", "volumeKeyControls" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SYNC_QUEUE)
             "autoImportMp3" -> watch(value == true)
@@ -360,6 +372,7 @@ internal class PlayerModel(val host: MainActivity) {
             command(Service.ACTION_SET_SPEED)
         }
         save(triggerCloudSync = false)
+        syncWidgetTheme()
         return linked
     }
 

@@ -4,7 +4,8 @@
     <string name="title_activity_main">Music Gnom</string>
     <string name="package_name">com.musicgnom.app</string>
     <string name="custom_url_scheme">com.musicgnom.app</string>
-    <string name="widget_description">Управление музыкой и прогресс трека. Уменьшите высоту для компактного вида.</string>
+    <string name="widget_description">Управление музыкой и прогресс трека. Подстраивается под тему плеера.</string>
+    <string name="widget_compact_description">Компактная полоска управления музыкой (4×1) в стиле выбранной темы.</string>
     <string name="widget_open">Открыть Music Gnom</string>
     <string name="widget_empty">Выбрать музыку</string>
     <string name="widget_playing">Играет</string>

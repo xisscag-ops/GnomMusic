@@ -624,6 +624,18 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                 }
             }
 
+            // Live 24-band reactive audio spectrum sitting flush on top of the title caption bar
+            if (active) {
+                AudioSpectrumBar(
+                    active = m.playing && m.sheet.isEmpty(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 40.dp, start = 14.dp, end = 14.dp)
+                        .fillMaxWidth()
+                        .height(34.dp),
+                )
+            }
+
             // Bottom Caption Bar overlaying the cover (exact v1.5 .cover-caption)
             Box(
                 Modifier
@@ -661,6 +673,99 @@ private fun TrackCard(m: PlayerModel, s: Song, active: Boolean) {
                     textAlign = TextAlign.Center,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AudioSpectrumBar(active: Boolean, modifier: Modifier) {
+    val p = LocalPalette.current
+    val lifecycle = LocalLifecycleOwner.current
+    val display = remember { FloatArray(SpectrumAudioProcessor.BANDS) }
+    var frameTick by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(Unit) {
+        onDispose { SpectrumAudioProcessor.observing = false }
+    }
+
+    LaunchedEffect(active, lifecycle) {
+        if (active) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                SpectrumAudioProcessor.observing = true
+                try {
+                    var lastNanos = 0L
+                    while (isActive) {
+                        withFrameNanos { now ->
+                            val dt = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 40f)
+                            lastNanos = now
+                            val src = SpectrumAudioProcessor.levels
+                            val up = 1f - exp(-dt / 32f)
+                            val down = 1f - exp(-dt / 120f)
+                            for (i in display.indices) {
+                                val target = if (i < src.size) src[i] else 0f
+                                val cur = display[i]
+                                display[i] = cur + (target - cur) * (if (target > cur) up else down)
+                            }
+                            frameTick++
+                        }
+                    }
+                } finally {
+                    SpectrumAudioProcessor.observing = false
+                }
+            }
+        } else {
+            SpectrumAudioProcessor.observing = false
+            // Gently decay bars down to zero when paused
+            var anyVisible = display.any { it > 0.008f }
+            var lastNanos = 0L
+            while (anyVisible && isActive) {
+                withFrameNanos { now ->
+                    val dt = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 40f)
+                    lastNanos = now
+                    val decay = exp(-dt / 95f)
+                    anyVisible = false
+                    for (i in display.indices) {
+                        display[i] *= decay
+                        if (display[i] > 0.008f) anyVisible = true else display[i] = 0f
+                    }
+                    frameTick++
+                }
+            }
+        }
+    }
+
+    val barBrush = remember(p.accent, p.glass) {
+        Brush.verticalGradient(
+            listOf(
+                p.accent.copy(alpha = if (p.glass) 0.96f else 0.90f),
+                p.accent.copy(alpha = if (p.glass) 0.42f else 0.45f),
+            )
+        )
+    }
+
+    Canvas(modifier) {
+        // Read frameTick so Compose invalidates only this Canvas draw phase (zero recomposition!)
+        @Suppress("UNUSED_EXPRESSION")
+        frameTick
+        val count = display.size
+        if (count == 0) return@Canvas
+        val slotW = size.width / count
+        val barW = (slotW * 0.48f).coerceIn(2.dp.toPx(), 5.dp.toPx())
+        val radius = barW / 2f
+        val maxH = size.height - 2.dp.toPx()
+        val minH = 2.dp.toPx()
+        for (i in 0 until count) {
+            val lvl = display[i]
+            if (lvl <= 0.012f) continue
+            val h = (minH + maxH * lvl).coerceAtMost(size.height)
+            val x = i * slotW + (slotW - barW) / 2f
+            val y = size.height - h
+            drawRoundRect(
+                brush = barBrush,
+                topLeft = Offset(x, y),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(radius, radius),
+            )
         }
     }
 }
@@ -855,15 +960,19 @@ internal fun Record(
         label = "vinylPress",
     )
 
+    // VSync-aligned vinyl spin (60/120fps smooth, zero jitter, stops in background/modals)
     LaunchedEffect(spinning, scratching, lifecycle) {
         if (spinning && !scratching) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                var time = android.os.SystemClock.elapsedRealtime()
+                var lastNanos = 0L
                 while (isActive) {
-                    delay(32)
-                    val now = android.os.SystemClock.elapsedRealtime()
-                    angle = (angle + (now - time) * 0.04f * latestSpeed) % 360f
-                    time = now
+                    withFrameNanos { now ->
+                        if (lastNanos != 0L) {
+                            val dtMs = ((now - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+                            angle = (angle + dtMs * 0.04f * latestSpeed) % 360f
+                        }
+                        lastNanos = now
+                    }
                 }
             }
         }
@@ -1010,61 +1119,74 @@ internal fun Record(
             drawCircle(v.labelStroke, r * (6f / 82f), c, style = Stroke(1.3f * s))
         }
 
-        // Tonearm base + rotating tonearm (exact pivot at 190, 164 in 220x206)
-        Canvas(Modifier.fillMaxSize()) {
-            val sx = size.width / 220f
-            val sy = size.height / 206f
-            val s = min(sx, sy)
-            val pivot = Offset(190f * sx, 164f * sy)
-
-            // Base
-            drawCircle(v.armBaseFill, 15f * s, pivot)
-            drawCircle(v.armBaseStroke, 15f * s, pivot, style = Stroke(2.6f * s))
-            drawCircle(v.armBaseInner, 10f * s, pivot)
-
-            rotate(arm.value, pivot) {
-                val shadowPath = Path().apply {
-                    moveTo(190f * sx, 166f * sy)
-                    cubicTo(174f * sx, 170f * sy, 164f * sx, 176f * sy, 152f * sx, 174f * sy)
-                    cubicTo(141f * sx, 172f * sy, 134f * sx, 160f * sy, 125f * sx, 145f * sy)
-                }
-                drawPath(shadowPath, v.armShadow.copy(alpha = 0.45f), style = Stroke(7f * s, cap = StrokeCap.Round))
-
-                val armPath = Path().apply {
-                    moveTo(190f * sx, 164f * sy)
-                    cubicTo(174f * sx, 168f * sy, 164f * sx, 174f * sy, 152f * sx, 172f * sy)
-                    cubicTo(141f * sx, 170f * sy, 134f * sx, 158f * sy, 125f * sx, 143f * sy)
-                }
-                drawPath(armPath, v.armBody, style = Stroke(5.2f * s, cap = StrokeCap.Round))
-
-                val sheenPath = Path().apply {
-                    moveTo(186f * sx, 164.5f * sy)
-                    cubicTo(172f * sx, 168f * sy, 163f * sx, 172.5f * sy, 153f * sx, 170.8f * sy)
-                    cubicTo(143.5f * sx, 169f * sy, 136f * sx, 158f * sy, 128f * sx, 145f * sy)
-                }
-                drawPath(sheenPath, v.armSheen.copy(alpha = 0.85f), style = Stroke(1.6f * s, cap = StrokeCap.Round))
-
-                // Cartridge head at (124, 142) rotated 34 deg
-                val headCenter = Offset(124f * sx, 142f * sy)
-                rotate(34f, headCenter) {
+        // Tonearm base + rotating tonearm with cached Paths (zero per-frame allocations!)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val sx = size.width / 220f
+                    val sy = size.height / 206f
+                    val s = min(sx, sy)
+                    val pivot = Offset(190f * sx, 164f * sy)
+                    val headCenter = Offset(124f * sx, 142f * sy)
                     val rectTopLeft = Offset(headCenter.x - 5.5f * s, headCenter.y - 11f * s)
                     val rectSize = Size(11f * s, 17f * s)
                     val cr = CornerRadius(3f * s, 3f * s)
-                    drawRoundRect(v.cartFill, rectTopLeft, rectSize, cr)
-                    drawRoundRect(v.labelStroke, rectTopLeft, rectSize, cr, style = Stroke(2f * s))
-                    drawCircle(v.labelStroke, 1.8f * s, Offset(headCenter.x, headCenter.y - 6f * s))
-                }
 
-                // Pivot cap
-                drawCircle(v.pivotFill, 7.5f * s, pivot)
-                drawCircle(v.labelStroke, 7.5f * s, pivot, style = Stroke(2f * s))
-                drawCircle(v.discFill, 2.8f * s, pivot)
-            }
-        }
+                    val shadowPath = Path().apply {
+                        moveTo(190f * sx, 166f * sy)
+                        cubicTo(174f * sx, 170f * sy, 164f * sx, 176f * sy, 152f * sx, 174f * sy)
+                        cubicTo(141f * sx, 172f * sy, 134f * sx, 160f * sy, 125f * sx, 145f * sy)
+                    }
+                    val armPath = Path().apply {
+                        moveTo(190f * sx, 164f * sy)
+                        cubicTo(174f * sx, 168f * sy, 164f * sx, 174f * sy, 152f * sx, 172f * sy)
+                        cubicTo(141f * sx, 170f * sy, 134f * sx, 158f * sy, 125f * sx, 143f * sy)
+                    }
+                    val sheenPath = Path().apply {
+                        moveTo(186f * sx, 164.5f * sy)
+                        cubicTo(172f * sx, 168f * sy, 163f * sx, 172.5f * sy, 153f * sx, 170.8f * sy)
+                        cubicTo(143.5f * sx, 169f * sy, 136f * sx, 158f * sy, 128f * sx, 145f * sy)
+                    }
+
+                    onDrawBehind {
+                        drawCircle(v.armBaseFill, 15f * s, pivot)
+                        drawCircle(v.armBaseStroke, 15f * s, pivot, style = Stroke(2.6f * s))
+                        drawCircle(v.armBaseInner, 10f * s, pivot)
+
+                        rotate(arm.value, pivot) {
+                            drawPath(shadowPath, v.armShadow.copy(alpha = 0.45f), style = Stroke(7f * s, cap = StrokeCap.Round))
+                            drawPath(armPath, v.armBody, style = Stroke(5.2f * s, cap = StrokeCap.Round))
+                            drawPath(sheenPath, v.armSheen.copy(alpha = 0.85f), style = Stroke(1.6f * s, cap = StrokeCap.Round))
+
+                            rotate(34f, headCenter) {
+                                drawRoundRect(v.cartFill, rectTopLeft, rectSize, cr)
+                                drawRoundRect(v.labelStroke, rectTopLeft, rectSize, cr, style = Stroke(2f * s))
+                                drawCircle(v.labelStroke, 1.8f * s, Offset(headCenter.x, headCenter.y - 6f * s))
+                            }
+
+                            drawCircle(v.pivotFill, 7.5f * s, pivot)
+                            drawCircle(v.labelStroke, 7.5f * s, pivot, style = Stroke(2f * s))
+                            drawCircle(v.discFill, 2.8f * s, pivot)
+                        }
+                    }
+                }
+        )
     }
 }
 
-private val artCache = android.util.LruCache<String, ImageBitmap>(6)
+private val artCache = android.util.LruCache<String, ImageBitmap>(24)
+
+private fun decodeSampledCover(path: String): ImageBitmap? {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, opts)
+    if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(opts.outWidth, opts.outHeight) / sample > 720) sample *= 2
+    opts.inSampleSize = sample
+    opts.inJustDecodeBounds = false
+    return BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+}
 
 internal fun evictArtCache(song: Song) {
     val key = JSONArray(listOf(song.id, song.title)).toString()
@@ -1089,7 +1211,7 @@ internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
             }
             if (file.isNotBlank()) {
                 value = withContext(Dispatchers.IO) {
-                    BitmapFactory.decodeFile(file)?.asImageBitmap()?.also { artCache.put(key, it) }
+                    decodeSampledCover(file)?.also { artCache.put(key, it) }
                 }
             }
         } catch (_: Exception) {

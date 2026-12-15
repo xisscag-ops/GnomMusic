@@ -74,6 +74,19 @@
                 android:resource="@xml/music_widget_info" />
         </receiver>
 
+        <!-- Компактный мини-виджет (4×1) -->
+        <receiver
+            android:name=".CompactMusicWidgetProvider"
+            android:label="Music Gnom · Мини"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/music_widget_compact_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
