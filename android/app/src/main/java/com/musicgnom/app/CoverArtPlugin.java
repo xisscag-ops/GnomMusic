@@ -2,6 +2,8 @@ package com.musicgnom.app;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import java.io.ByteArrayOutputStream;
@@ -97,6 +99,125 @@ public class CoverArtPlugin extends NativeFeature {
             coverFile(key, ".v2.jpg").delete();
             call.resolve();
         });
+    }
+
+    /** Saves a user-picked gallery image as the track's persistent cover (with EXIF rotation fix). */
+    public void saveCustomCover(NativeCall call) {
+        worker.execute(() -> {
+            ResultData result = new ResultData();
+            try {
+                String key = call.getString("key", "");
+                String title = call.getString("title", "");
+                String uriText = call.getString("uri", "");
+                if (key.isEmpty() || uriText.isEmpty()) {
+                    call.resolve(result);
+                    return;
+                }
+                downloading.remove(key);
+                File target = trackFile(getContext().getFilesDir(), key, title);
+                Uri uri = Uri.parse(uriText);
+                if (saveCustomCoverUri(uri, target)) {
+                    coverFile(key, ".jpg").delete();
+                    result.put("path", target.getAbsolutePath());
+                }
+            } catch (Exception ignored) {
+                result.put("failed", true);
+            }
+            call.resolve(result);
+        });
+    }
+
+    private boolean saveCustomCoverUri(Uri uri, File target) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream s = getContext().getContentResolver().openInputStream(uri)) {
+            if (s == null) return false;
+            BitmapFactory.decodeStream(s, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+
+        int orientation = ExifInterface.ORIENTATION_NORMAL;
+        try (InputStream exifStream = getContext().getContentResolver().openInputStream(uri)) {
+            if (exifStream != null) {
+                orientation = new ExifInterface(exifStream)
+                    .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        BitmapFactory.Options decode = new BitmapFactory.Options();
+        decode.inSampleSize = 1;
+        while (Math.max(bounds.outWidth, bounds.outHeight) / decode.inSampleSize > 1024 && decode.inSampleSize < 64) {
+            decode.inSampleSize *= 2;
+        }
+        Bitmap decoded;
+        try (InputStream s = getContext().getContentResolver().openInputStream(uri)) {
+            if (s == null) return false;
+            decoded = BitmapFactory.decodeStream(s, null, decode);
+        }
+        if (decoded == null) return false;
+
+        Bitmap oriented = applyExifOrientation(decoded, orientation);
+        if (oriented != decoded) decoded.recycle();
+
+        Bitmap finalBmp = oriented;
+        int maxSide = Math.max(oriented.getWidth(), oriented.getHeight());
+        if (maxSide > 1024) {
+            float scale = 1024f / maxSide;
+            int w = Math.max(1, Math.round(oriented.getWidth() * scale));
+            int h = Math.max(1, Math.round(oriented.getHeight() * scale));
+            finalBmp = Bitmap.createScaledBitmap(oriented, w, h, true);
+            if (finalBmp != oriented) oriented.recycle();
+        }
+
+        File temp = null;
+        try {
+            File parent = target.getParentFile();
+            if (parent != null) parent.mkdirs();
+            temp = File.createTempFile("custom-cover-", ".tmp", parent);
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                if (!finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)) return false;
+            }
+            if (target.exists() && !target.delete()) {
+                // On some filesystems renameTo fails if destination exists; fall through and still try renameTo
+            }
+            return temp.renameTo(target);
+        } finally {
+            finalBmp.recycle();
+            if (temp != null && temp.exists()) temp.delete();
+        }
+    }
+
+    static Bitmap applyExifOrientation(Bitmap src, int orientation) {
+        Matrix m = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_ROTATE_90:
+                m.postRotate(90f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_180:
+                m.postRotate(180f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_270:
+                m.postRotate(270f);
+                break;
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                m.postScale(1f, -1f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+                m.postRotate(90f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                m.postRotate(270f);
+                m.postScale(-1f, 1f);
+                break;
+            default:
+                return src;
+        }
+        return Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
     }
 
     // Сначала проверяем кэш и теги файла. Сетевой адрес передаётся только после поиска.

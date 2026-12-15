@@ -1351,7 +1351,7 @@ public class MediaPlaybackService extends Service {
                     }
                 } catch (Throwable ignored) {
                 }
-                if (bmp != null && key.equals(currentArtKey)) {
+                if (key.equals(currentArtKey)) {
                     Bitmap decoded = bmp;
                     mainHandler.post(() -> {
                         if (key.equals(currentArtKey) && !artWorker.isShutdown()) {

@@ -915,8 +915,94 @@ private fun share(m: PlayerModel) {
 private fun TrackActionsSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val song = m.song ?: return
+    val latestSong by rememberUpdatedState(song)
     var name by remember(song.id) { mutableStateOf(song.title) }
     var confirm by remember(song.id) { mutableStateOf(false) }
+    var pickTarget by remember { mutableStateOf<Song?>(null) }
+    val currentArt by cover(m, song)
+
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val target = pickTarget ?: latestSong
+        pickTarget = null
+        if (uri != null) {
+            m.job {
+                val result = call(
+                    json("key" to target.id, "title" to target.title, "uri" to uri.toString()),
+                    m.host.covers::saveCustomCover,
+                )
+                if (result.text("path").isNotBlank()) {
+                    if (m.options.optBoolean("noCovers")) m.set("noCovers", false)
+                    coverChanged(target)
+                    m.toast("Своя обложка установлена")
+                    m.sheet = ""
+                } else {
+                    m.toast("Не удалось сохранить обложку")
+                }
+            }
+        }
+    }
+    val openGalleryCover = {
+        pickTarget = song
+        coverPicker.launch("image/*")
+    }
+
+    // Track cover preview + quick gallery picker header
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .sheetGroupSurface(p, 18.dp)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(72.dp)
+                .clickable { openGalleryCover() },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (p.glass) p.ink.copy(0.88f) else p.well)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (currentArt != null) {
+                    Image(currentArt!!, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    VinylDiscBadge(Modifier.size(54.dp))
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 4.dp, y = 4.dp)
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(p.accent)
+                    .border(2.dp, if (p.glass) p.ink else p.surface, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Edit, "Выбрать обложку", tint = p.pillDark, modifier = Modifier.size(13.dp))
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "Обложка трека",
+                color = p.textLight,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                if (currentArt != null) "Нажмите на обложку, чтобы заменить фото из галереи"
+                else "Можно поставить любую картинку с телефона",
+                color = p.textMuted,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        }
+    }
 
     Text("Новое название трека", color = p.textSoft, fontSize = 13.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -939,6 +1025,10 @@ private fun TrackActionsSheet(m: PlayerModel) {
     SheetDivider()
 
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        LibraryActionRow("Выбрать свою обложку", "Установить фото из галереи", Icons.Default.Edit) {
+            openGalleryCover()
+        }
+        SheetDivider()
         LibraryActionRow("Найти обложку в интернете", "Обновить обложку через Deezer / iTunes", Icons.Default.Refresh) {
             m.job {
                 val url = m.catalog.image(song.title)
@@ -946,6 +1036,7 @@ private fun TrackActionsSheet(m: PlayerModel) {
                     val result = call(json("key" to song.id, "title" to song.title, "url" to url,
                         "refresh" to true), m.host.covers::loadCover)
                     if (result.text("path").isNotBlank()) {
+                        if (m.options.optBoolean("noCovers")) m.set("noCovers", false)
                         coverChanged(song)
                         m.toast("Обложка сохранена на телефоне")
                     } else m.toast("Не удалось заменить обложку")
@@ -953,6 +1044,16 @@ private fun TrackActionsSheet(m: PlayerModel) {
                     m.toast("Обложка не найдена")
                 }
                 m.sheet = ""
+            }
+        }
+        if (currentArt != null) {
+            SheetDivider()
+            LibraryActionRow("Сбросить обложку", "Удалить сохранённую обложку трека", Icons.Default.Clear) {
+                m.job {
+                    call(json("key" to song.id), m.host.covers::removeCover)
+                    coverChanged(song)
+                    m.toast("Обложка сброшена")
+                }
             }
         }
         SheetDivider()
@@ -1412,7 +1513,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.13", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.14", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

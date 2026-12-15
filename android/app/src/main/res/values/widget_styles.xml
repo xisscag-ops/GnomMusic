@@ -1,15 +1,21 @@
 <resources>
     <style name="WidgetStep">
-        <item name="android:layout_width">48dp</item>
-        <item name="android:layout_height">48dp</item>
-        <item name="android:scaleType">center</item>
-        <item name="android:padding">0dp</item>
-        <item name="android:background">@drawable/widget_pill_bg</item>
+        <item name="android:layout_width">38dp</item>
+        <item name="android:layout_height">26dp</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:padding">4dp</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
     </style>
     <style name="WidgetStep.Compact">
+        <item name="android:layout_width">32dp</item>
+        <item name="android:layout_height">30dp</item>
+        <item name="android:padding">6dp</item>
         <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
     </style>
     <style name="WidgetPlay" parent="WidgetStep">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">30dp</item>
+        <item name="android:padding">5dp</item>
         <item name="android:background">@drawable/widget_btn_play_green</item>
         <item name="android:contentDescription">@string/widget_play</item>
         <item name="android:src">@drawable/ic_widget_play</item>
@@ -31,6 +37,6 @@
         <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:text">@string/widget_paused</item>
         <item name="android:textColor">@color/widget_green</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:textSize">11sp</item>
     </style>
 </resources>

@@ -18,9 +18,9 @@ import java.util.Map;
 
 public class MusicWidgetProvider extends AppWidgetProvider {
     public static final String KEY_ACTIVE_APPEARANCE = "active_appearance";
-    private static final int LARGE_WIDTH = 280;
-    private static final int LARGE_HEIGHT = 120;
-    private static final int COMPACT_WITH_VINYL = 240;
+    private static final int LARGE_WIDTH = 240;
+    private static final int LARGE_HEIGHT = 72;
+    private static final int COMPACT_WITH_VINYL = 230;
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
     private static volatile boolean hasWidgets;
 
@@ -198,13 +198,30 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         long position = MediaPlaybackService.activePositionMs;
         int level = duration > 0 ? (int) Math.min(10000L, 10000L * position / duration) : 0;
         views.setInt(R.id.widget_progress, "setImageLevel", level);
-        views.setTextViewText(R.id.widget_track_title, empty ? ctx.getString(R.string.app_name) : title);
-        views.setTextViewText(R.id.widget_track_status, ctx.getString(empty ? R.string.widget_empty
-            : playing ? R.string.widget_playing : R.string.widget_paused));
+
+        String displayTitle = empty ? ctx.getString(R.string.app_name) : title;
+        String displaySubtitle = ctx.getString(empty ? R.string.widget_empty
+            : playing ? R.string.widget_playing : R.string.widget_paused);
+        if (!empty) {
+            int dash = title.indexOf(" - ");
+            if (dash > 0 && dash + 3 < title.length()) {
+                displaySubtitle = title.substring(0, dash).trim();
+                displayTitle = title.substring(dash + 3).trim();
+            }
+        }
+        views.setTextViewText(R.id.widget_track_title, displayTitle);
+        views.setTextViewText(R.id.widget_track_status, displaySubtitle);
         if (large) {
             views.setInt(R.id.widget_wave, "setColorFilter", color);
             views.setViewVisibility(R.id.widget_wave, playing ? View.VISIBLE : View.GONE);
-            views.setTextViewText(R.id.widget_duration, duration > 0 ? DateUtils.formatElapsedTime(duration / 1000) : "");
+            String timeText = "";
+            if (duration > 0) {
+                String total = DateUtils.formatElapsedTime(duration / 1000);
+                timeText = (position > 0 || playing)
+                    ? DateUtils.formatElapsedTime(Math.min(position, duration) / 1000) + " / " + total
+                    : total;
+            }
+            views.setTextViewText(R.id.widget_duration, timeText);
         }
         views.setImageViewResource(R.id.widget_btn_play, playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play);
         views.setContentDescription(R.id.widget_btn_play, ctx.getString(empty ? R.string.widget_open
