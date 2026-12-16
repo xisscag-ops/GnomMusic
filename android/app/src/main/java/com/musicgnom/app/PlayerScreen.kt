@@ -1858,8 +1858,10 @@ private fun Shelf(m: PlayerModel) {
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             items(if (m.adding) m.lib.mixes else listOf(m.frequent) + m.lib.mixes, key = { it.id }) { mix ->
-                val keys = remember(mix.keys) { if (mix.keys.size > 128) mix.keys.toHashSet() else mix.keys }
-                val contains = m.song?.key in keys
+                val contains = if (mix.id == FREQUENT) false else {
+                    val keys = remember(mix.keys) { if (mix.keys.size > 128) mix.keys.toHashSet() else mix.keys }
+                    m.song?.key in keys
+                }
                 val selected = mix.id == m.lib.selected
                 val itemShape = RoundedCornerShape(14.dp)
                 val itemBg = when {

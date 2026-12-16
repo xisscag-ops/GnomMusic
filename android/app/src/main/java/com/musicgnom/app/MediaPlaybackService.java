@@ -1142,27 +1142,46 @@ public class MediaPlaybackService extends Service {
     }
 
     static final String LISTENS = "track_listens";
+    private static final String TIME_PREFS = "listening_time";
+    private static final String TOTAL_MS = "total_ms";
+    private String listenTrackId = "";
     private final ListenTimer listenTimer = new ListenTimer();
+    // Called on the main thread, like the player callbacks. Reading does not write to disk.
+    static long listeningMillis(Context context) {
+        long saved = context.getSharedPreferences(TIME_PREFS, MODE_PRIVATE).getLong(TOTAL_MS, 0);
+        MediaPlaybackService service = runningInstance;
+        return saved + (service == null ? 0 : service.listenTimer.unsavedMillis(SystemClock.elapsedRealtime()));
+    }
+
+    private void finishListen() {
+        updateListen(false);
+        listenTimer.reset();
+        listenTrackId = "";
+    }
+
     private final Runnable listenCheck = () -> {
         if (mediaPlayer != null) updateListen(mediaPlayer.isPlaying());
     };
 
     private void updateListen(boolean playing) {
         mainHandler.removeCallbacks(listenCheck);
-        if (mediaPlayer == null || currentTrackId == null || currentTrackId.isEmpty()) return;
-        long remaining = listenTimer.update(playing, SystemClock.elapsedRealtime(), mediaPlayer.getDuration());
-        if (remaining > 0) {
-            mainHandler.postDelayed(listenCheck, remaining);
-        } else if (remaining == 0) {
+        if (listenTrackId == null || listenTrackId.isEmpty()) return;
+        long remaining = listenTimer.update(playing, SystemClock.elapsedRealtime());
+        long delta = listenTimer.takeElapsedMillis();
+        if (delta > 0) {
+            android.content.SharedPreferences time = getSharedPreferences(TIME_PREFS, MODE_PRIVATE);
+            time.edit().putLong(TOTAL_MS, time.getLong(TOTAL_MS, 0) + delta).apply();
+        }
+        if (playing) mainHandler.postDelayed(listenCheck, remaining > 0 ? remaining : 60_000L);
+        if (remaining == 0) {
             android.content.SharedPreferences counts = getSharedPreferences(LISTENS, MODE_PRIVATE);
-            counts.edit().putInt(currentTrackId, counts.getInt(currentTrackId, 0) + 1).apply();
+            counts.edit().putInt(listenTrackId, counts.getInt(listenTrackId, 0) + 1).apply();
             PlaybackEvents.dispatchRemoteCommand("listens");
         }
     }
 
     private void releaseMediaPlayer() {
-        mainHandler.removeCallbacks(listenCheck);
-        listenTimer.reset();
+        finishListen();
         stopProgressTicker();
         stopFadeScheduler();
         stopSpeedRamp();
@@ -1196,8 +1215,8 @@ public class MediaPlaybackService extends Service {
     }
 
     private void playNativeTrack(String trackId, String path, String contentUri, long seekMs) {
-        mainHandler.removeCallbacks(listenCheck);
-        listenTimer.reset();
+        finishListen();
+        listenTrackId = trackId;
         String sourceKey = (contentUri != null && !contentUri.isEmpty()) ? contentUri : path;
         if (sourceKey == null || sourceKey.isEmpty()) {
             handleNativeError();

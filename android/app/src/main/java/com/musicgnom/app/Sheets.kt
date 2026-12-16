@@ -2,6 +2,8 @@ package com.musicgnom.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -225,7 +227,7 @@ internal fun Sheets(m: PlayerModel) {
     val p = LocalPalette.current
     val page = m.sheet
     val isTopAligned = page == "search" || page == "net"
-    val isMusicDialog = page == "settings" || page == "add"
+    val isMusicDialog = page == "settings" || page == "add" || page == "stats"
 
     Dialog(
         onDismissRequest = { m.sheet = "" },
@@ -253,6 +255,7 @@ internal fun Sheets(m: PlayerModel) {
                 if (!customHeader) {
                     val title = when (page) {
                         "settings" -> "Настройки"
+                        "stats" -> "Статистика"
                         "eq" -> "Эквалайзер"
                         "add" -> "Новый плейлист"
                         "search" -> "Поиск треков"
@@ -309,6 +312,7 @@ internal fun Sheets(m: PlayerModel) {
                         ) {
                             when (page) {
                                 "settings" -> SettingsSheet(m)
+                                "stats" -> ListeningStatsSheet(m)
                                 "eq" -> EqualizerSheet(m)
                                 "add" -> AddSheet(m)
                                 "track" -> TrackActionsSheet(m)
@@ -525,6 +529,9 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
             GnomCloseButton({ m.sheet = "" }, size = 32.dp)
         }
 
+        if (ranked) {
+            GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
+        }
         // Action row: Play, All tracks, Edit, Delete
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             GnomPrimaryButton(
@@ -568,7 +575,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceSubtle).padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (ranked) "Здесь появятся треки после 10 секунд прослушивания. У коротких треков достаточно прослушать половину." else "В плейлисте пока нет треков", color = p.textMuted, fontSize = 13.sp)
+                Text(if (ranked) "Здесь появятся треки, которые вы слушали не меньше ${ListenTimer.THRESHOLD_MS / 1000} секунд." else "В плейлисте пока нет треков", color = p.textMuted, fontSize = 13.sp)
             }
         } else {
             LazyColumn(
@@ -1229,6 +1236,62 @@ private fun VerticalEqSlider15(
 }
 
 @Composable
+private fun ListeningTimeCard(m: PlayerModel) {
+    val p = LocalPalette.current
+    val seconds by produceState(MediaPlaybackService.listeningMillis(m.host) / 1000, m.playing) {
+        m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do {
+                value = MediaPlaybackService.listeningMillis(m.host) / 1000
+                if (!m.playing) break
+                delay(1000)
+            } while (true)
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().sheetGroupSurface(p, 20.dp, highlighted = true).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Время прослушивания", color = p.textLight, fontSize = 14.sp)
+        Text("${seconds / 60} мин ${seconds % 60} с", color = p.accent, fontWeight = FontWeight.Bold, fontSize = 30.sp)
+        Text("С версии 2.0.25, включая короткие фрагменты", color = p.textMuted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ListeningStatsSheet(m: PlayerModel) {
+    val p = LocalPalette.current
+    val counts = m.listens
+    val total = remember(counts) { counts.values.sumOf { it.toLong() } }
+    val top = remember(m.lib.songs, m.frequent) {
+        val songs = m.lib.songs.associateBy { it.key }
+        m.frequent.keys.take(5).mapNotNull { songs[it] }
+    }
+    ListeningTimeCard(m)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        for ((label, number) in listOf("Разных треков" to counts.size, "Прослушиваний" to total)) {
+            Column(Modifier.weight(1f).sheetGroupSurface(p, 16.dp).padding(14.dp)) {
+                Text(number.toString(), color = p.textLight, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(label, color = p.textMuted, fontSize = 12.sp)
+            }
+        }
+    }
+    Text("Новые прослушивания засчитываются после 30 секунд. Прежние счётчики сохранены.",
+        color = p.textMuted, fontSize = 12.sp, lineHeight = 17.sp)
+    SectionHeader("Любимый трек", first = true)
+    if (top.isEmpty()) {
+        Text("Здесь появится самая популярная песня из вашей медиатеки.", color = p.textMuted, fontSize = 14.sp)
+    }
+    top.forEachIndexed { index, song ->
+        if (index == 1) SectionHeader("Следом в рейтинге", first = true)
+        key(song.id) {
+            TrackRow15(m, song, isCurrent = index == 0,
+                onClick = { m.select(FREQUENT, song) }, listens = counts[song.id])
+        }
+    }
+    GnomGhostButton("Часто слушаю", { m.mixId = FREQUENT; m.sheet = "mix" }, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
 private fun SettingsSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val options = m.options
@@ -1357,6 +1420,7 @@ private fun SettingsSheet(m: PlayerModel) {
     }
 
     SectionHeader("Медиатека")
+    GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
     val auto = options.optBoolean("autoImportMp3")
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
         SettingRow15("Автодобавление MP3", auto, { m.set("autoImportMp3", it) }, icon = Icons.Default.Add)
@@ -1578,7 +1642,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.24", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.25", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
