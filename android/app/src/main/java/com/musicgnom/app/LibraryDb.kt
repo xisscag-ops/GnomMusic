@@ -39,6 +39,15 @@ internal data class Mix(val id: String, val name: String, val keys: List<String>
     fun encode() = json("id" to id, "name" to name, "trackKeys" to JSONArray(keys),
         "customArt" to art.ifBlank { null }, "onlineTracks" to online.takeIf { it.isNotBlank() }?.let { JSONArray(it) })
 }
+internal const val FREQUENT = "p_frequent"
+
+internal fun frequentMix(songs: List<Song>, counts: Map<String, Int>): Mix {
+    val keys = songs.filter { (counts[it.id] ?: 0) > 0 }
+        .sortedByDescending { counts[it.id] }
+        .map { it.key }
+    return Mix(FREQUENT, "Часто слушаю", keys)
+}
+
 internal const val LIKES = "p_likes"
 internal const val DOWNLOADS = "p_downloads"
 

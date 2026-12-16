@@ -340,6 +340,7 @@ private fun TrackRow15(
     isCurrent: Boolean,
     onClick: () -> Unit,
     onRemove: (() -> Unit)? = null,
+    listens: Int? = null,
 ) {
     val p = LocalPalette.current
     Row(
@@ -381,6 +382,9 @@ private fun TrackRow15(
             }
         }
 
+        if (listens != null) {
+            Text("▶ $listens", color = p.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
         if (onRemove != null) {
             Box(
                 Modifier
@@ -470,7 +474,8 @@ private fun ColumnScope.SearchSheet(m: PlayerModel) {
 private fun ColumnScope.MixSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val mix = m.currentMix ?: return
-    val isBuiltIn = mix.id == LIKES || mix.id == DOWNLOADS
+    val ranked = mix.id == FREQUENT
+    val isBuiltIn = ranked || mix.id == LIKES || mix.id == DOWNLOADS
     var confirmDelete by remember(mix.id) { mutableStateOf(false) }
 
     LaunchedEffect(confirmDelete) {
@@ -505,6 +510,8 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
             ) {
                 if (art != null && !m.options.optBoolean("noCovers")) {
                     Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else if (ranked) {
+                    Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(24.dp))
                 } else if (mix.id == LIKES) {
                     Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
                 } else {
@@ -534,7 +541,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                     minHeight = 40.dp,
                 )
             }
-            GnomGhostButton(
+            if (!ranked) GnomGhostButton(
                 text = "✎",
                 onClick = { m.sheet = "mixEdit" },
                 minHeight = 40.dp,
@@ -561,7 +568,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceSubtle).padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("В плейлисте пока нет треков", color = p.textMuted, fontSize = 13.sp)
+                Text(if (ranked) "Здесь появятся треки после 10 секунд прослушивания. У коротких треков достаточно прослушать половину." else "В плейлисте пока нет треков", color = p.textMuted, fontSize = 13.sp)
             }
         } else {
             LazyColumn(
@@ -574,7 +581,8 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                         song = song,
                         isCurrent = m.song?.id == song.id,
                         onClick = { m.select(mix.id, song) },
-                        onRemove = { m.include(mix, song) },
+                        onRemove = if (ranked) null else ({ m.include(mix, song) }),
+                        listens = if (ranked) m.listens[song.id] else null,
                     )
                 }
             }
@@ -1570,7 +1578,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.23", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.24", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

@@ -1141,7 +1141,28 @@ public class MediaPlaybackService extends Service {
         }
     }
 
+    static final String LISTENS = "track_listens";
+    private final ListenTimer listenTimer = new ListenTimer();
+    private final Runnable listenCheck = () -> {
+        if (mediaPlayer != null) updateListen(mediaPlayer.isPlaying());
+    };
+
+    private void updateListen(boolean playing) {
+        mainHandler.removeCallbacks(listenCheck);
+        if (mediaPlayer == null || currentTrackId == null || currentTrackId.isEmpty()) return;
+        long remaining = listenTimer.update(playing, SystemClock.elapsedRealtime(), mediaPlayer.getDuration());
+        if (remaining > 0) {
+            mainHandler.postDelayed(listenCheck, remaining);
+        } else if (remaining == 0) {
+            android.content.SharedPreferences counts = getSharedPreferences(LISTENS, MODE_PRIVATE);
+            counts.edit().putInt(currentTrackId, counts.getInt(currentTrackId, 0) + 1).apply();
+            PlaybackEvents.dispatchRemoteCommand("listens");
+        }
+    }
+
     private void releaseMediaPlayer() {
+        mainHandler.removeCallbacks(listenCheck);
+        listenTimer.reset();
         stopProgressTicker();
         stopFadeScheduler();
         stopSpeedRamp();
@@ -1175,6 +1196,8 @@ public class MediaPlaybackService extends Service {
     }
 
     private void playNativeTrack(String trackId, String path, String contentUri, long seekMs) {
+        mainHandler.removeCallbacks(listenCheck);
+        listenTimer.reset();
         String sourceKey = (contentUri != null && !contentUri.isEmpty()) ? contentUri : path;
         if (sourceKey == null || sourceKey.isEmpty()) {
             handleNativeError();
@@ -1211,6 +1234,7 @@ public class MediaPlaybackService extends Service {
                 }
                 applyNativeEqualizer();
                 mediaPlayer.play();
+                updateListen(mediaPlayer.isPlaying());
                 applyNativePlaybackSpeed(false);
                 isUsingNativePlayer = true;
                 isPlayingNow = true;
@@ -1254,6 +1278,9 @@ public class MediaPlaybackService extends Service {
             preparedPlayer.setMediaItem(MediaItem.fromUri(source));
             trackListener = new Player.Listener() {
                 boolean ready;
+                @Override public void onIsPlayingChanged(boolean playing) {
+                    if (this == trackListener) updateListen(playing);
+                }
                 @Override public void onAudioSessionIdChanged(int session) {
                     if (this == trackListener && ready) applyNativeEqualizer();
                 }

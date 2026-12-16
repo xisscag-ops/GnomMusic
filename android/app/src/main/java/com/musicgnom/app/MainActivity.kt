@@ -82,6 +82,7 @@ internal class MainActivity : VolumeActivity() {
     }
     override fun onStart() {
         super.onStart()
+        if (model.ready) model.receive("listens")
         PlaybackEvents.listener = playbackListener
         MediaPlaybackService.resumeProgress()
         model.receive("state")

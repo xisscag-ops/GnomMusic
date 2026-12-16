@@ -11,6 +11,29 @@ import java.nio.ByteOrder;
 import org.junit.Test;
 
 public class SpectrumAudioProcessorTest {
+    @Test
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    public void bothOuterBarsRespond() throws Exception {
+        assertEquals(28, SpectrumAudioProcessor.BANDS);
+        SpectrumAudioProcessor.observing = true;
+        try {
+            for (int hz : new int[]{35, 16000}) {
+                SpectrumAudioProcessor processor = new SpectrumAudioProcessor();
+                processor.configure(new AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_FLOAT));
+                processor.flush();
+                ByteBuffer input = ByteBuffer.allocateDirect(512 * 4).order(ByteOrder.nativeOrder());
+                for (int i = 0; i < 512; i++) {
+                    input.putFloat((float) (0.8 * Math.sin(2.0 * Math.PI * hz * i / 48000)));
+                }
+                input.flip();
+                processor.queueInput(input);
+                assertTrue(SpectrumAudioProcessor.levels[hz == 35 ? 0 : 27] > 0.2f);
+            }
+        } finally {
+            SpectrumAudioProcessor.clear();
+            SpectrumAudioProcessor.observing = false;
+        }
+    }
 
     @Test
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
@@ -52,7 +75,7 @@ public class SpectrumAudioProcessorTest {
         processor.flush();
         assertTrue(processor.isActive());
 
-        // Feed 1024 stereo frames of a 400 Hz sine wave (matches band index 8)
+        // Feed 1024 stereo frames of a 400 Hz sine wave (matches band index 9)
         SpectrumAudioProcessor.observing = true;
         int frames = 1024;
         ByteBuffer input = ByteBuffer.allocateDirect(frames * 2 * 2).order(ByteOrder.nativeOrder());
@@ -69,7 +92,7 @@ public class SpectrumAudioProcessorTest {
         assertEquals(frames * 4, out.remaining());
 
         float[] lvls = SpectrumAudioProcessor.levels;
-        assertTrue("400 Hz band should react to 400 Hz sine", lvls[8] > 0.25f);
+        assertTrue("400 Hz band should react to 400 Hz sine", lvls[9] > 0.25f);
 
         SpectrumAudioProcessor.clear();
         for (float v : SpectrumAudioProcessor.levels) {
@@ -97,7 +120,7 @@ public class SpectrumAudioProcessorTest {
         processor.queueInput(input);
         assertEquals(0, input.remaining());
         assertEquals(frames * 4, processor.getOutput().remaining());
-        assertTrue("1050 Hz band should react to float PCM sine", SpectrumAudioProcessor.levels[12] > 0.2f);
+        assertTrue("1050 Hz band should react to float PCM sine", SpectrumAudioProcessor.levels[13] > 0.2f);
         SpectrumAudioProcessor.clear();
         SpectrumAudioProcessor.observing = false;
     }

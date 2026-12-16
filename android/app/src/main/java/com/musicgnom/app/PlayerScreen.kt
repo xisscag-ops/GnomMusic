@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -869,14 +870,14 @@ private fun TrackCard(
                 }
             }
 
-            // Live 26-band reactive audio spectrum sitting flush on top of the title caption bar
+            // Live 28-band reactive audio spectrum sitting flush on top of the title caption bar
             if (active) {
                 AudioSpectrumBar(
                     active = m.playing && m.sheet.isEmpty(),
                     isScrolling = isScrolling,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 40.dp, start = 14.dp, end = 14.dp)
+                        .padding(bottom = 40.dp, start = 3.dp, end = 3.dp)
                         .fillMaxWidth()
                         .height(34.dp),
                 )
@@ -1856,7 +1857,7 @@ private fun Shelf(m: PlayerModel) {
             contentPadding = PaddingValues(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            items(m.lib.mixes, key = { it.id }) { mix ->
+            items(if (m.adding) m.lib.mixes else listOf(m.frequent) + m.lib.mixes, key = { it.id }) { mix ->
                 val keys = remember(mix.keys) { if (mix.keys.size > 128) mix.keys.toHashSet() else mix.keys }
                 val contains = m.song?.key in keys
                 val selected = mix.id == m.lib.selected
@@ -1890,7 +1891,7 @@ private fun Shelf(m: PlayerModel) {
                             },
                             onLongClick = {
                                 m.mixId = mix.id
-                                m.sheet = "mixEdit"
+                                m.sheet = if (mix.id == FREQUENT) "mix" else "mixEdit"
                             },
                         )
                         .padding(horizontal = 5.dp, vertical = 6.dp),
@@ -1911,6 +1912,8 @@ private fun Shelf(m: PlayerModel) {
                         }
                         if (art != null && !m.options.optBoolean("noCovers")) {
                             Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else if (mix.id == FREQUENT) {
+                            Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(28.dp))
                         } else if (mix.id == LIKES) {
                             Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp))
                         } else {

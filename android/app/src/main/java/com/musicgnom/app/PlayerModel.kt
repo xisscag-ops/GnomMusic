@@ -81,8 +81,13 @@ internal class PlayerModel(val host: MainActivity) {
     fun touchInteraction() {
         lastInteractionMs = android.os.SystemClock.uptimeMillis()
     }
-    val currentMix get() = lib.mixes.find { it.id == mixId }
-    val selected get() = lib.mixes.find { it.id == lib.selected }
+    var listens by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+    private fun readListens() = host.getSharedPreferences(Service.LISTENS, Context.MODE_PRIVATE)
+        .all.mapValues { it.value as? Int ?: 0 }
+    val frequent by derivedStateOf { frequentMix(lib.songs, listens) }
+    val currentMix get() = if (mixId == FREQUENT) frequent else lib.mixes.find { it.id == mixId }
+    val selected get() = if (lib.selected == FREQUENT) frequent else lib.mixes.find { it.id == lib.selected }
     val cloud = CloudControls(this)
     val supabase = SupabaseSync(this)
     val catalog = Catalog(this)
@@ -101,6 +106,7 @@ internal class PlayerModel(val host: MainActivity) {
 
     fun load() = job {
         val saved = withContext(Dispatchers.IO) { db.load().also { Engine.index(it.songs) } }
+        listens = withContext(Dispatchers.IO) { readListens() }
         lib = saved
         options = JSONObject(saved.options)
         liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
@@ -488,6 +494,10 @@ internal class PlayerModel(val host: MainActivity) {
             host.runOnUiThread { receive(event) }
             return
         }
+        if (event == "listens") {
+            listens = readListens()
+            return
+        }
         if (event == "nativeError") toast("Не удалось воспроизвести трек")
         if (event == "togglePlayPause") { toggle(); return }
         if (event == "next" || event == "prev") { play(index + if(event=="next") 1 else -1); return }
@@ -648,6 +658,9 @@ internal class PlayerModel(val host: MainActivity) {
         editMix(mix.copy(keys = mix.keys.filterNot { it in keys }))
     }
     fun select(mix: String, track: Song? = null) {
+        if (mix == FREQUENT && options.optBoolean("shuffle")) {
+            options = JSONObject(options.toString()).put("shuffle", false)
+        }
         lib = lib.copy(selected=mix)
         rebuild(track?.id)
         sheet = ""
