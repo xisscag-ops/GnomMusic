@@ -112,20 +112,18 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             Bundle sizes = manager.getAppWidgetOptions(id);
             boolean locked = (sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
                 & android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0;
-            int extra = locked ? 12 : 0;
+            int extra = locked ? 16 : 8;
             int vinylWidth = COMPACT_WITH_VINYL + 2 * extra;
-            int largeWidth = LARGE_WIDTH + 2 * extra;
+            int largeWidth = LARGE_WIDTH;
             RemoteViews large = compact ? null : render(context, true, theme, plain, title, open, prev, toggle, next);
             RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
             RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
             narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
-            if (locked) {
-                for (RemoteViews view : new RemoteViews[]{large, small, narrow}) {
-                    if (view == null) continue;
-                    int side = Math.round(((view == large ? 10 : 8) + extra) * density);
-                    int vertical = Math.round((view == large ? 5 : 4) * density);
-                    view.setViewPadding(R.id.widget_root, side, vertical, side, vertical);
-                }
+            for (RemoteViews view : new RemoteViews[]{large, small, narrow}) {
+                if (view == null) continue;
+                int side = Math.round(((view == large ? 10 : 8) + extra) * density);
+                int vertical = Math.round((view == large ? 5 : 4) * density);
+                view.setViewPadding(R.id.widget_root, side, vertical, side, vertical);
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Map<SizeF, RemoteViews> variants = new java.util.LinkedHashMap<>();

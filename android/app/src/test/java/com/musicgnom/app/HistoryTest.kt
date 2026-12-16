@@ -1,0 +1,33 @@
+package com.musicgnom.app
+
+import java.time.LocalDate
+import java.time.ZoneId
+import org.junit.Assert.*
+import org.junit.Test
+
+class HistoryTest {
+    @Test fun splitAcrossMidnightAndYear() {
+        val zone = ZoneId.of("Europe/Moscow")
+        val date = LocalDate.of(2027, 1, 1)
+        val end = date.atStartOfDay(zone).toInstant().toEpochMilli() + 12000
+        assertEquals(mapOf(date.minusDays(1) to 18000L, date to 12000L), splitDays(end, 30000, zone))
+        assertTrue(splitDays(end, 0, zone).isEmpty())
+    }
+
+    @Test fun periodsIncludeToday() {
+        val today = LocalDate.of(2026, 12, 16)
+        assertEquals(today, PeriodChoice.TODAY.start(today))
+        assertEquals(today.minusDays(6), PeriodChoice.WEEK.start(today))
+        assertEquals(LocalDate.of(2026, 11, 17), PeriodChoice.MONTH.start(today))
+        assertNull(PeriodChoice.ALL.start(today))
+    }
+
+    @Test fun siteNamesDetectedAndStripped() {
+        for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net")) {
+            assertTrue(text, CoverPlaceholder.hasSite(text))
+        }
+        assertFalse(CoverPlaceholder.hasSite("Lisa Ono — Sway It, Hula Girl"))
+        assertFalse(cleanCoverTitle("Artist_Song_(muzfo.net).mp3").contains("muzfo"))
+        assertEquals("Artist Song", cleanCoverTitle("Artist_Song.mp3"))
+    }
+}

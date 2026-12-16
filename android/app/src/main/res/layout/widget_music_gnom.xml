@@ -5,8 +5,7 @@
     android:background="@drawable/widget_bg_green"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="10dp"
-    android:paddingEnd="11dp"
+    android:paddingHorizontal="18dp"
     android:paddingVertical="5dp">
 
     <include layout="@layout/widget_vinyl"

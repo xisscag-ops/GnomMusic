@@ -65,7 +65,7 @@ public class AppUpdatesPlugin extends NativeFeature {
                 android.content.SharedPreferences prefs = getContext().getSharedPreferences("app_updates", 0);
                 String cached = prefs.getString("latest", null);
                 long age = System.currentTimeMillis() - prefs.getLong("time", 0);
-                boolean refresh = call.getBoolean("force", false) || cached == null || age < 0 || age > 21600000;
+                boolean refresh = call.getBoolean("force", false) || cached == null || age < 0 || age >= 900000;
                 String data = cached;
                 String endpoint = current != null && current.startsWith("2.") ? AppRelease.API_ALL : AppRelease.API;
                 if (refresh) {

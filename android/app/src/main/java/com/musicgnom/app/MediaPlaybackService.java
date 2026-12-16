@@ -1153,6 +1153,11 @@ public class MediaPlaybackService extends Service {
         return saved + (service == null ? 0 : service.listenTimer.unsavedMillis(SystemClock.elapsedRealtime()));
     }
 
+    static long pendingListeningMillis() {
+        MediaPlaybackService service = runningInstance;
+        return service == null ? 0 : service.listenTimer.unsavedMillis(SystemClock.elapsedRealtime());
+    }
+
     private void finishListen() {
         updateListen(false);
         listenTimer.reset();
@@ -1169,6 +1174,7 @@ public class MediaPlaybackService extends Service {
         long remaining = listenTimer.update(playing, SystemClock.elapsedRealtime());
         long delta = listenTimer.takeElapsedMillis();
         if (delta > 0) {
+            ListeningHistory.record(this, listenTrackId, delta, remaining == 0);
             android.content.SharedPreferences time = getSharedPreferences(TIME_PREFS, MODE_PRIVATE);
             time.edit().putLong(TOTAL_MS, time.getLong(TOTAL_MS, 0) + delta).apply();
         }
@@ -1438,6 +1444,10 @@ public class MediaPlaybackService extends Service {
                                     }
                                     opts.inJustDecodeBounds = false;
                                     bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
+                                    if (bmp != null && CoverArtPlugin.isPlaceholder(bmp)) {
+                                        bmp.recycle();
+                                        bmp = null;
+                                    }
                                 }
                             }
                         } finally {

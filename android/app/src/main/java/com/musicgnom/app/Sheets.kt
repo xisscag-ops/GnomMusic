@@ -49,6 +49,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.util.UUID
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -71,14 +74,14 @@ internal fun UpdateRow(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("Обновление GnomMusic", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText, color = p.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         GnomPrimaryButton(
             text = when {
                 m.updateBusy -> "Отмена"
                 m.update.optBoolean("ready") -> "Установить"
-                else -> "Скачать"
+                else -> "Обновить"
             },
             onClick = { m.install() },
             minHeight = 38.dp,
@@ -523,7 +526,8 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(mix.name, color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(mix.name, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
+                    color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 Text("${songs.size} треков", color = p.textMuted, fontSize = 12.sp)
             }
             GnomCloseButton({ m.sheet = "" }, size = 32.dp)
@@ -642,7 +646,8 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
                 else VinylDiscBadge(Modifier.size(34.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(mix.name, color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(mix.name, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
+                    color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 Text("Позиция: ${pos + 1} из $total", color = p.textMuted, fontSize = 12.sp)
             }
             GnomCloseButton({ m.sheet = "" }, size = 32.dp)
@@ -1236,37 +1241,100 @@ private fun VerticalEqSlider15(
 }
 
 @Composable
-private fun ListeningTimeCard(m: PlayerModel) {
+private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: LocalDate) {
     val p = LocalPalette.current
-    val seconds by produceState(MediaPlaybackService.listeningMillis(m.host) / 1000, m.playing) {
-        m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            do {
-                value = MediaPlaybackService.listeningMillis(m.host) / 1000
-                if (!m.playing) break
-                delay(1000)
-            } while (true)
+    var end by remember(today, start) { mutableStateOf(today) }
+    val first = maxOf(start, end.minusDays(6))
+    val dates = remember(first, end) { generateSequence(first) { it.plusDays(1) }.takeWhile { it <= end }.toList() }
+    var selected by remember(end, first) { mutableStateOf(end) }
+    val fmt = remember { DateTimeFormatter.ofPattern("dd.MM") }
+    val peak = dates.maxOf { days[it] ?: 0L }.coerceAtLeast(60_000L)
+    val seconds = (days[selected] ?: 0L) / 1000
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Минуты по дням", Modifier.weight(1f), color = p.textLight, fontWeight = FontWeight.Bold)
+            for (back in listOf(true, false)) {
+                val enabled = if (back) first > start else end < today
+                IconButton(enabled = enabled, onClick = {
+                    end = if (back) first.minusDays(1) else minOf(today, end.plusDays(7))
+                }) {
+                    Icon(if (back) Icons.Default.KeyboardArrowLeft else Icons.Default.KeyboardArrowRight,
+                        if (back) "Раньше" else "Позже", tint = if (enabled) p.accent else p.textDim)
+                }
+            }
         }
-    }
-    Column(
-        Modifier.fillMaxWidth().sheetGroupSurface(p, 20.dp, highlighted = true).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text("Время прослушивания", color = p.textLight, fontSize = 14.sp)
-        Text("${seconds / 60} мин ${seconds % 60} с", color = p.accent, fontWeight = FontWeight.Bold, fontSize = 30.sp)
-        Text("С версии 2.0.25, включая короткие фрагменты", color = p.textMuted, fontSize = 12.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            for (date in dates) {
+                val ms = days[date] ?: 0L
+                val color = if (selected == date) p.accent else p.textMuted
+                Column(Modifier.weight(1f).clickable { selected = date }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text((ms / 60_000).toString(), fontSize = 11.sp, color = color)
+                    Box(Modifier.height(84.dp).padding(vertical = 5.dp), contentAlignment = Alignment.BottomCenter) {
+                        Box(Modifier.width(18.dp).fillMaxHeight().background(p.well, CircleShape))
+                        Box(Modifier.width(18.dp).fillMaxHeight((ms.toFloat() / peak).coerceIn(0f, 1f))
+                            .background(p.accent.copy(alpha = if (date == selected) 1f else 0.48f), CircleShape))
+                    }
+                    Text(date.format(fmt), fontSize = 10.sp, color = color, maxLines = 1)
+                }
+            }
+        }
+        Text("${selected.format(fmt)}  ·  ${seconds / 60} мин ${seconds % 60} с",
+            Modifier.padding(top = 10.dp), color = p.accent, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun ListeningStatsSheet(m: PlayerModel) {
     val p = LocalPalette.current
-    val counts = m.listens
-    val total = remember(counts) { counts.values.sumOf { it.toLong() } }
-    val top = remember(m.lib.songs, m.frequent) {
-        val songs = m.lib.songs.associateBy { it.key }
-        m.frequent.keys.take(5).mapNotNull { songs[it] }
+    var period by remember { mutableStateOf(PeriodChoice.WEEK) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    val start = period.start(today)
+    val history by produceState<History?>(null, period, today, ListeningHistory.revision.intValue) {
+        value = ListeningHistory.read(m.host, start, today)
     }
-    ListeningTimeCard(m)
+    val pending by produceState(emptyMap<LocalDate, Long>(), m.playing, ListeningHistory.revision.intValue) {
+        m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                today = LocalDate.now()
+                value = splitDays(System.currentTimeMillis(), MediaPlaybackService.pendingListeningMillis(), ZoneId.systemDefault())
+                delay(if (m.playing) 1000 else 60_000)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        for (choice in PeriodChoice.values()) {
+            val active = choice == period
+            Text(choice.label, Modifier.clip(CircleShape).background(if (active) p.accent else p.well)
+                .clickable { period = choice }.padding(horizontal = 11.dp, vertical = 11.dp),
+                color = if (active) p.pillDark else p.textLight, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+        }
+    }
+    val snapshot = history ?: return
+    val counts = if (start == null) m.listens else snapshot.plays
+    val total = remember(counts) { counts.values.sumOf { it.toLong() } }
+    val top = remember(m.lib.songs, counts) {
+        m.lib.songs.filter { it.id in counts }.sortedByDescending { counts[it.id] }.take(5)
+    }
+    val days = remember(snapshot.days, pending, start) {
+        snapshot.days.toMutableMap().apply {
+            for ((date, millis) in pending) if (start == null || date >= start) this[date] = (this[date] ?: 0L) + millis
+        }
+    }
+    val seconds = (if (start == null) MediaPlaybackService.listeningMillis(m.host) else days.values.sum()) / 1000
+    Column(
+        Modifier.fillMaxWidth().sheetGroupSurface(p, 20.dp, highlighted = true).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Время прослушивания", color = p.textLight, fontSize = 14.sp)
+        Text("${seconds / 60} мин ${seconds % 60} с", color = p.accent, fontWeight = FontWeight.Bold, fontSize = 30.sp)
+        val fmt = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
+        Text(when (start) {
+            null -> "Все данные · график с версии 2.0.26"
+            today -> today.format(fmt)
+            else -> "${start.format(fmt)} — ${today.format(fmt)}"
+        }, color = p.textMuted, fontSize = 12.sp)
+    }
+    HistoryChart(days, start ?: minOf(days.keys.minOrNull() ?: today, today), today)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((label, number) in listOf("Разных треков" to counts.size, "Прослушиваний" to total)) {
             Column(Modifier.weight(1f).sheetGroupSurface(p, 16.dp).padding(14.dp)) {
@@ -1642,7 +1710,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.25", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.26", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

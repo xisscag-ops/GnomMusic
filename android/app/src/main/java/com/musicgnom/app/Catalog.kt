@@ -103,7 +103,7 @@ internal enum class SearchFilter(val label: String) {
     PREVIEW("Превью"),
 }
 
-internal fun cleanCoverTitle(title: String) = title.replace('_', ' ').replace(coverNoise, " ").trim()
+internal fun cleanCoverTitle(title: String) = CoverPlaceholder.stripDomains(title.replace('_', ' ')).replace(coverNoise, " ").trim()
 private val coverNoise = Regex("""(?i)\.(?:mp3|flac|m4a|ogg|wav|aac)\b|\b(?:128|192|256|320)\s*kbps\b|\b(?:official\s+(?:music\s+)?(?:video|audio)|lyrics video)\b""")
 
 internal fun coverScore(words: Set<String>, candidate: Set<String>): Double {

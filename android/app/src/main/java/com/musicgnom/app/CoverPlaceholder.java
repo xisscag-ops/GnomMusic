@@ -1,8 +1,25 @@
 package com.musicgnom.app;
 
-/** Recognizes the white Muzmo headphones placeholder, not arbitrary logos or album text. */
+/** Filter download-site branding without treating ordinary album lettering as ads. */
 final class CoverPlaceholder {
     private CoverPlaceholder() {}
+
+    private static final java.util.regex.Pattern DOMAIN = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}0-9-])(?:www\\s*\\.\\s*)?[\\p{L}0-9-]{3,48}\\s*[.·•]\\s*" +
+        "(?:ru|net|com|org|su|me|fm|cc|uz|kz|ua|xyz|biz|top|club|online|pro|music|site|info|рф)(?![\\p{L}0-9])");
+
+    static String stripDomains(String title) {
+        return DOMAIN.matcher(title).replaceAll(" ");
+    }
+
+    static boolean hasSite(String text) {
+        String folded = text.toLowerCase(java.util.Locale.ROOT).replace('о','o').replace('е','e')
+            .replace('т','t').replace('м','m').replace('у','y');
+        if (DOMAIN.matcher(folded).find()) return true;
+        String compact = folded.replaceAll("[^a-z0-9]", "").replace('0','o');
+        return compact.contains("muzfonet") || compact.contains("muzmoru") ||
+            compact.contains("muzmonet") || compact.contains("mp3partynet");
+    }
 
     // Use a normalized grid so the same test works on tags and recompressed JPEGs.
     interface Pixels {

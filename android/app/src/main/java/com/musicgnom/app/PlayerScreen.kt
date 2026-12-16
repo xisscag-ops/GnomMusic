@@ -9,6 +9,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.core.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -148,6 +151,20 @@ internal fun GnomPlayer(m: PlayerModel) {
                 }
 
                 PlayerStage(m)
+                LaunchedEffect(m) {
+                    m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                        while (true) {
+                            m.checkUpdate(false)
+                            delay(15 * 60_000L)
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = m.updateVisible && m.sheet.isEmpty(),
+                    modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(10.dp),
+                    enter = slideInVertically(tween(370)) { -it },
+                    exit = slideOutVertically(tween(250)) { -it },
+                ) { UpdateRow(m) }
 
                 if (m.sheet.isNotEmpty()) Sheets(m)
             }
@@ -191,7 +208,6 @@ private fun PlayerStage(m: PlayerModel) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (hasSongs) Deck(m, expanded, progress, toggle) else EmptyFeedCard(m)
-                    if (m.updateVisible) UpdateRow(m)
                 }
                 Transport(m)
             }
@@ -1958,7 +1974,8 @@ private fun Shelf(m: PlayerModel) {
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().basicMarquee(),
+                        softWrap = false,
+                        modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
                     )
                 }
             }

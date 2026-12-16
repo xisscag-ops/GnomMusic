@@ -132,7 +132,6 @@ internal class PlayerModel(val host: MainActivity) {
         if (bakeEnabled && !options.optBoolean("noCovers")) startBackgroundCoverBaking()
         syncWidgetTheme()
         if (options.optBoolean("autoImportMp3")) watch(true)
-        checkUpdate(false)
         cloud.account()
         supabase.onStartup()
     }
@@ -191,13 +190,22 @@ internal class PlayerModel(val host: MainActivity) {
                 if (forceRetryMissing) {
                     withContext(Dispatchers.IO) { CoverArtPlugin.clearAllMisses(filesDir) }
                 }
-                val missing = withContext(Dispatchers.IO) {
-                    queueList.filter { CoverArtPlugin.existingCoverFile(filesDir, it.id, it.title, true) == null }
-                }
-                bakeMissing = missing.size
+                val audit = hashSetOf<String>()
                 val pending = withContext(Dispatchers.IO) {
-                    missing.filterNot { CoverArtPlugin.isKnownMiss(filesDir, it.id, online) }
-                }
+                    var missing = 0
+                    val work = queueList.filter { s ->
+                        val file = CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true)
+                        when {
+                            file == null -> {
+                                missing++
+                                !CoverArtPlugin.isKnownMiss(filesDir, s.id, online)
+                            }
+                            file.name.endsWith(".v2.jpg") -> audit.add(s.id)
+                            else -> false
+                        }
+                    }
+                    work to missing
+                }.let { (work, missing) -> bakeMissing = missing; work }
                 bakeTotal = queueList.size
                 bakeDone = queueList.size - pending.size
                 if (pending.isEmpty()) return@launch
@@ -217,6 +225,16 @@ internal class PlayerModel(val host: MainActivity) {
                         if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
                         var usedNetwork = false
                         try {
+                            if (audit.remove(s.id)) {
+                                val rejected = withContext(Dispatchers.IO) { CoverArtPlugin.auditOldCover(filesDir, s.id) }
+                                if (!rejected) {
+                                    bakeDone++
+                                    delay(50L)
+                                    continue
+                                }
+                                bakeMissing++
+                                coverChanged(s)
+                            }
                             var bakedPath = withContext(Dispatchers.IO) {
                                 CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true)?.absolutePath
                                     ?: host.covers.bakeFromLocal(s.id, s.title, s.path, s.uri)
@@ -702,7 +720,10 @@ internal class PlayerModel(val host: MainActivity) {
         toast("Восстановлено треков · " + restored.songs.size)
     }
 
+    private var checkingUpdate = false
     fun checkUpdate(force: Boolean) = job {
+        if (checkingUpdate || updateBusy || (!force && update.optBoolean("ready"))) return@job
+        checkingUpdate = true
         if (force) updateText = "Проверяю обновления…"
         try {
             update = call(json("force" to force), host.updates::check)
@@ -715,7 +736,7 @@ internal class PlayerModel(val host: MainActivity) {
                 updateText = "Проверка недоступна"
                 toast("Проверка обновлений недоступна")
             }
-        }
+        } finally { checkingUpdate = false }
     }
 
     fun install() = job {
