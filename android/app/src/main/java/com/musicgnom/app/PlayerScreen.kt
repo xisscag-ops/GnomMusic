@@ -1520,7 +1520,7 @@ internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
                 if (bakedPath.isBlank() && online) {
                     delay(260)
                     val lookup = m.catalog.findImage(s.title)
-                    onlineNetworkOk = lookup.networkOk
+                    onlineNetworkOk = lookup.networkOk && lookup.url.isBlank()
                     if (lookup.url.isNotBlank()) {
                         bakedPath = withContext(Dispatchers.IO) {
                             m.host.covers.bakeFromUrl(key, lookup.url, false)

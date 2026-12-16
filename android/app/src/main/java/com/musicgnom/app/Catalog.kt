@@ -103,6 +103,16 @@ internal enum class SearchFilter(val label: String) {
     PREVIEW("Превью"),
 }
 
+internal fun cleanCoverTitle(title: String) = title.replace('_', ' ').replace(coverNoise, " ").trim()
+private val coverNoise = Regex("""(?i)\.(?:mp3|flac|m4a|ogg|wav|aac)\b|\b(?:128|192|256|320)\s*kbps\b|\b(?:official\s+(?:music\s+)?(?:video|audio)|lyrics video)\b""")
+
+internal fun coverScore(words: Set<String>, candidate: Set<String>): Double {
+    val common = candidate.intersect(words).size
+    if (common == 0 || (common == 1 && words.size > 1)) return 0.0
+    if (common < words.size * 0.8 && (common < words.size * 0.65 || common < 3 || common < candidate.size * 0.8)) return 0.0
+    return 2.0 * common / (words.size + candidate.size)
+}
+
 internal class Catalog(private val model: PlayerModel) {
     private val http = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
     private val userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -174,26 +184,34 @@ internal class Catalog(private val model: PlayerModel) {
     internal data class CoverLookup(val url: String, val networkOk: Boolean)
 
     suspend fun findImage(title: String): CoverLookup {
-        val term = Engine.normalize(title)
-        if (term.length < 3) return CoverLookup("", true)
+        val term = Engine.normalize(cleanCoverTitle(title))
+        if (term.length < 2) return CoverLookup("", true)
         val q = Uri.encode(term)
         val words = term.split(" ").toSet()
-        var anyNetworkOk = false
-        for (deezer in listOf(true, false)) {
+        var complete = true
+        for (region in listOf("deezer", "RU", "US")) {
+            val deezer = region == "deezer"
             val url = if (deezer) "https://api.deezer.com/search?q=$q&limit=8"
-            else "https://itunes.apple.com/search?term=$q&country=RU&entity=song&limit=8"
-            val results = runCatching { JSONObject(get(url)).list(if (deezer) "data" else "results").rows() }.getOrNull() ?: continue
-            anyNetworkOk = true
-            val match = results.firstOrNull {
+            else "https://itunes.apple.com/search?term=$q&country=$region&entity=song&limit=8"
+            val results = try {
+                JSONObject(get(url)).getJSONArray(if (deezer) "data" else "results").rows()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                complete = false
+                continue
+            }
+            val best = results.mapNotNull {
                 val name = if (deezer) it.optJSONObject("artist")?.text("name").orEmpty() + " " + it.text("title")
                 else it.text("artistName") + " " + it.text("trackName")
-                Engine.normalize(name).split(" ").toSet().intersect(words).size >= words.size * 0.8
-            } ?: continue
-            val art = if (deezer) match.optJSONObject("album")?.text("cover_big").orEmpty()
-            else match.text("artworkUrl100").replace("100x100", "600x600")
-            if (art.isNotEmpty()) return CoverLookup(art, true)
+                val score = coverScore(words, Engine.normalize(name).split(" ").toSet())
+                val art = if (deezer) it.optJSONObject("album")?.text("cover_big").orEmpty()
+                else it.text("artworkUrl100").replace("100x100", "600x600")
+                if (score > 0 && art.isNotBlank()) score to art else null
+            }.maxByOrNull { it.first }
+            if (best != null) return CoverLookup(best.second, true)
         }
-        return CoverLookup("", anyNetworkOk)
+        return CoverLookup("", complete)
     }
 
     suspend fun image(title: String): String = findImage(title).url

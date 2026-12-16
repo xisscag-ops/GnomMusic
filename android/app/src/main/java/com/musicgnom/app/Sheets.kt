@@ -1307,7 +1307,9 @@ private fun SettingsSheet(m: PlayerModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val cacheStatus = when {
-                m.bakeRunning -> "Запекание… ${m.bakeDone} из ${m.bakeTotal}"
+                m.bakeRunning -> (if (m.bakeDone == m.bakeTotal) "Повторная попытка" else "Проверено ${m.bakeDone} из ${m.bakeTotal}") +
+                    "\nС обложкой: ${m.bakeTotal - m.bakeMissing}"
+                m.bakeTotal > 0 && bakeCovers && !noCovers -> "С обложкой: ${m.bakeTotal - m.bakeMissing} · Без: ${m.bakeMissing}\nКэш: ${formatCoverBytes(m.bakeCachedBytes)}"
                 m.bakeCachedCount > 0 -> "В кэше: ${m.bakeCachedCount} · ${formatCoverBytes(m.bakeCachedBytes)}"
                 else -> "Кэш обложек пуст"
             }
@@ -1568,7 +1570,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.22", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.23", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()

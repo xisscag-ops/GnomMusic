@@ -102,10 +102,12 @@ public class CoverArtPlugin extends NativeFeature {
         if (filesDir == null || id == null || id.isEmpty()) return false;
         File miss = missFile(filesDir, id);
         if (!miss.isFile()) return false;
+        long age = System.currentTimeMillis() - miss.lastModified();
+        if (age < 0 || age >= 86400000L) return false;
         try (java.io.FileInputStream in = new java.io.FileInputStream(miss)) {
             int b = in.read();
-            if (includeOnline) return b == '1';
-            return b == '0' || b == '1';
+            // Ignore permanent misses written by versions through 2.0.22.
+            return b == 'Y' || (!includeOnline && b == 'N');
         } catch (Exception ignored) {
             return false;
         }
@@ -119,7 +121,7 @@ public class CoverArtPlugin extends NativeFeature {
         File parent = miss.getParentFile();
         if (parent != null) parent.mkdirs();
         try (FileOutputStream out = new FileOutputStream(miss)) {
-            out.write(checkedOnline ? '1' : '0');
+            out.write(checkedOnline ? 'Y' : 'N');
         } catch (Exception ignored) {
         }
     }

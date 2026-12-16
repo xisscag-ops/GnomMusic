@@ -56,6 +56,7 @@ internal class PlayerModel(val host: MainActivity) {
     var updateVisible by mutableStateOf(false)
     var bakeRunning by mutableStateOf(false)
     var bakeDone by mutableIntStateOf(0)
+    var bakeMissing by mutableIntStateOf(0)
     var bakeTotal by mutableIntStateOf(0)
     var bakeCachedCount by mutableIntStateOf(0)
     var bakeCachedBytes by mutableLongStateOf(0L)
@@ -133,7 +134,17 @@ internal class PlayerModel(val host: MainActivity) {
     fun refreshCoverCacheStats() {
         val dir = host.filesDir
         scope.launch {
+            val songs = lib.songs
             val stats = withContext(Dispatchers.IO) { CoverArtPlugin.cacheStats(dir) }
+            if (!bakeRunning && options.optBoolean("bakeCovers", true)) {
+                val missing = withContext(Dispatchers.IO) {
+                    songs.count { CoverArtPlugin.existingCoverFile(dir, it.id, it.title, true) == null }
+                }
+                if (!bakeRunning && lib.songs === songs) {
+                    bakeTotal = songs.size
+                    bakeMissing = missing
+                }
+            }
             bakeCachedCount = stats[0].toInt()
             bakeCachedBytes = stats[1]
         }
@@ -174,78 +185,96 @@ internal class PlayerModel(val host: MainActivity) {
                 if (forceRetryMissing) {
                     withContext(Dispatchers.IO) { CoverArtPlugin.clearAllMisses(filesDir) }
                 }
+                val missing = withContext(Dispatchers.IO) {
+                    queueList.filter { CoverArtPlugin.existingCoverFile(filesDir, it.id, it.title, true) == null }
+                }
+                bakeMissing = missing.size
                 val pending = withContext(Dispatchers.IO) {
-                    queueList.filter { s ->
-                        CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true) == null &&
-                            !CoverArtPlugin.isKnownMiss(filesDir, s.id, online)
-                    }
+                    missing.filterNot { CoverArtPlugin.isKnownMiss(filesDir, it.id, online) }
                 }
                 bakeTotal = queueList.size
                 bakeDone = queueList.size - pending.size
-                if (pending.isEmpty()) {
-                    refreshCoverCacheStats()
-                    return@launch
-                }
+                if (pending.isEmpty()) return@launch
                 bakeRunning = true
                 var processed = 0
-                for (s in pending) {
-                    if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
-                    while (isActive && (userScrolling || android.os.SystemClock.uptimeMillis() - lastInteractionMs < 900L)) {
-                        delay(250L)
+                val retry = mutableListOf<Song>()
+                for (pass in 0..1) {
+                    if (pass == 1) {
+                        if (retry.isEmpty()) break
+                        delay(5000L)
                     }
-                    if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
-                    var bakedPath = withContext(Dispatchers.IO) {
-                        host.covers.bakeFromLocal(s.id, s.title, s.path, s.uri)
-                    }
-                    var usedNetwork = false
-                    var onlineNetworkOk = false
-                    if (bakedPath.isBlank() && online) {
-                        usedNetwork = true
-                        val lookup = catalog.findImage(s.title)
-                        onlineNetworkOk = lookup.networkOk
-                        if (lookup.url.isNotBlank()) {
-                            bakedPath = withContext(Dispatchers.IO) {
-                                host.covers.bakeFromUrl(s.id, lookup.url, false)
+                    for (s in if (pass == 0) pending else retry) {
+                        if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
+                        while (isActive && (userScrolling || android.os.SystemClock.uptimeMillis() - lastInteractionMs < 900L)) {
+                            delay(250L)
+                        }
+                        if (!isActive || !options.optBoolean("bakeCovers", true) || options.optBoolean("noCovers")) break
+                        var usedNetwork = false
+                        try {
+                            var bakedPath = withContext(Dispatchers.IO) {
+                                CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true)?.absolutePath
+                                    ?: host.covers.bakeFromLocal(s.id, s.title, s.path, s.uri)
                             }
+                            var onlineNetworkOk = false
+                            if (bakedPath.isBlank() && online) {
+                                usedNetwork = true
+                                val lookup = catalog.findImage(s.title)
+                                onlineNetworkOk = lookup.networkOk && lookup.url.isBlank()
+                                if (lookup.url.isNotBlank()) {
+                                    bakedPath = withContext(Dispatchers.IO) {
+                                        host.covers.bakeFromUrl(s.id, lookup.url, false)
+                                    }
+                                }
+                            }
+                            if (bakedPath.isNotBlank()) {
+                                bakeMissing--
+                                val nearCurrent = feed.isNotEmpty() && (-2..2).any {
+                                    feed[Math.floorMod(index + it, feed.size)].id == s.id
+                                }
+                                if (nearCurrent) {
+                                    withContext(Dispatchers.IO) { putPredecodedCover(s.id, bakedPath) }
+                                }
+                                if (nearCurrent || sheet.isNotEmpty()) {
+                                    notifyCoverUpdated(s.id)
+                                }
+                                if (song?.id == s.id) Service.refreshArtwork(s.id)
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    CoverArtPlugin.markMiss(filesDir, s.id, online && onlineNetworkOk)
+                                }
+                            }
+                            if (pass == 0 && online && bakedPath.isBlank() && !onlineNetworkOk) retry.add(s)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.w("CoverBake", "Track processing failed", e)
+                            if (pass == 0) retry.add(s)
                         }
+                        if (pass == 0) bakeDone++
+                        processed++
+                        if (processed % 5 == 0) {
+                            val stats = withContext(Dispatchers.IO) { CoverArtPlugin.cacheStats(filesDir) }
+                            bakeCachedCount = stats[0].toInt()
+                            bakeCachedBytes = stats[1]
+                        }
+                        delay(if (usedNetwork) 350L else 35L)
                     }
-                    if (bakedPath.isNotBlank()) {
-                        val nearCurrent = feed.isNotEmpty() && (-2..2).any {
-                            feed[Math.floorMod(index + it, feed.size)].id == s.id
-                        }
-                        if (nearCurrent) {
-                            withContext(Dispatchers.IO) { putPredecodedCover(s.id, bakedPath) }
-                        }
-                        if (nearCurrent || sheet.isNotEmpty()) {
-                            notifyCoverUpdated(s.id)
-                        }
-                        if (song?.id == s.id) Service.refreshArtwork(s.id)
-                    } else {
-                        withContext(Dispatchers.IO) {
-                            CoverArtPlugin.markMiss(filesDir, s.id, online && onlineNetworkOk)
-                        }
-                    }
-                    bakeDone++
-                    processed++
-                    if (processed % 5 == 0) {
-                        val stats = withContext(Dispatchers.IO) { CoverArtPlugin.cacheStats(filesDir) }
-                        bakeCachedCount = stats[0].toInt()
-                        bakeCachedBytes = stats[1]
-                    }
-                    delay(if (usedNetwork) 160L else 35L)
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w("CoverBake", "Queue failed", e)
             } finally {
-                bakeRunning = false
-                refreshCoverCacheStats()
+                if (isActive) {
+                    bakeRunning = false
+                    refreshCoverCacheStats()
+                }
             }
         }
     }
 
     fun clearBakedCoversCache() = job {
-        bakeJob?.cancel()
+        bakeJob?.cancelAndJoin()
         bakeRunning = false
         val filesDir = host.filesDir
         val deleted = withContext(Dispatchers.IO) { CoverArtPlugin.clearBakedCache(filesDir) }

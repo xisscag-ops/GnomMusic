@@ -6,6 +6,24 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class CoverBakingTest {
+    @Test fun expiredAndLegacyMissesAreRetried() {
+        val dir = folder.root
+        CoverArtPlugin.markMiss(dir, "id", true)
+        val marker = CoverArtPlugin.missFile(dir, "id")
+        marker.setLastModified(System.currentTimeMillis() - 86401000L)
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "id", true))
+        marker.writeText("1")
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "id", true))
+    }
+
+    @Test fun cleanTagsAndPreferExactMatch() {
+        assertEquals("Lisa Ono", cleanCoverTitle("Lisa_Ono_320kbps.mp3"))
+        val terms = setOf("lisa","ono","sway","girl","live")
+        assertTrue(coverScore(terms, terms) > coverScore(terms, terms - "live"))
+        assertTrue(coverScore(terms + "extra", terms - "live") > 0)
+        assertEquals(0.0, coverScore(terms, setOf("lisa","ono")), 0.0)
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun bakedCoverHonorsAllowBakedToggleAndClearCachePreservesCustom() {

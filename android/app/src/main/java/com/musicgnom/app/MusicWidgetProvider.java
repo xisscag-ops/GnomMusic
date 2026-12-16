@@ -82,41 +82,14 @@ public class MusicWidgetProvider extends AppWidgetProvider {
     }
 
     static void updateCompact(Context context, AppWidgetManager manager, int[] ids) {
-        if (ids == null || ids.length == 0) return;
-        hasWidgets = true;
-        SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
-        String theme = prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME, "green");
-        if (theme == null) theme = "green";
-        boolean plain = "plain".equals(prefs.getString(KEY_ACTIVE_APPEARANCE, "glass"));
-        String title = MediaPlaybackService.activeTitle;
-        if (title == null || title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
-        if (title == null) title = "";
-
-        Intent intent = new Intent(context, MainActivity.class)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent open = PendingIntent.getActivity(context, 210, intent, FLAGS);
-        PendingIntent prev = control(context, MediaPlaybackService.ACTION_PREV, 211);
-        PendingIntent toggle = control(context, MediaPlaybackService.ACTION_PLAY_PAUSE, 212);
-        PendingIntent next = control(context, MediaPlaybackService.ACTION_NEXT, 213);
-
-        RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
-        RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
-        narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            manager.updateAppWidget(ids, new RemoteViews(Map.of(
-                new SizeF(1, 1), narrow,
-                new SizeF(COMPACT_WITH_VINYL, 1), small
-            )));
-        } else {
-            for (int id : ids) {
-                Bundle sizes = manager.getAppWidgetOptions(id);
-                int width = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
-                manager.updateAppWidget(id, width >= COMPACT_WITH_VINYL ? small : narrow);
-            }
-        }
+        updateWidgets(context, manager, ids, true);
     }
 
     private static void update(Context context, AppWidgetManager manager, int[] ids) {
+        updateWidgets(context, manager, ids, false);
+    }
+
+    private static void updateWidgets(Context context, AppWidgetManager manager, int[] ids, boolean compact) {
         if (ids == null || ids.length == 0) return;
         hasWidgets = true;
         SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
@@ -134,27 +107,41 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         PendingIntent toggle = control(context, MediaPlaybackService.ACTION_PLAY_PAUSE, 202);
         PendingIntent next = control(context, MediaPlaybackService.ACTION_NEXT, 203);
 
-        RemoteViews large = render(context, true, theme, plain, title, open, prev, toggle, next);
-        RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
-        RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
-        narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            manager.updateAppWidget(ids, new RemoteViews(Map.of(
-                new SizeF(1, 1), narrow,
-                new SizeF(COMPACT_WITH_VINYL, 1), small,
-                new SizeF(LARGE_WIDTH, LARGE_HEIGHT), large
-            )));
-        } else {
-            for (int id : ids) {
-                Bundle sizes = manager.getAppWidgetOptions(id);
+        float density = context.getResources().getDisplayMetrics().density;
+        for (int id : ids) {
+            Bundle sizes = manager.getAppWidgetOptions(id);
+            boolean locked = (sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
+                & android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0;
+            int extra = locked ? 12 : 0;
+            int vinylWidth = COMPACT_WITH_VINYL + 2 * extra;
+            int largeWidth = LARGE_WIDTH + 2 * extra;
+            RemoteViews large = compact ? null : render(context, true, theme, plain, title, open, prev, toggle, next);
+            RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
+            RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
+            narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
+            if (locked) {
+                for (RemoteViews view : new RemoteViews[]{large, small, narrow}) {
+                    if (view == null) continue;
+                    int side = Math.round(((view == large ? 10 : 8) + extra) * density);
+                    int vertical = Math.round((view == large ? 5 : 4) * density);
+                    view.setViewPadding(R.id.widget_root, side, vertical, side, vertical);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Map<SizeF, RemoteViews> variants = new java.util.LinkedHashMap<>();
+                variants.put(new SizeF(1, 1), narrow);
+                variants.put(new SizeF(vinylWidth, 1), small);
+                if (!compact) variants.put(new SizeF(largeWidth, LARGE_HEIGHT), large);
+                manager.updateAppWidget(id, new RemoteViews(variants));
+            } else {
                 int width = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
                 int height = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
                 int wideWidth = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH);
                 int wideHeight = sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT);
-                RemoteViews portrait = width >= LARGE_WIDTH && height >= LARGE_HEIGHT ? large
-                    : width >= COMPACT_WITH_VINYL ? small : narrow;
-                RemoteViews landscape = wideWidth >= LARGE_WIDTH && wideHeight >= LARGE_HEIGHT ? large
-                    : wideWidth >= COMPACT_WITH_VINYL ? small : narrow;
+                RemoteViews portrait = !compact && width >= largeWidth && height >= LARGE_HEIGHT ? large
+                    : width >= vinylWidth ? small : narrow;
+                RemoteViews landscape = !compact && wideWidth >= largeWidth && wideHeight >= LARGE_HEIGHT ? large
+                    : wideWidth >= vinylWidth ? small : narrow;
                 manager.updateAppWidget(id, portrait == landscape ? portrait : new RemoteViews(landscape, portrait));
             }
         }
