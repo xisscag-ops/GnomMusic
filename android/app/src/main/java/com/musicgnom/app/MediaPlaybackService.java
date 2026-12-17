@@ -505,6 +505,8 @@ public class MediaPlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         runningInstance = this;
+        RoomReverb.level = getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, MODE_PRIVATE)
+            .getInt(RoomReverb.PREF, 0);
         MusicWidgetProvider.refreshHasWidgets(this);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);

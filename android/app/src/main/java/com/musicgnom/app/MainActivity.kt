@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
 internal class MainActivity : VolumeActivity() {
@@ -61,8 +62,12 @@ internal class MainActivity : VolumeActivity() {
         model = PlayerModel(this)
         setContent { GnomPlayer(model) }
         model.load()
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        lifecycleScope.launch {
+            // Let the first-run guide finish before Android covers it with a permission dialog.
+            androidx.compose.runtime.snapshotFlow { model.ready && model.guide.current == null }.first { it }
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0)
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
     }
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val handled = super.dispatchKeyEvent(event)

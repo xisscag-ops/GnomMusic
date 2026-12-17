@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -125,6 +127,7 @@ private fun SettingRow15(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     subtitle: String = "",
+    help: String = "",
     icon: ImageVector? = null,
 ) {
     val p = LocalPalette.current
@@ -143,6 +146,27 @@ private fun SettingRow15(
             Text(title, color = p.textLight, fontSize = 14.sp, lineHeight = 18.sp)
             if (subtitle.isNotBlank()) {
                 Text(subtitle, color = p.textMuted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+        if (help.isNotBlank()) {
+            var showHelp by remember(title) { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { showHelp = true }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Info, "Подсказка • $title", tint = p.accent, modifier = Modifier.size(19.dp))
+                }
+                DropdownMenu(
+                    expanded = showHelp,
+                    onDismissRequest = { showHelp = false },
+                    modifier = Modifier.widthIn(max = 284.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    containerColor = p.surface.copy(alpha = 1f),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(title, color = p.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(help, color = p.textLight, fontSize = 14.sp, lineHeight = 20.sp)
+                    }
+                }
             }
         }
         GnomSwitch(checked, onCheckedChange)
@@ -1126,6 +1150,9 @@ private fun EqualizerSheet(m: PlayerModel) {
         "Vocal" to listOf(-4, -4, 1, 7, 5, 1, 1),
     )
     val currentBands = m.bands.toList()
+    var reverb by remember { mutableIntStateOf(m.prefs.getInt(RoomReverb.PREF, 0).coerceIn(0, 100)) }
+    fun saveRoom() { m.prefs.edit().putInt(RoomReverb.PREF, reverb).apply() }
+    DisposableEffect(m) { onDispose { saveRoom() } }
 
     // 4 preset chips row (exact v1.5 .eq-presets)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1182,6 +1209,31 @@ private fun EqualizerSheet(m: PlayerModel) {
                 Text(freq, color = p.textMuted, fontSize = 11.sp, maxLines = 1)
             }
         }
+    }
+
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Реверберация", color = p.textLight, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (reverb == 0) "Выкл." else "$reverb%", color = p.accent, fontSize = 14.sp)
+            Spacer(Modifier.width(10.dp))
+            GnomSwitch(reverb > 0, { enabled ->
+                reverb = if (enabled) m.prefs.getInt("last_room_level", 35).coerceIn(1, 100) else 0
+                RoomReverb.level = reverb
+                saveRoom()
+            })
+        }
+        Slider(
+            value = reverb.toFloat(), valueRange = 0f..100f,
+            onValueChange = {
+                reverb = it.roundToInt()
+                RoomReverb.level = reverb
+            },
+            onValueChangeFinished = {
+                if (reverb > 0) m.prefs.edit().putInt("last_room_level", reverb).apply()
+                saveRoom()
+            },
+            modifier = Modifier.semantics { contentDescription = "Сила реверберации" },
+        )
     }
 }
 
@@ -1444,7 +1496,7 @@ private fun SettingsSheet(m: PlayerModel) {
             "Запекать обложки",
             bakeCovers,
             { m.set("bakeCovers", it) },
-            subtitle = if (bakeCovers)
+            help = if (bakeCovers)
                 "Обложки сохраняются на телефон один раз и открываются мгновенно при каждом запуске."
             else
                 "Отключено — обложки не сохраняются в кэш и загружаются заново при каждом входе.",
@@ -1488,7 +1540,7 @@ private fun SettingsSheet(m: PlayerModel) {
             "Обложки из интернета",
             options.optBoolean("onlineCovers"),
             { m.set("onlineCovers", it) },
-            subtitle = "Искать в Deezer и iTunes. При включённом запекании найденные обложки сохраняются на телефон.",
+            help = "Искать в Deezer и iTunes. При включённом запекании найденные обложки сохраняются на телефон.",
             icon = Icons.Default.Search,
         )
         SheetDivider()
@@ -1617,7 +1669,7 @@ private fun SettingsSheet(m: PlayerModel) {
             SheetDivider()
             SettingRow15(
                 title = "Автосохранение",
-                subtitle = "Автоматически обновлять плейлисты, лайки и настройки в облаке",
+                help = "Автоматически обновлять плейлисты, лайки и настройки в облаке",
                 checked = sb.autoSync,
                 onCheckedChange = { sb.setAutoSyncEnabled(it) },
             )
@@ -1681,7 +1733,7 @@ private fun SettingsSheet(m: PlayerModel) {
                 "Автосохранение",
                 cloud.enabled,
                 { cloud.run("auto") },
-                subtitle = "Новые треки через Wi-Fi или мобильную сеть. При первой загрузке сохраняется вся медиатека.",
+                help = "Новые треки через Wi-Fi или мобильную сеть. При первой загрузке сохраняется вся медиатека.",
             )
             SheetDivider()
             if (cloud.status.isNotBlank()) {

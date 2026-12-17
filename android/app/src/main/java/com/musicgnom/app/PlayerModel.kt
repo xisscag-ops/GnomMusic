@@ -117,6 +117,8 @@ internal class PlayerModel(val host: MainActivity) {
         receive("state")
         Service.volumeKeyControlsEnabled = options.optBoolean("volumeKeyControls",true)
         val bakeEnabled = options.optBoolean("bakeCovers", true)
+        // Older versions wrote the cover preference on every successful launch.
+        val firstLaunch = !prefs.contains("guide_started") && !prefs.contains(CoverArtPlugin.KEY_BAKE_COVERS)
         prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, bakeEnabled).apply()
         if (!options.optBoolean("noCovers") && feed.isNotEmpty()) {
             val initialSongs = (-1..1).map { feed[Math.floorMod(index + it, feed.size)] }.distinctBy { it.id }
@@ -127,6 +129,10 @@ internal class PlayerModel(val host: MainActivity) {
                     if (mix.art.isNotBlank()) mixThumbnail(mix.art)
                 }
             }
+        }
+        if (firstLaunch) {
+            guide.start(feed.isNotEmpty(), firstLaunch = true)
+            prefs.edit().putBoolean("guide_started", true).apply()
         }
         ready = true
         refreshCoverCacheStats()

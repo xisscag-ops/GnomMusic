@@ -651,7 +651,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             ) { page ->
                 val song = feed[page % count]
                 val isActive = page == pager.settledPage
-                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy)
+                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, lockedNormalHeightPx - basePeekPx)
             }
         },
     ) { measurables, constraints ->
@@ -667,10 +667,29 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
 }
 
 @Composable
+private fun PlayerArtwork(image: ImageBitmap, progress: State<Float>, normalCardHeight: Int) {
+    val ink = LocalPalette.current.ink
+    val bands = remember(ink) {
+        Brush.verticalGradient(listOf(lerp(Color.Black, ink, .35f), Color(0xFF10151A), Color(0xFF050709)))
+    }
+    Canvas(Modifier.fillMaxSize().clipToBounds()) {
+        val t = progress.value
+        val rect = artworkFrame(size.width, size.height,
+            if (t <= 0f) size.height else normalCardHeight - 12.dp.toPx(),
+            image.width.toFloat() / image.height, density, t)
+        if (t > 0f) drawRect(bands)
+        drawImage(image, dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
+            dstSize = IntSize(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.Low)
+    }
+}
+
+@Composable
 private fun TrackCard(
     m: PlayerModel, s: Song, active: Boolean,
     expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
     isScrolling: () -> Boolean,
+    normalCardHeight: Int,
 ) {
     val p = LocalPalette.current
     val art by cover(m, s)
@@ -758,7 +777,7 @@ private fun TrackCard(
                 val spinning = active && m.playing && m.sheet.isEmpty()
 
                 if (showArt) {
-                    Image(art!!, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    PlayerArtwork(art!!, progress, normalCardHeight)
                     // Mini spinning vinyl turntable in bottom-left above caption (interactive even with cover art!)
                     Record(
                         armOnRecord = armOnRecord,

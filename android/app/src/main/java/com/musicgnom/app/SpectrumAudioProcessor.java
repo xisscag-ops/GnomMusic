@@ -6,8 +6,8 @@ import androidx.media3.common.audio.BaseAudioProcessor;
 import java.nio.ByteBuffer;
 
 /**
- * Zero-permission, pass-through Media3 AudioProcessor that computes a 28-band real-time
- * frequency spectrum directly from ExoPlayer's PCM stream. Skips all DSP work when no UI
+ * Media3 AudioProcessor with optional room reverb that computes a 28-band real-time
+ * frequency spectrum directly from ExoPlayer's PCM stream. Skips spectrum analysis when no UI
  * is observing (background / screen off / modal open).
  */
 @androidx.media3.common.util.UnstableApi
@@ -41,6 +41,7 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     public static volatile float[] levels = ZERO_LEVELS;
     private static volatile int clearVersion = 0;
 
+    private final RoomReverb room = new RoomReverb();
     private final float[] mono = new float[WINDOW];
     private final float[] coeffs = new float[BANDS];
     private final float[] smoothed = new float[BANDS];
@@ -169,6 +170,7 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
         ByteBuffer out = replaceOutputBuffer(remaining);
         out.put(inputBuffer);
         out.flip();
+        room.process(out, sampleRate, channels, encoding == C.ENCODING_PCM_FLOAT, RoomReverb.level);
     }
 
     private void computeSpectrum() {
@@ -207,12 +209,14 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     @Override
     protected void onFlush() {
         resetLocal();
+        room.reset();
         levels = ZERO_LEVELS;
     }
 
     @Override
     protected void onReset() {
         resetLocal();
+        room.reset();
         levels = ZERO_LEVELS;
     }
 }

@@ -31,7 +31,7 @@ internal enum class Hint(val title: String, val body: String) {
     SHELF("Плейлисты", "Нажмите один раз, чтобы открыть список песен, дважды — чтобы начать слушать. Удерживайте плейлист для редактирования."),
     ADD("Добавить песню", "Нажмите плюс и выберите плейлист. Чтобы выйти из режима добавления, нажмите крестик."),
     SEARCH("Поиск", "Введите название песни или имя исполнителя. В результатах с пометкой «Только превью» доступен фрагмент."),
-    EQ("Эквалайзер", "Откройте эквалайзер, чтобы настроить звучание под свои наушники."),
+    EQ("Эквалайзер", "Настройте частоты и добавьте реверберацию прямо во время воспроизведения."),
     VOLUME("Громкость", "Ведите пальцем вверх или вниз по шкале справа, чтобы менять громкость музыки."),
     SETTINGS("Настройки", "Здесь можно изменить оформление, настроить обложки и снова запустить инструкцию.")
 }
@@ -44,7 +44,11 @@ internal class PlayerGuide {
     val current get() = steps.getOrNull(index)
     val count get() = steps.size
     var bounds by mutableStateOf<Rect?>(null)
-    fun start(hasTracks: Boolean) {
+    var automatic = false
+        private set
+
+    fun start(hasTracks: Boolean, firstLaunch: Boolean = false) {
+        automatic = firstLaunch
         steps = if (hasTracks) Hint.entries else listOf(Hint.FEED, Hint.SEARCH, Hint.EQ, Hint.VOLUME, Hint.SETTINGS)
         move(0)
     }
@@ -105,7 +109,7 @@ internal fun GuideOverlay(guide: PlayerGuide) {
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Шаг ${index + 1} из ${guide.count}", color = p.accent, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { guide.move(-1) }) { Text("Закрыть") }
+                    TextButton(onClick = { guide.move(-1) }) { Text(if (guide.automatic) "Пропустить" else "Закрыть") }
                 }
                 Text(if (emptyFeed) "Первая песня" else step.title, color = p.textLight, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))

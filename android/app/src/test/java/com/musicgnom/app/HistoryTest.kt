@@ -33,12 +33,27 @@ class HistoryTest {
         assertEquals(Hint.FEED, guide.current)
         guide.move(guide.count)
         assertNull(guide.current)
-        guide.start(false)
+        assertFalse(guide.automatic)
+        guide.start(false, firstLaunch = true)
+        assertTrue(guide.automatic)
         assertTrue(guide.emptyLibrary)
         guide.move(1)
         assertEquals(Hint.SEARCH, guide.current)
         guide.move(-1)
         assertNull(guide.current)
+        guide.start(true)
+        assertFalse(guide.automatic)
+    }
+
+    @Test fun expandedArtworkFitsWithoutZoom() {
+        for (aspect in listOf(.6f, 1f, 1.8f)) {
+            val normal = artworkFrame(300f, 340f, 340f, aspect, 1f, 0f)
+            val full = artworkFrame(355f, 620f, 340f, aspect, 1f, 1f)
+            assertTrue(full.left >= -.01f && full.right <= 355.01f)
+            assertTrue(full.top >= 65.99f && full.bottom <= 476.01f)
+            assertTrue(full.height <= normal.height + .01f)
+            assertEquals(aspect, full.width / full.height, .001f)
+        }
     }
 
     @Test fun siteNamesDetectedAndStripped() {
