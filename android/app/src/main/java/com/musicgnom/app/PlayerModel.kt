@@ -32,7 +32,7 @@ private val writes = Executors.newSingleThreadExecutor()
 @Stable
 internal class PlayerModel(val host: MainActivity) {
     val scope = host.lifecycleScope
-    val audio = host.getSystemService(AudioManager::class.java)
+    val musicVolume = MusicVolume(host.getSystemService(AudioManager::class.java), host.getSystemService(android.media.MediaRouter::class.java))
     val db = LibraryDb.get(host)
     private val lock = Mutex()
     var lib by mutableStateOf(Library(emptyList(),emptyList(),"{}",""))
@@ -49,8 +49,6 @@ internal class PlayerModel(val host: MainActivity) {
     var mixId by mutableStateOf("")
     var adding by mutableStateOf(false)
     var progress by mutableStateOf("")
-    var volume by mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC))
-    val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     var update by mutableStateOf(JSONObject())
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)
@@ -536,7 +534,7 @@ internal class PlayerModel(val host: MainActivity) {
         if (event == "togglePlayPause") { toggle(); return }
         if (event == "next" || event == "prev") { play(index + if(event=="next") 1 else -1); return }
         if (event != "progress") {
-            volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            musicVolume.state.sync()
             playing = Service.isPlayingNow
         } else if (playing != Service.isPlayingNow) {
             playing = Service.isPlayingNow

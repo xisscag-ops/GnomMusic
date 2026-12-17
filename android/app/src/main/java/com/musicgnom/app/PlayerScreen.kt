@@ -387,19 +387,11 @@ private fun Sidebar(m: PlayerModel) {
 @Composable
 private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
-    var draggingVol by remember { mutableStateOf(false) }
-    var targetVol by remember { mutableFloatStateOf(if (m.maxVolume > 0) m.volume.toFloat() / m.maxVolume else 0f) }
-    var visualVol by remember { mutableFloatStateOf(targetVol) }
-    var lastSentStep by remember { mutableIntStateOf(m.volume) }
+    val volume = m.musicVolume.state
+    val draggingVol by remember(volume) { derivedStateOf { volume.dragging } }
+    val targetVol by remember(volume) { derivedStateOf { volume.fraction } }
+    var visualVol by remember(volume) { mutableFloatStateOf(volume.fraction) }
     val displayPercent by remember { derivedStateOf { (visualVol * 100f).roundToInt().coerceIn(0, 100) } }
-
-    // Only sync from system volume when hardware volume buttons changed it (never snap back after slider release!)
-    LaunchedEffect(m.volume) {
-        if (!draggingVol && m.volume != lastSentStep && m.maxVolume > 0) {
-            lastSentStep = m.volume
-            targetVol = (m.volume.toFloat() / m.maxVolume).coerceIn(0f, 1f)
-        }
-    }
 
     // Silky v1.5 exponential inertia glide: starts moving immediately on frame 1, lags slightly on fast drags, glides softly to a stop
     LaunchedEffect(Unit) {
@@ -436,17 +428,10 @@ private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
         VolumeRail15(
             valueProvider = { visualVol },
             draggingProvider = { draggingVol },
-            onDragState = { draggingVol = it },
+            onDragState = volume::drag,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) { frac ->
-            targetVol = frac
-            val level = (frac * m.maxVolume).roundToInt().coerceIn(0, m.maxVolume)
-            if (level != lastSentStep) {
-                lastSentStep = level
-                m.audio.setStreamVolume(3, level, 0)
-                m.volume = level
-            }
-        }
+            onChange = volume::move,
+        )
     }
 }
 

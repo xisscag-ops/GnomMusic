@@ -89,7 +89,7 @@ internal class MainActivity : VolumeActivity() {
         if (::model.isInitialized && event.action == android.view.KeyEvent.ACTION_UP &&
             (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
              event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
-            window.decorView.post { model.volume = model.audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) }
+            window.decorView.post { model.musicVolume.state.sync() }
         }
         return handled
     }
@@ -105,6 +105,7 @@ internal class MainActivity : VolumeActivity() {
         if (::model.isInitialized) attachPlayer()
     }
     private fun attachPlayer() {
+        model.musicVolume.start()
         if (model.ready) model.receive("listens")
         PlaybackEvents.listener = playbackListener
         MediaPlaybackService.resumeProgress()
@@ -114,6 +115,7 @@ internal class MainActivity : VolumeActivity() {
     override fun onResume() {
         super.onResume()
         if (!::model.isInitialized) return
+        model.musicVolume.state.sync()
         if (PlaybackEvents.listener !== playbackListener) {
             PlaybackEvents.listener = playbackListener
             MediaPlaybackService.resumeProgress()
@@ -124,6 +126,7 @@ internal class MainActivity : VolumeActivity() {
         if (PlaybackEvents.listener === playbackListener) {
             PlaybackEvents.listener = null
         }
+        if (::model.isInitialized) model.musicVolume.stop()
         super.onStop()
     }
     override fun onDestroy() {
