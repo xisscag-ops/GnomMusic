@@ -206,17 +206,22 @@ private fun PlayerStage(m: PlayerModel) {
         }
     }
     // Keep both panels in their original measured size (zero re-measure) and fade/glide them on GPU layers.
+    val stageSize = remember { mutableStateOf(IntSize.Zero) }
+    val controlsHeight = remember { mutableIntStateOf(0) }
+    val fullCard = remember {
+        derivedStateOf { IntSize(stageSize.value.width, (stageSize.value.height - controlsHeight.intValue).coerceAtLeast(0)) }
+    }
     val behind = if (expanded) Modifier.clearAndSetSemantics {} else Modifier
     Layout(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp).onSizeChanged { stageSize.value = it },
         content = {
             Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
             Box(behind) { Sidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)) {
-                    if (hasSongs) Deck(m, expanded, progress, toggle) else EmptyFeedCard(m)
+                    if (hasSongs) Deck(m, expanded, progress, toggle, fullCard) else EmptyFeedCard(m)
                 }
-                Transport(m)
+                Transport(m, Modifier.onSizeChanged { controlsHeight.intValue = it.height })
             }
         },
     ) { children, constraints ->
@@ -546,7 +551,7 @@ private fun VolumeRail15(
 }
 
 @Composable
-private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit) {
+private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>) {
     val feed = m.feed
     val count = feed.size
     val base = if (count == 1) 0 else (500000 / count) * count
@@ -656,7 +661,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             ) { page ->
                 val song = feed[page % count]
                 val isActive = page == pager.settledPage
-                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, lockedNormalHeightPx - basePeekPx)
+                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, fullCard)
             }
         },
     ) { measurables, constraints ->
@@ -672,20 +677,25 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
 }
 
 @Composable
-private fun PlayerArtwork(image: ImageBitmap, progress: State<Float>, normalCardHeight: Int) {
+private fun PlayerArtwork(image: ImageBitmap, progress: State<Float>, fullCard: State<IntSize>) {
     val ink = LocalPalette.current.ink
     val bands = remember(ink) {
         Brush.verticalGradient(listOf(lerp(Color.Black, ink, .35f), Color(0xFF10151A), Color(0xFF050709)))
     }
     Canvas(Modifier.fillMaxSize().clipToBounds()) {
         val t = progress.value
+        // Match the rounded layout insets exactly, independently of the pager peek.
+        val inset = 2 * 6.dp.roundToPx()
+        val full = fullCard.value
         val rect = artworkFrame(size.width, size.height,
-            if (t <= 0f) size.height else normalCardHeight - 12.dp.toPx(),
+            (full.width - inset).coerceAtLeast(1).toFloat(),
+            (full.height - 9.dp.roundToPx() - inset).coerceAtLeast(1).toFloat(),
             image.width.toFloat() / image.height, density, t)
-        if (t > 0f) drawRect(bands)
-        drawImage(image, dstOffset = IntOffset(rect.left.roundToInt(), rect.top.roundToInt()),
-            dstSize = IntSize(rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1)),
-            filterQuality = FilterQuality.Low)
+        drawRect(bands)
+        translate(rect.left, rect.top) {
+            drawImage(image, dstSize = IntSize(rect.width.roundToInt(), rect.height.roundToInt()),
+                filterQuality = FilterQuality.Low)
+        }
     }
 }
 
@@ -694,7 +704,7 @@ private fun TrackCard(
     m: PlayerModel, s: Song, active: Boolean,
     expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
     isScrolling: () -> Boolean,
-    normalCardHeight: Int,
+    fullCard: State<IntSize>,
 ) {
     val p = LocalPalette.current
     val art by cover(m, s)
@@ -782,7 +792,7 @@ private fun TrackCard(
                 val spinning = active && m.playing && m.sheet.isEmpty()
 
                 if (showArt) {
-                    PlayerArtwork(art!!, progress, normalCardHeight)
+                    PlayerArtwork(art!!, progress, fullCard)
                     // Mini spinning vinyl turntable in bottom-left above caption (interactive even with cover art!)
                     Record(
                         armOnRecord = armOnRecord,
@@ -1632,10 +1642,10 @@ internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
 }
 
 @Composable
-private fun Transport(m: PlayerModel) {
+private fun Transport(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
     Column(
-        Modifier.guideTarget(m, Hint.CONTROLS)
+        modifier.guideTarget(m, Hint.CONTROLS)
             .fillMaxWidth()
             .glassPanel(p, 26.dp)
             .padding(horizontal = 12.dp, vertical = 9.dp),

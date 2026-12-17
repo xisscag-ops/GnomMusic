@@ -47,12 +47,25 @@ class HistoryTest {
 
     @Test fun expandedArtworkFitsWithoutZoom() {
         for (aspect in listOf(.6f, 1f, 1.8f)) {
-            val normal = artworkFrame(300f, 340f, 340f, aspect, 1f, 0f)
-            val full = artworkFrame(355f, 620f, 340f, aspect, 1f, 1f)
+            val normal = artworkFrame(300f, 340f, 355f, 620f, aspect, 1f, 0f)
+            val full = artworkFrame(355f, 620f, 355f, 620f, aspect, 1f, 1f)
             assertTrue(full.left >= -.01f && full.right <= 355.01f)
             assertTrue(full.top >= 65.99f && full.bottom <= 476.01f)
-            assertTrue(full.height <= normal.height + .01f)
-            assertEquals(aspect, full.width / full.height, .001f)
+            assertEquals(normal.height, full.height, .001f)
+            assertEquals(aspect * full.height, full.width, 1f)
+        }
+    }
+
+    @Test fun artworkSizeStaysFixedOnEveryFrameAndReversal() {
+        for (aspect in listOf(.55f, 1f, 1.777f)) {
+            val full = artworkFrame(993f, 1721f, 993f, 1721f, aspect, 2.625f, 1f)
+            for (step in (0..100) + (100 downTo 35) + (35..70) + (70 downTo 0)) {
+                val t = step / 100f
+                val frame = artworkFrame(849f + (144 * t).toInt(), 987f + (734 * t).toInt(),
+                    993f, 1721f, aspect, 2.625f, t)
+                assertEquals(full.width, frame.width, .001f)
+                assertEquals(full.height, frame.height, .001f)
+            }
         }
     }
 

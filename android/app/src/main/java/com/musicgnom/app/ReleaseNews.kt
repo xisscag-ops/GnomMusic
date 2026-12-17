@@ -25,10 +25,9 @@ internal fun shouldShowNews(firstLaunch: Boolean, seen: Int, installed: Int) =
     !firstLaunch && installed > seen
 
 // Ship the copy with the APK so it always describes the installed build, even offline.
-private const val overview = "Ползунок и процент громкости теперь следуют за выбранным аудиовыходом."
+private const val overview = "Обложка сохраняет один размер при развороте и сворачивании плеера."
 private val releaseHighlights = listOf(
-    "Наушники и динамик" to "После подключения или отключения наушников плеер показывает громкость активного устройства.",
-    "Возврат в плеер" to "Если вы меняли громкость в другом приложении, шкала обновится при возвращении.",
+    "Плавный переход" to "Рамка раскрывается вокруг обложки. Даже если нажать на кнопку ещё раз во время анимации, масштаб картинки останется прежним.",
 )
 
 @Composable
