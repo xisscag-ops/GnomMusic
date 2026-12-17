@@ -148,28 +148,32 @@ private fun SettingRow15(
                 Text(subtitle, color = p.textMuted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
-        if (help.isNotBlank()) {
-            var showHelp by remember(title) { mutableStateOf(false) }
-            Box {
-                IconButton(onClick = { showHelp = true }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Info, "Подсказка • $title", tint = p.accent, modifier = Modifier.size(19.dp))
-                }
-                DropdownMenu(
-                    expanded = showHelp,
-                    onDismissRequest = { showHelp = false },
-                    modifier = Modifier.widthIn(max = 284.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    containerColor = p.surface.copy(alpha = 1f),
-                ) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text(title, color = p.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(help, color = p.textLight, fontSize = 14.sp, lineHeight = 20.sp)
-                    }
-                }
+        if (help.isNotBlank()) HelpButton(title, help)
+        GnomSwitch(checked, onCheckedChange)
+    }
+}
+
+@Composable
+private fun HelpButton(title: String, help: String) {
+    val p = LocalPalette.current
+    var showHelp by remember(title) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { showHelp = true }, modifier = Modifier.size(36.dp)) {
+            Icon(Icons.Default.Info, "Подсказка • $title", tint = p.accent, modifier = Modifier.size(19.dp))
+        }
+        DropdownMenu(
+            expanded = showHelp,
+            onDismissRequest = { showHelp = false },
+            modifier = Modifier.widthIn(max = 284.dp),
+            shape = RoundedCornerShape(18.dp),
+            containerColor = p.surface.copy(alpha = 1f),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(title, color = p.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(help, color = p.textLight, fontSize = 14.sp, lineHeight = 20.sp)
             }
         }
-        GnomSwitch(checked, onCheckedChange)
     }
 }
 
@@ -178,6 +182,7 @@ private fun LibraryActionRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val p = LocalPalette.current
@@ -185,18 +190,19 @@ private fun LibraryActionRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         Icon(icon, null, tint = p.accent, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            if (subtitle.isNotBlank()) {
+            if (!compact && subtitle.isNotBlank()) {
                 Text(subtitle, color = p.textMuted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
-        Icon(Icons.Default.KeyboardArrowRight, null, tint = p.textDim, modifier = Modifier.size(18.dp))
+        if (compact) HelpButton(title, subtitle)
+        else Icon(Icons.Default.KeyboardArrowRight, null, tint = p.textDim, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -1063,14 +1069,8 @@ private fun TrackActionsSheet(m: PlayerModel) {
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
             )
-            Text(
-                if (currentArt != null) "Нажмите на обложку, чтобы заменить фото из галереи"
-                else "Можно поставить любую картинку с телефона",
-                color = p.textMuted,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            )
         }
+        HelpButton("Обложка трека", "Нажмите на обложку, чтобы выбрать картинку из галереи.")
     }
 
     Text("Новое название трека", color = p.textSoft, fontSize = 13.sp)
@@ -1094,11 +1094,11 @@ private fun TrackActionsSheet(m: PlayerModel) {
     SheetDivider()
 
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
-        LibraryActionRow("Выбрать свою обложку", "Установить фото из галереи", Icons.Default.Edit) {
+        LibraryActionRow("Выбрать свою обложку", "Установить фото из галереи", Icons.Default.Edit, compact = true) {
             openGalleryCover()
         }
         SheetDivider()
-        LibraryActionRow("Найти обложку в интернете", "Обновить обложку через Deezer / iTunes", Icons.Default.Refresh) {
+        LibraryActionRow("Найти обложку в интернете", "Обновить обложку через Deezer / iTunes", Icons.Default.Refresh, compact = true) {
             m.job {
                 val url = m.catalog.image(song.title)
                 if (url.isNotBlank()) {
@@ -1119,7 +1119,7 @@ private fun TrackActionsSheet(m: PlayerModel) {
         }
         if (currentArt != null) {
             SheetDivider()
-            LibraryActionRow("Сбросить обложку", "Удалить сохранённую обложку трека", Icons.Default.Clear) {
+            LibraryActionRow("Сбросить обложку", "Удалить сохранённую обложку трека", Icons.Default.Clear, compact = true) {
                 m.job {
                     call(json("key" to song.id), m.host.covers::removeCover)
                     coverChanged(song)
@@ -1129,12 +1129,12 @@ private fun TrackActionsSheet(m: PlayerModel) {
             }
         }
         SheetDivider()
-        LibraryActionRow("Добавить в плейлист", "Выбрать плейлист в нижней панели", Icons.Default.Add) {
+        LibraryActionRow("Добавить в плейлист", "Выбрать плейлист в нижней панели", Icons.Default.Add, compact = true) {
             m.sheet = ""
             m.adding = true
         }
         SheetDivider()
-        LibraryActionRow("Поделиться треком", "Отправить аудиофайл", Icons.Default.Share) {
+        LibraryActionRow("Поделиться треком", "Отправить аудиофайл", Icons.Default.Share, compact = true) {
             share(m)
         }
     }
