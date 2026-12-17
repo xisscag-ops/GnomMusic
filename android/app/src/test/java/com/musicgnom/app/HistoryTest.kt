@@ -22,12 +22,33 @@ class HistoryTest {
         assertNull(PeriodChoice.ALL.start(today))
     }
 
+    @Test fun playerGuideNavigation() {
+        val guide = PlayerGuide()
+        assertNull(guide.current)
+        guide.start(true)
+        assertEquals(Hint.FEED, guide.current)
+        guide.move(1)
+        assertEquals(Hint.RECORD, guide.current)
+        guide.move(0)
+        assertEquals(Hint.FEED, guide.current)
+        guide.move(guide.count)
+        assertNull(guide.current)
+        guide.start(false)
+        assertTrue(guide.emptyLibrary)
+        guide.move(1)
+        assertEquals(Hint.SEARCH, guide.current)
+        guide.move(-1)
+        assertNull(guide.current)
+    }
+
     @Test fun siteNamesDetectedAndStripped() {
-        for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net")) {
+        for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net", "audmix.net", "AUD MIX NET", "AudM1x\nNet", "Аudmiх NЕТ")) {
             assertTrue(text, CoverPlaceholder.hasSite(text))
         }
         assertFalse(CoverPlaceholder.hasSite("Lisa Ono — Sway It, Hula Girl"))
         assertFalse(cleanCoverTitle("Artist_Song_(muzfo.net).mp3").contains("muzfo"))
         assertEquals("Artist Song", cleanCoverTitle("Artist_Song.mp3"))
+        assertEquals("Artist Song", cleanCoverTitle("Artist Song AUD MIX NET.mp3"))
+        assertFalse(CoverPlaceholder.hasSite("Audio Mix — Network"))
     }
 }

@@ -46,8 +46,10 @@ public class CoverArtPlugin extends NativeFeature {
 
     // The title was part of the filename through 2.0.10. Migrate once on first use.
     static synchronized File trackFile(File filesDir, String id, String title) {
-        File reviewed = coverFile(filesDir, id, ".v3.jpg");
+        File reviewed = coverFile(filesDir, id, ".v4.jpg");
         if (reviewed.isFile()) return reviewed;
+        File prior = coverFile(filesDir, id, ".v3.jpg");
+        if (prior.isFile()) return prior;
         File target = coverFile(filesDir, id, ".v2.jpg");
         if (!target.isFile()) {
             String oldKey = new JSONArray().put(id).put(title).toString();
@@ -63,8 +65,10 @@ public class CoverArtPlugin extends NativeFeature {
 
     // Only the old, unclassified cache needs a one-time thumbnail check.
     private static File checkedFile(File filesDir, String key) {
-        File checked = coverFile(filesDir, key, ".v3.jpg");
+        File checked = coverFile(filesDir, key, ".v4.jpg");
         if (checked.isFile()) return checked;
+        File prior = coverFile(filesDir, key, ".v3.jpg");
+        if (prior.isFile()) return prior;
         File previous = coverFile(filesDir, key, ".v2.jpg");
         if (previous.isFile()) return previous;
         File legacy = coverFile(filesDir, key, ".jpg");
@@ -119,7 +123,7 @@ public class CoverArtPlugin extends NativeFeature {
 
     static void markMiss(File filesDir, String id, boolean checkedOnline) {
         if (filesDir == null || id == null || id.isEmpty()) return;
-        if (customFile(filesDir, id).isFile() || coverFile(filesDir, id, ".v3.jpg").isFile() || coverFile(filesDir, id, ".v2.jpg").isFile()) return;
+        if (customFile(filesDir, id).isFile() || coverFile(filesDir, id, ".v4.jpg").isFile() || coverFile(filesDir, id, ".v3.jpg").isFile() || coverFile(filesDir, id, ".v2.jpg").isFile()) return;
         if (!checkedOnline && isKnownMiss(filesDir, id, true)) return;
         File miss = missFile(filesDir, id);
         File parent = miss.getParentFile();
@@ -198,6 +202,7 @@ public class CoverArtPlugin extends NativeFeature {
         customFile(filesDir, id).delete();
         coverFile(filesDir, id, ".v2.jpg").delete();
         coverFile(filesDir, id, ".v3.jpg").delete();
+        coverFile(filesDir, id, ".v4.jpg").delete();
         coverFile(filesDir, id, ".jpg").delete();
         missFile(filesDir, id).delete();
     }
@@ -209,8 +214,9 @@ public class CoverArtPlugin extends NativeFeature {
 
     // Only the background queue performs the one-time audit of old automatic thumbnails.
     static boolean auditOldCover(File dir, String id) {
-        File old = coverFile(dir, id, ".v2.jpg");
-        File reviewed = coverFile(dir, id, ".v3.jpg");
+        File old = coverFile(dir, id, ".v3.jpg");
+        if (!old.isFile()) old = coverFile(dir, id, ".v2.jpg");
+        File reviewed = coverFile(dir, id, ".v4.jpg");
         if (!old.isFile() || reviewed.isFile() || customFile(dir, id).isFile()) return false;
         Bitmap image = BitmapFactory.decodeFile(old.getPath());
         try {
@@ -265,6 +271,7 @@ public class CoverArtPlugin extends NativeFeature {
                 if (saveCustomCoverUri(uri, target)) {
                     coverFile(filesDir, key, ".v2.jpg").delete();
                     coverFile(filesDir, key, ".v3.jpg").delete();
+                    coverFile(filesDir, key, ".v4.jpg").delete();
                     coverFile(filesDir, key, ".jpg").delete();
                     missFile(filesDir, key).delete();
                     result.put("path", target.getAbsolutePath());
@@ -419,7 +426,7 @@ public class CoverArtPlugin extends NativeFeature {
             if (existing != null) return existing.getAbsolutePath();
             byte[] data = embedded(path, contentUri);
             if (data == null || data.length == 0) return "";
-            File target = coverFile(filesDir, key, ".v3.jpg");
+            File target = coverFile(filesDir, key, ".v4.jpg");
             if (saveThumbnail(data, target)) {
                 clearMiss(filesDir, key);
                 return target.getAbsolutePath();
@@ -436,12 +443,13 @@ public class CoverArtPlugin extends NativeFeature {
             byte[] data = download(url);
             if (data == null || data.length == 0) return "";
             File filesDir = getContext().getFilesDir();
-            File target = asCustom ? customFile(filesDir, key) : coverFile(filesDir, key, ".v3.jpg");
+            File target = asCustom ? customFile(filesDir, key) : coverFile(filesDir, key, ".v4.jpg");
             if (saveThumbnail(data, target)) {
                 clearMiss(filesDir, key);
                 if (asCustom) {
                     coverFile(filesDir, key, ".v2.jpg").delete();
                     coverFile(filesDir, key, ".v3.jpg").delete();
+                    coverFile(filesDir, key, ".v4.jpg").delete();
                     coverFile(filesDir, key, ".jpg").delete();
                 }
                 return target.getAbsolutePath();
@@ -499,6 +507,7 @@ public class CoverArtPlugin extends NativeFeature {
                             if (asCustom) {
                                 coverFile(filesDir, key, ".v2.jpg").delete();
                                 coverFile(filesDir, key, ".v3.jpg").delete();
+                                coverFile(filesDir, key, ".v4.jpg").delete();
                                 coverFile(filesDir, key, ".jpg").delete();
                             } else {
                                 customFile(filesDir, key).delete();

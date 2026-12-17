@@ -8,16 +8,20 @@ final class CoverPlaceholder {
         "(?iu)(?<![\\p{L}0-9-])(?:www\\s*\\.\\s*)?[\\p{L}0-9-]{3,48}\\s*[.·•]\\s*" +
         "(?:ru|net|com|org|su|me|fm|cc|uz|kz|ua|xyz|biz|top|club|online|pro|music|site|info|рф)(?![\\p{L}0-9])");
 
+    // OCR often splits the logo, drops the dot or reads I as 1 and X as Cyrillic Х.
+    private static final java.util.regex.Pattern AUDMIX = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}0-9])(?:www[\\s.]+)?[aа]ud[\\s_-]*[mм][iіl1|!][xх][\\s.·•_-]*n[eе][tт](?![\\p{L}0-9])");
+
     static String stripDomains(String title) {
-        return DOMAIN.matcher(title).replaceAll(" ");
+        return DOMAIN.matcher(AUDMIX.matcher(title).replaceAll(" ")).replaceAll(" ");
     }
 
     static boolean hasSite(String text) {
         String folded = text.toLowerCase(java.util.Locale.ROOT).replace('о','o').replace('е','e')
             .replace('т','t').replace('м','m').replace('у','y');
-        if (DOMAIN.matcher(folded).find()) return true;
+        if (AUDMIX.matcher(text).find() || DOMAIN.matcher(folded).find()) return true;
         String compact = folded.replaceAll("[^a-z0-9]", "").replace('0','o');
-        return compact.contains("muzfonet") || compact.contains("muzmoru") ||
+        return compact.contains("audmixnet") || compact.contains("muzfonet") || compact.contains("muzmoru") ||
             compact.contains("muzmonet") || compact.contains("mp3partynet");
     }
 

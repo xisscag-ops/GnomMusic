@@ -150,7 +150,9 @@ internal fun GnomPlayer(m: PlayerModel) {
                     return@Box
                 }
 
-                PlayerStage(m)
+                Box(Modifier.fillMaxSize().then(if (m.guide.current != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    PlayerStage(m)
+                }
                 LaunchedEffect(m) {
                     m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                         while (true) {
@@ -160,13 +162,14 @@ internal fun GnomPlayer(m: PlayerModel) {
                     }
                 }
                 AnimatedVisibility(
-                    visible = m.updateVisible && m.sheet.isEmpty(),
+                    visible = m.updateVisible && m.sheet.isEmpty() && m.guide.current == null,
                     modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(10.dp),
                     enter = slideInVertically(tween(370)) { -it },
                     exit = slideOutVertically(tween(250)) { -it },
                 ) { UpdateRow(m) }
 
                 if (m.sheet.isNotEmpty()) Sheets(m)
+                else if (m.guide.current != null) GuideOverlay(m.guide)
             }
         }
     }
@@ -177,6 +180,9 @@ private fun PlayerStage(m: PlayerModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hasSongs = m.feed.isNotEmpty()
     // Playlist actions always return to the shelf, including actions from the track menu.
+    LaunchedEffect(m.guide.current != null) {
+        if (m.guide.current != null) expanded = false
+    }
     LaunchedEffect(hasSongs, m.adding) {
         if (!hasSongs || m.adding) expanded = false
     }
@@ -203,10 +209,10 @@ private fun PlayerStage(m: PlayerModel) {
     Layout(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp),
         content = {
-            Box(behind) { Shelf(m) }
+            Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
             Box(behind) { Sidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)) {
                     if (hasSongs) Deck(m, expanded, progress, toggle) else EmptyFeedCard(m)
                 }
                 Transport(m)
@@ -354,26 +360,26 @@ private fun Sidebar(m: PlayerModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
-                Modifier.size(32.dp).clip(CircleShape).clickable { m.sheet = "search" },
+                Modifier.size(32.dp).guideTarget(m, Hint.SEARCH).clip(CircleShape).clickable { m.sheet = "search" },
                 contentAlignment = Alignment.Center,
             ) {
                 IconSearch15(p.iconDark)
             }
             Box(
-                Modifier.size(32.dp).clip(CircleShape).clickable { m.sheet = "eq" },
+                Modifier.size(32.dp).guideTarget(m, Hint.EQ).clip(CircleShape).clickable { m.sheet = "eq" },
                 contentAlignment = Alignment.Center,
             ) {
                 IconEq15(p.iconDark)
             }
             Box(
-                Modifier.size(32.dp).clip(CircleShape).clickable { m.sheet = "settings" },
+                Modifier.size(32.dp).guideTarget(m, Hint.SETTINGS).clip(CircleShape).clickable { m.sheet = "settings" },
                 contentAlignment = Alignment.Center,
             ) {
                 IconGear15(p.iconDark, if (p.glass) p.ink else p.surface)
             }
         }
 
-        VolumePanel(m, Modifier.weight(1f).fillMaxWidth())
+        VolumePanel(m, Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.VOLUME))
     }
 }
 
@@ -766,6 +772,7 @@ private fun TrackCard(
                         mod = Modifier
                             .align(Alignment.BottomStart)
                             .padding(bottom = 38.dp)
+                            .guideTarget(m, Hint.RECORD, active)
                             .width(116.dp)
                             .aspectRatio(220f / 206f),
                     )
@@ -809,7 +816,7 @@ private fun TrackCard(
                                     onDoubleTap = likeCurrentTrack,
                                     onLongPress = openTrackMenu,
                                     onScratchSpeed = scratchHandler,
-                                    mod = Modifier.fillMaxSize(),
+                                    mod = Modifier.fillMaxSize().guideTarget(m, Hint.RECORD, active),
                                 )
                                 if (active) {
                                     SpeedControl15(m = m, modifier = Modifier)
@@ -839,7 +846,7 @@ private fun TrackCard(
                 }
 
                 if (active) {
-                    Box(Modifier.align(Alignment.TopEnd).padding(3.dp)) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(3.dp).guideTarget(m, Hint.EXPAND)) {
                         ExpandButton(expanded, progress, toggle)
                     }
                 }
@@ -1604,7 +1611,7 @@ internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
 private fun Transport(m: PlayerModel) {
     val p = LocalPalette.current
     Column(
-        Modifier
+        Modifier.guideTarget(m, Hint.CONTROLS)
             .fillMaxWidth()
             .glassPanel(p, 26.dp)
             .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -1852,7 +1859,7 @@ private fun Shelf(m: PlayerModel) {
 
             val rot by animateFloatAsState(if (m.adding) 45f else 0f, tween(180), label = "addRot")
             Box(
-                Modifier
+                Modifier.guideTarget(m, Hint.ADD)
                     .size(30.dp)
                     .then(if (m.adding) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
                     .clickable {

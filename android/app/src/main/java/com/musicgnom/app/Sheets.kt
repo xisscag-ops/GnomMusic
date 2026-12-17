@@ -1370,6 +1370,12 @@ private fun SettingsSheet(m: PlayerModel) {
     val cloud = m.cloud
     var exporting by remember { mutableStateOf(false) }
 
+    LibraryActionRow("Инструкция", "Показать подсказки на экране плеера", Icons.Default.Info) {
+        m.adding = false
+        m.sheet = ""
+        m.guide.start(m.feed.isNotEmpty())
+    }
+
     SectionHeader("Оформление", first = true)
 
     // Appearance segmented tabs: Жидкое стекло / Обычный

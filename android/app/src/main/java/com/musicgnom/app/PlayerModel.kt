@@ -44,6 +44,7 @@ internal class PlayerModel(val host: MainActivity) {
     var position by mutableLongStateOf(0)
     var duration by mutableLongStateOf(0)
     var ready by mutableStateOf(false)
+    val guide = PlayerGuide()
     var sheet by mutableStateOf("")
     var mixId by mutableStateOf("")
     var adding by mutableStateOf(false)
@@ -200,7 +201,7 @@ internal class PlayerModel(val host: MainActivity) {
                                 missing++
                                 !CoverArtPlugin.isKnownMiss(filesDir, s.id, online)
                             }
-                            file.name.endsWith(".v2.jpg") -> audit.add(s.id)
+                            file.name.endsWith(".v2.jpg") || file.name.endsWith(".v3.jpg") -> audit.add(s.id)
                             else -> false
                         }
                     }
