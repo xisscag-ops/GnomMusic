@@ -226,10 +226,10 @@ private fun PlayerStage(m: PlayerModel) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
                     .then(if (hasSongs) Modifier.cardPinch(grid) { grid = it } else Modifier)) {
-                    when {
-                        !hasSongs -> EmptyFeedCard(m)
-                        grid -> TrackGrid(m) { grid = false }
-                        else -> Deck(m, expanded, progress, toggle, fullCard)
+                    if (!hasSongs) EmptyFeedCard(m)
+                    else CardTransition(grid) { compact, bounds ->
+                        if (compact) TrackGrid(m, bounds) { grid = false }
+                        else Deck(m, expanded, progress, toggle, fullCard, bounds, grid)
                     }
                 }
                 Transport(m, Modifier.onSizeChanged { controlsHeight.intValue = it.height })
@@ -562,14 +562,17 @@ private fun VolumeRail15(
 }
 
 @Composable
-private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>) {
+private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>,
+    cardBounds: @Composable (String) -> Modifier, leaving: Boolean,
+) {
     val feed = m.feed
     val count = feed.size
     val base = if (count == 1) 0 else (500000 / count) * count
     val pager = rememberPagerState(initialPage = base + m.index) { if (count == 1) 1 else max(1000000, count * 3) }
     var moving by remember { mutableStateOf(false) }
 
-    LaunchedEffect(feed, m.index) {
+    LaunchedEffect(feed, m.index, leaving) {
+        if (leaving) return@LaunchedEffect
         if (pager.currentPage % count != m.index || (count == 1 && pager.currentPage != 0)) {
             moving = true
             try {
@@ -585,7 +588,8 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             }
         }
     }
-    LaunchedEffect(pager, feed) {
+    LaunchedEffect(pager, feed, leaving) {
+        if (leaving) return@LaunchedEffect
         // An interrupted animation can leave the same settledPage with a fractional offset.
         // Observe the idle boundary too, without collecting every frame of a drag.
         snapshotFlow {
@@ -667,12 +671,13 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
                 beyondViewportPageCount = if (count > 1) 1 else 0,
                 pageSpacing = 9.dp,
                 contentPadding = pagerPadding,
-                userScrollEnabled = count > 1,
+                userScrollEnabled = count > 1 && !leaving,
                 key = { it },
             ) { page ->
                 val song = feed[page % count]
                 val isActive = page == pager.settledPage
-                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, fullCard)
+                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, fullCard,
+                    if (isActive) cardBounds(song.id) else Modifier)
             }
         },
     ) { measurables, constraints ->
@@ -716,6 +721,7 @@ private fun TrackCard(
     expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
     isScrolling: () -> Boolean,
     fullCard: State<IntSize>,
+    sharedCard: Modifier,
 ) {
     val p = LocalPalette.current
     val art by cover(m, s)
@@ -745,6 +751,7 @@ private fun TrackCard(
     Box(
         Modifier
             .fillMaxSize()
+            .then(sharedCard)
             .glassFeedCard(p, 26.dp)
             .padding(6.dp)
     ) {

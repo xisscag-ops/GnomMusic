@@ -13,6 +13,17 @@ class TrackGridTest {
         }
     }
 
+    @Test fun transitionOpensOnThePlayingRowInGridOrder() {
+        val songs = (0..8).map { Song("$it", "k$it", "track", "", "", 10.0) }
+        val rows = gridOrder(songs, Mix(DOWNLOADS, "downloads", songs.reversed().map { it.key }))
+        assertEquals(0, gridStartRow(rows, "8"))
+        assertEquals(4, gridStartRow(rows, "3"))
+        assertEquals(4, gridStartRow(rows, "4"))
+        assertEquals(8, gridStartRow(rows, "0"))
+        assertEquals(0, gridStartRow(rows, "missing"))
+        assertEquals(0, gridStartRow(emptyList(), null))
+    }
+
     @Test fun gridIsChronologicalEvenWithShuffledQueue() {
         val songs = listOf(1L, 3L, 2L).map { Song("$it", "k$it", "track", "", "", 10.0, it) }
         val download = Mix(DOWNLOADS, "downloads", listOf("k1", "k2", "k3", "missing"))

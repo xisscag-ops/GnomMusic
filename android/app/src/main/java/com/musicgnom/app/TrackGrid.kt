@@ -1,5 +1,8 @@
 package com.musicgnom.app
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -73,15 +77,58 @@ internal fun gridOrder(feed: List<Song>, downloads: Mix?): List<Song> {
     return feed.sortedBy { rank[it.key] ?: Int.MAX_VALUE }
 }
 
+internal fun gridStartRow(rows: List<Song>, current: String?): Int {
+    val index = rows.indexOfFirst { it.id == current }.coerceAtLeast(0)
+    return index - index % 2
+}
+
+// The lazy grid and the pager can use different orders. Keep the song ID as
+// the only shared key and let Compose animate between the two measured bounds.
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun TrackGrid(m: PlayerModel, close: () -> Unit) {
+internal fun CardTransition(
+    grid: Boolean,
+    content: @Composable (Boolean, @Composable (String) -> Modifier) -> Unit,
+) {
+    SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
+        val shared = this
+        AnimatedContent(
+            targetState = grid,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                (fadeIn(tween(190, delayMillis = 70)) togetherWith fadeOut(tween(180)))
+                    .using(null)
+            },
+            label = "cardGrid",
+        ) { compact ->
+            val visibility = this
+            content(compact) { id ->
+                with(shared) {
+                    Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = id),
+                        animatedVisibilityScope = visibility,
+                        enter = fadeIn(tween(210, delayMillis = 85)),
+                        exit = fadeOut(tween(215, delayMillis = 65)),
+                        boundsTransform = { _, _ -> tween(360, easing = FastOutSlowInEasing) },
+                        resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TrackGrid(m: PlayerModel, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
     val p = LocalPalette.current
     val activeMix = m.selected
     val feed = m.feed
     val rows = remember(feed, activeMix) { gridOrder(feed, activeMix) }
     val current = m.song?.id
-    val start = if (activeMix?.id == DOWNLOADS) 0 else rows.indexOfFirst { it.id == current }.coerceAtLeast(0)
-    val state = rememberLazyGridState(initialFirstVisibleItemIndex = start - start % 2)
+    // Only position the grid on entry. Selecting another song must not move
+    // the tapped cell before its exit transition has captured its coordinates.
+    val start = remember { gridStartRow(rows, current) }
+    val state = rememberLazyGridState(initialFirstVisibleItemIndex = start)
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress }.collect {
             m.userScrolling = it
@@ -103,7 +150,7 @@ internal fun TrackGrid(m: PlayerModel, close: () -> Unit) {
                 val selected = song.id == current
                 val art by gridCover(m, song)
                 val shape = RoundedCornerShape(16.dp)
-                Box(Modifier.fillMaxWidth().aspectRatio(.94f).clip(shape).background(p.well)
+                Box(Modifier.fillMaxWidth().aspectRatio(.94f).then(cardBounds(song.id)).clip(shape).background(p.well)
                     .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.borderSoft, shape)
                     .semantics { this.selected = selected }
                     .clickable {
