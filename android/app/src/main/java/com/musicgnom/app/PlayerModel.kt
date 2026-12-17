@@ -765,12 +765,18 @@ internal class PlayerModel(val host: MainActivity) {
             update = call(json("force" to force), host.updates::check)
             val version = update.text("version")
             updateVisible = version.isNotBlank() && (force || prefs.getLong("later$version", 0) <= System.currentTimeMillis())
-            updateText = if (version.isEmpty()) "Установлена последняя версия" else "Доступна версия $version"
+            val warning = update.text("warning")
+            updateText = when {
+                warning.isNotEmpty() && version.isEmpty() -> "$warning. В кэше нет обновлений"
+                warning.isNotEmpty() -> "Версия $version по данным кэша. $warning"
+                version.isEmpty() -> "Установлена последняя версия"
+                else -> "Доступна версия $version"
+            }
             if (force) toast(updateText)
-        } catch (_: Exception) {
+        } catch (error: IllegalStateException) {
             if (force) {
-                updateText = "Проверка недоступна"
-                toast("Проверка обновлений недоступна")
+                updateText = error.message ?: "Не удалось проверить обновления"
+                toast(updateText)
             }
         } finally { checkingUpdate = false }
     }

@@ -1,7 +1,9 @@
 package com.musicgnom.app
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,36 +41,47 @@ internal fun gridPinch(dx: Float, dy: Float, x: Float, y: Float, threshold: Floa
     return if (grid) change >= required else change <= -required
 }
 
+// Full travel corresponds to halving the original span or doubling it on return.
+internal fun pinchFraction(start: Float, span: Float, threshold: Float, grid: Boolean): Float {
+    if (start < threshold) return 0f
+    val distance = if (grid) span - start else start - span
+    val travel = maxOf(2f * threshold, if (grid) start else start * .5f)
+    return (distance / travel).coerceIn(0f, 1f)
+}
+
 // Capture only multi-touch, before the pager, vinyl and speed rail handle movement.
-internal fun Modifier.cardPinch(grid: Boolean, changeMode: (Boolean) -> Unit) =
-    pointerInput(grid) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var initialX = 0f
-            var initialY = 0f
-            var tracking = false
-            var done = false
-            val threshold = 26.dp.toPx()
-            do {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val fingers = event.changes
-                if (fingers.size >= 2 || tracking) {
-                    fingers.forEach { it.consume() }
-                    if (fingers.size != 2 || fingers.any { !it.pressed }) done = true
-                    if (!done) {
-                        val span = fingers[0].position - fingers[1].position
-                        if (!tracking) {
-                            initialX = span.x
-                            initialY = span.y
-                        } else if (gridPinch(initialX, initialY, span.x, span.y, threshold, grid)) {
+private fun Modifier.cardPinch(grid: Boolean, drag: MutableFloatState, changeMode: (Boolean) -> Unit) =
+    pointerInput(grid, drag) {
+        try {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var initial = androidx.compose.ui.geometry.Offset.Zero
+                var tracking = false
+                var done = false
+                var commit = false
+                val threshold = 26.dp.toPx()
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val fingers = event.changes
+                    if (fingers.size >= 2 || tracking) {
+                        fingers.forEach { it.consume() }
+                        if (!done && (fingers.size != 2 || fingers.any { !it.pressed })) {
                             done = true
-                            changeMode(!grid)
+                            if (commit && fingers.size <= 2) changeMode(!grid)
+                            drag.floatValue = -1f
                         }
+                        if (!done) {
+                            val span = fingers[0].position - fingers[1].position
+                            if (!tracking) initial = span
+                            val fraction = pinchFraction(initial.getDistance(), span.getDistance(), threshold, grid)
+                            if (fraction > 0f || drag.floatValue >= 0f) drag.floatValue = fraction
+                            commit = gridPinch(initial.x, initial.y, span.x, span.y, threshold, grid)
+                        }
+                        tracking = true
                     }
-                    tracking = true
-                }
-            } while (event.changes.any { it.pressed })
-        }
+                } while (event.changes.any { it.pressed })
+            }
+        } finally { drag.floatValue = -1f }
     }
 
 internal fun gridOrder(feed: List<Song>, downloads: Mix?): List<Song> {
@@ -88,18 +101,36 @@ internal fun gridStartRow(rows: List<Song>, current: String?): Int {
 @Composable
 internal fun CardTransition(
     grid: Boolean,
+    changeMode: (Boolean) -> Unit,
     content: @Composable (Boolean, @Composable (String) -> Modifier) -> Unit,
 ) {
-    SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
+    val drag = remember { mutableFloatStateOf(-1f) }
+    val touching by remember { derivedStateOf { drag.floatValue >= 0f } }
+    val state = remember { SeekableTransitionState(grid) }
+    val transition = rememberTransition(state, label = "cardGrid")
+    // Read the committed mode and finger release in the same composition.
+    // Motion samples only seek the transition, without restarting this effect.
+    LaunchedEffect(state, grid, touching) {
+        if (touching) {
+            if (state.currentState != grid) state.snapTo(grid)
+            snapshotFlow { drag.floatValue }.collect { fraction ->
+                if (fraction >= 0f) state.seekTo(fraction, !grid)
+            }
+        } else {
+            state.animateTo(grid)
+        }
+    }
+    SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds().cardPinch(grid, drag, changeMode)) {
         val shared = this
-        AnimatedContent(
-            targetState = grid,
+        transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                (fadeIn(tween(190, delayMillis = 70)) togetherWith fadeOut(tween(180)))
+                ((fadeIn(tween(240, delayMillis = 60)) + scaleIn(tween(360, easing = LinearEasing),
+                    initialScale = if (targetState) 1.15f else .65f)) togetherWith
+                    (fadeOut(tween(260)) + scaleOut(tween(360, easing = LinearEasing),
+                        targetScale = if (targetState) .65f else 1.15f)))
                     .using(null)
             },
-            label = "cardGrid",
         ) { compact ->
             val visibility = this
             content(compact) { id ->
@@ -109,7 +140,7 @@ internal fun CardTransition(
                         animatedVisibilityScope = visibility,
                         enter = fadeIn(tween(210, delayMillis = 85)),
                         exit = fadeOut(tween(215, delayMillis = 65)),
-                        boundsTransform = { _, _ -> tween(360, easing = FastOutSlowInEasing) },
+                        boundsTransform = { _, _ -> tween(360, easing = LinearEasing) },
                         resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
                     )
                 }

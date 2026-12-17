@@ -18,6 +18,25 @@ final class AppRelease {
         this.size = size;
     }
 
+    static boolean refresh(String cached, long age, boolean force) {
+        // Debounce repeated taps, but keep the longer interval for automatic checks.
+        return cached == null || age < 0 || age >= (force ? 10000L : 900000L);
+    }
+
+    static boolean validFeed(String data, boolean preview) {
+        try {
+            JSONArray releases = preview ? new JSONArray(data) : new JSONArray().put(new JSONObject(data));
+            for (int i = 0; i < releases.length(); i++) {
+                JSONObject release = releases.optJSONObject(i);
+                if (release != null && !release.optString("tag_name").isEmpty()
+                    && release.optJSONArray("assets") != null) return true;
+            }
+        } catch (Exception ignored) {
+            // Do not replace a usable cached feed with a proxy error page.
+        }
+        return false;
+    }
+
     static boolean newer(String candidate, String installed) {
         if (!candidate.matches("[0-9]{1,6}(\\.[0-9]{1,6}){2}")) return false;
         String[] parts = candidate.split("\\."), current = installed.split("\\.");

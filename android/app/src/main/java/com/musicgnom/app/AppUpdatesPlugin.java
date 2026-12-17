@@ -63,29 +63,58 @@ public class AppUpdatesPlugin extends NativeFeature {
                     && "b30f38bb00dc2d7cb3f7adecdf5ff6f30d6cc9d94cf5236ebfec20bd5848e112".equals(
                         ByteString.of(local.signatures[0].toByteArray()).sha256().hex());
                 android.content.SharedPreferences prefs = getContext().getSharedPreferences("app_updates", 0);
+                boolean preview = current != null && current.startsWith("2.");
+                String endpoint = preview ? AppRelease.API_ALL : AppRelease.API;
                 String cached = prefs.getString("latest", null);
+                if (cached != null && !AppRelease.validFeed(cached, preview)) cached = null;
                 long age = System.currentTimeMillis() - prefs.getLong("time", 0);
-                boolean refresh = call.getBoolean("force", false) || cached == null || age < 0 || age >= 900000;
                 String data = cached;
-                String endpoint = current != null && current.startsWith("2.") ? AppRelease.API_ALL : AppRelease.API;
-                if (refresh) {
-                    try (Response response = request(endpoint).execute()) {
-                        if (!response.isSuccessful()) throw new IOException();
-                        data = response.body().string();
-                    } catch (IOException e) {
-                        if (cached == null || call.getBoolean("force", false)) throw e;
+                String warning = "";
+                if (AppRelease.refresh(cached, age, call.getBoolean("force", false))) {
+                    String tag = cached == null ? null : prefs.getString("etag", null);
+                    Request.Builder builder = new Request.Builder().url(endpoint)
+                        .header("User-Agent", "GnomMusic Android");
+                    if (tag != null) builder.header("If-None-Match", tag);
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        if (attempt > 0) Thread.sleep(650);
+                        try (Response response = http.newCall(builder.build()).execute()) {
+                            int code = response.code();
+                            if (code == 403 || code == 429) {
+                                warning = "GitHub ограничил запросы. Повторите позже";
+                                break;
+                            }
+                            if (code == 304 && cached != null) {
+                                data = cached;
+                            } else if (response.isSuccessful() && response.body() != null) {
+                                data = response.body().string();
+                                if (!AppRelease.validFeed(data, preview)) throw new IOException();
+                                tag = response.header("ETag");
+                            } else {
+                                warning = "GitHub ответил с ошибкой " + code;
+                                if (code >= 500 || code == 408) continue;
+                                break;
+                            }
+                            prefs.edit().putString("latest", data).putString("etag", tag)
+                                .putLong("time", System.currentTimeMillis()).apply();
+                            warning = "";
+                            break;
+                        } catch (IOException e) {
+                            warning = "Нет ответа от GitHub. Проверьте подключение";
+                        }
+                    }
+                    if (!warning.isEmpty()) {
+                        if (cached == null) {
+                            call.reject(warning);
+                            return;
+                        }
                         data = cached;
-                        refresh = false;
                     }
                 }
-                if (data.trim().startsWith("[")) {
-                    release = AppRelease.parseList(new org.json.JSONArray(data), current, compat);
-                } else {
-                    release = AppRelease.parse(new JSONObject(data), current);
-                }
-                if (refresh) prefs.edit().putString("latest", data).putLong("time", System.currentTimeMillis()).apply();
+                release = preview ? AppRelease.parseList(new org.json.JSONArray(data), current, compat)
+                    : AppRelease.parse(new JSONObject(data), current, false, compat);
                 ResultData result = new ResultData();
                 result.put("installed", current);
+                result.put("warning", warning);
                 if (release != null) {
                     result.put("version", release.version);
                     result.put("size", release.size);

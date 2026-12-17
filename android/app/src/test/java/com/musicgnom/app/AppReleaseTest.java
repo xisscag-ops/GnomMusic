@@ -6,6 +6,19 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class AppReleaseTest {
+    @Test public void checksRespectFreshCacheAndRejectInvalidResponses() {
+        String list = "[{'tag_name':'v2.0.38','assets':[]}]";
+        assertTrue(AppRelease.validFeed(list, true));
+        assertFalse(AppRelease.validFeed(list, false));
+        assertFalse(AppRelease.validFeed("<html>error</html>", true));
+        assertFalse(AppRelease.validFeed("[]", true));
+        assertFalse(AppRelease.refresh(list, 5000, true));
+        assertTrue(AppRelease.refresh(list, 10000, true));
+        assertFalse(AppRelease.refresh(list, 10000, false));
+        assertTrue(AppRelease.refresh(null, 0, false));
+        assertTrue(AppRelease.refresh(list, -1, false));
+    }
+
     @Test public void stableVersionsOnly() {
         assertTrue(AppRelease.newer("1.10.0", "1.9.9"));
         assertFalse(AppRelease.newer("1.5.0", "1.5.0"));

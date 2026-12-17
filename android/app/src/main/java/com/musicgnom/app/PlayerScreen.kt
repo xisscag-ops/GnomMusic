@@ -224,10 +224,9 @@ private fun PlayerStage(m: PlayerModel) {
             Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
             Box(behind) { Sidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
-                    .then(if (hasSongs) Modifier.cardPinch(grid) { grid = it } else Modifier)) {
+                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)) {
                     if (!hasSongs) EmptyFeedCard(m)
-                    else CardTransition(grid) { compact, bounds ->
+                    else CardTransition(grid, { grid = it }) { compact, bounds ->
                         if (compact) TrackGrid(m, bounds) { grid = false }
                         else Deck(m, expanded, progress, toggle, fullCard, bounds, grid)
                     }

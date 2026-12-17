@@ -4,6 +4,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrackGridTest {
+    @Test fun followsSpanInBothDirectionsAndClamps() {
+        for (i in 0..10) {
+            val part = i / 10f
+            assertEquals(part, pinchFraction(200f, 200f - 100f * part, 26f, false), .001f)
+            assertEquals(part, pinchFraction(100f, 100f + 100f * part, 26f, true), .001f)
+        }
+        assertEquals(0f, pinchFraction(100f, 90f, 26f, true), 0f)
+        assertEquals(1f, pinchFraction(100f, 300f, 26f, true), 0f)
+        assertEquals(0f, pinchFraction(0f, 300f, 26f, true), 0f)
+    }
+
     @Test fun diagonalPinchAndSpread() {
         for (dir in listOf(1f, -1f)) {
             assertTrue(gridPinch(130f, 130f * dir, 75f, 75f * dir, 26f, false))
