@@ -63,6 +63,22 @@ class HistoryTest {
         assertEquals(16, thumbnailSample(3024, 4032))
     }
 
+    @Test fun newsShownOnlyOnUpgrade() {
+        assertFalse(shouldShowNews(firstLaunch = true, seen = 0, installed = 46))
+        assertTrue(shouldShowNews(firstLaunch = false, seen = 0, installed = 46))
+        assertFalse(shouldShowNews(false, 46, 46))
+        assertTrue(shouldShowNews(false, 46, 47))
+        assertTrue(shouldShowNews(false, 46, 50))
+        assertFalse(shouldShowNews(false, 50, 46))
+    }
+
+    @Test fun termsChangeRequiresNewAcceptance() {
+        val accepted = UserTerms.fingerprint("Редакция 1\nТекст")
+        assertEquals(accepted, UserTerms.fingerprint("Редакция 1\r\nТекст\r\n"))
+        assertNotEquals(accepted, UserTerms.fingerprint("Редакция 1\nИзменённый текст"))
+        assertNotEquals(accepted, UserTerms.fingerprint("Редакция 2\nТекст"))
+    }
+
     @Test fun siteNamesDetectedAndStripped() {
         for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net", "audmix.net", "AUD MIX NET", "AudM1x\nNet", "Аudmiх NЕТ")) {
             assertTrue(text, CoverPlaceholder.hasSite(text))

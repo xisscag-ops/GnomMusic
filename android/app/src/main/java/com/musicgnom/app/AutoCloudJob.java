@@ -67,6 +67,7 @@ public final class AutoCloudJob extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters params) {
+        if (!UserTerms.accepted(this)) return false;
         final Set<String> batch;
         final NextcloudClient client;
         synchronized (AutoCloudJob.class) {

@@ -189,7 +189,7 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_vinyl_icon, View.VISIBLE);
 
         boolean playing = MediaPlaybackService.isPlayingNow;
-        boolean empty = title.isEmpty() && !playing;
+        boolean empty = !UserTerms.accepted(ctx) || (title.isEmpty() && !playing);
         long duration = MediaPlaybackService.activeDurationMs;
         long position = MediaPlaybackService.activePositionMs;
         int level = duration > 0 ? (int) Math.min(10000L, 10000L * position / duration) : 0;

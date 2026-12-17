@@ -1929,6 +1929,10 @@ public class MediaPlaybackService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!UserTerms.accepted(this)) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         boolean isSyncOnly = intent != null && ACTION_SYNC_QUEUE.equals(intent.getAction());
         boolean fgLaunch = intent != null && (intent.getBooleanExtra("isForegroundLaunch", false)
             || (ACTION_PLAY_NATIVE.equals(intent.getAction()) && (!foregroundStarted || !isPlayingNow)));

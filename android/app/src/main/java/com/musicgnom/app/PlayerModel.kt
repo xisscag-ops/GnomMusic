@@ -55,6 +55,12 @@ internal class PlayerModel(val host: MainActivity) {
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)
     var updateVisible by mutableStateOf(false)
+    var newsVisible by mutableStateOf(false)
+    fun markNewsShown() {
+        if (prefs.getInt(NEWS_VERSION, 0) < BuildConfig.VERSION_CODE) {
+            prefs.edit().putInt(NEWS_VERSION, BuildConfig.VERSION_CODE).apply()
+        }
+    }
     var bakeRunning by mutableStateOf(false)
     var bakeDone by mutableIntStateOf(0)
     var bakeMissing by mutableIntStateOf(0)
@@ -131,7 +137,9 @@ internal class PlayerModel(val host: MainActivity) {
                 }
             }
         }
+        newsVisible = shouldShowNews(firstLaunch, prefs.getInt(NEWS_VERSION, 0), BuildConfig.VERSION_CODE)
         if (firstLaunch) {
+            markNewsShown()
             guide.start(feed.isNotEmpty(), firstLaunch = true)
             prefs.edit().putBoolean("guide_started", true).apply()
         }

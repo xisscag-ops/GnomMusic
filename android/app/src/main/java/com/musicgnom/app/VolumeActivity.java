@@ -42,7 +42,7 @@ public class VolumeActivity extends androidx.activity.ComponentActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (!MediaPlaybackService.volumeKeyControlsEnabled) {
+        if (!MediaPlaybackService.volumeKeyControlsEnabled || !UserTerms.accepted(this)) {
             return super.dispatchKeyEvent(event);
         }
 

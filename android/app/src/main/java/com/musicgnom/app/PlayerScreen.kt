@@ -162,13 +162,14 @@ internal fun GnomPlayer(m: PlayerModel) {
                     }
                 }
                 AnimatedVisibility(
-                    visible = m.updateVisible && m.sheet.isEmpty() && m.guide.current == null,
+                    visible = m.updateVisible && !m.newsVisible && m.sheet.isEmpty() && m.guide.current == null,
                     modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(10.dp),
                     enter = slideInVertically(tween(370)) { -it },
                     exit = slideOutVertically(tween(250)) { -it },
                 ) { UpdateRow(m) }
 
                 if (m.sheet.isNotEmpty()) Sheets(m)
+                else if (m.newsVisible && m.guide.current == null) NewsBanner(m)
                 else if (m.guide.current != null) GuideOverlay(m.guide)
             }
         }

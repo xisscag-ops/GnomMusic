@@ -46,6 +46,7 @@ internal class MainActivity : VolumeActivity() {
         permission.launch(scanner.permission())
     }
     fun event(source: NativeFeature, event: String, data: ResultData) {
+        if (!::model.isInitialized) return
         lifecycleScope.launch {
             if (event == "newMp3Found") model.importTracks(data, true)
             else if (source == updates) model.updateText = "Скачивание · " + data.optInt("percent") + "%"
@@ -59,19 +60,33 @@ internal class MainActivity : VolumeActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         features.forEach { it.host = this }
+        if (UserTerms.accepted(this)) startPlayer()
+        else setContent {
+            TermsGate(onAccept = {
+                if (UserTerms.accept(this)) {
+                    startPlayer()
+                    MusicWidgetProvider.updateAllWidgets(this)
+                } else android.widget.Toast.makeText(this, "Не удалось сохранить выбор. Проверьте свободное место.", android.widget.Toast.LENGTH_LONG).show()
+            }, onDecline = { finish() })
+        }
+    }
+
+    private fun startPlayer() {
+        if (::model.isInitialized) return
         model = PlayerModel(this)
         setContent { GnomPlayer(model) }
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) attachPlayer()
         model.load()
         lifecycleScope.launch {
             // Let the first-run guide finish before Android covers it with a permission dialog.
-            androidx.compose.runtime.snapshotFlow { model.ready && model.guide.current == null }.first { it }
+            androidx.compose.runtime.snapshotFlow { model.ready && model.guide.current == null && !model.newsVisible }.first { it }
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0)
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
         }
     }
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val handled = super.dispatchKeyEvent(event)
-        if (event.action == android.view.KeyEvent.ACTION_UP &&
+        if (::model.isInitialized && event.action == android.view.KeyEvent.ACTION_UP &&
             (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
              event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
             window.decorView.post { model.volume = model.audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) }
@@ -87,6 +102,9 @@ internal class MainActivity : VolumeActivity() {
     }
     override fun onStart() {
         super.onStart()
+        if (::model.isInitialized) attachPlayer()
+    }
+    private fun attachPlayer() {
         if (model.ready) model.receive("listens")
         PlaybackEvents.listener = playbackListener
         MediaPlaybackService.resumeProgress()
@@ -95,6 +113,7 @@ internal class MainActivity : VolumeActivity() {
     }
     override fun onResume() {
         super.onResume()
+        if (!::model.isInitialized) return
         if (PlaybackEvents.listener !== playbackListener) {
             PlaybackEvents.listener = playbackListener
             MediaPlaybackService.resumeProgress()

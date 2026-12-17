@@ -293,6 +293,7 @@ internal fun Sheets(m: PlayerModel) {
                         "add" -> "Новый плейлист"
                         "search" -> "Поиск треков"
                         "net" -> "Поиск музыки в сети"
+                        "terms" -> "Соглашение"
                         "track" -> "Действия с треком"
                         else -> "GnomMusic"
                     }
@@ -344,6 +345,7 @@ internal fun Sheets(m: PlayerModel) {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             when (page) {
+                                "terms" -> CompositionLocalProvider(LocalContentColor provides p.textLight) { FullTerms() }
                                 "settings" -> SettingsSheet(m)
                                 "stats" -> ListeningStatsSheet(m)
                                 "eq" -> EqualizerSheet(m)
@@ -1801,6 +1803,13 @@ private fun SettingsSheet(m: PlayerModel) {
             minHeight = 38.dp,
         )
     }
+
+    GnomGhostButton("Что нового", {
+        m.sheet = ""
+        m.newsVisible = true
+    }, modifier = Modifier.fillMaxWidth())
+
+    GnomGhostButton("Пользовательское соглашение", { m.sheet = "terms" }, modifier = Modifier.fillMaxWidth())
 
     fun exportAudio(target: String, tracksOnly: Boolean) {
         if (tracksOnly && m.lib.songs.isEmpty()) {
