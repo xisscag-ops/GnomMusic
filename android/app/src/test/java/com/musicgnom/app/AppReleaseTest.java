@@ -16,7 +16,7 @@ public class AppReleaseTest {
     @Test public void onlyOfficialVerifiedApk() throws Exception {
         JSONObject data = new JSONObject("{'tag_name':'v1.5.1','assets':[{'name':'GnomMusic-1.5.1.apk',"
             + "'size':123,'digest':'sha256:" + "a".repeat(64) + "',"
-            + "'browser_download_url':'https://github.com/GnomJioff/GnomMusic/releases/download/v1.5.1/GnomMusic-1.5.1.apk'}]}");
+            + "'browser_download_url':'https://github.com/xisscag-ops/GnomMusic/releases/download/v1.5.1/GnomMusic-1.5.1.apk'}]}");
         assertEquals("1.5.1", AppRelease.parse(data, "1.5.0").version);
         assertNull(AppRelease.parse(data, "1.5.1"));
         assertNull(AppRelease.parse(data.put("prerelease", true), "1.5.0"));

@@ -5,8 +5,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class AppRelease {
-    static final String API = "https://api.github.com/repos/GnomJioff/GnomMusic/releases/latest";
-    static final String API_ALL = "https://api.github.com/repos/GnomJioff/GnomMusic/releases?per_page=10";
+    private static final String REPO = "xisscag-ops/GnomMusic";
+    static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    static final String API_ALL = "https://api.github.com/repos/" + REPO + "/releases?per_page=10";
     final String version, url, digest;
     final long size;
 
@@ -36,7 +37,7 @@ final class AppRelease {
         String version = release.getString("tag_name").replaceFirst("^v", "");
         if (!newer(version, installed)) return null;
         String file = "GnomMusic-" + version + (compat ? "-compat.apk" : ".apk");
-        String url = "https://github.com/GnomJioff/GnomMusic/releases/download/v" + version + "/" + file;
+        String url = "https://github.com/" + REPO + "/releases/download/v" + version + "/" + file;
         JSONArray assets = release.getJSONArray("assets");
         for (int i = 0; i < assets.length(); i++) {
             JSONObject asset = assets.getJSONObject(i);

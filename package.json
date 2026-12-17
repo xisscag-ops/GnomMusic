@@ -9,16 +9,16 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/GnomJioff/GnomMusic.git"
+    "url": "git+https://github.com/xisscag-ops/GnomMusic.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/GnomJioff/GnomMusic/issues"
+    "url": "https://github.com/xisscag-ops/GnomMusic/issues"
   },
-  "homepage": "https://github.com/GnomJioff/GnomMusic#readme",
+  "homepage": "https://github.com/xisscag-ops/GnomMusic#readme",
   "dependencies": {
     "@capacitor/android": "^9.2.0",
     "@capacitor/cli": "^9.2.0",

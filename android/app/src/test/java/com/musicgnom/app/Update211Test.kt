@@ -49,7 +49,7 @@ class Update211Test {
         val list = JSONArray().put(json("tag_name" to "v$version", "assets" to assets, "prerelease" to true))
         for (name in listOf(regular, other)) {
             assets.put(json("name" to name, "digest" to "sha256:"+"a".repeat(64), "size" to 123,
-                "browser_download_url" to "https://github.com/GnomJioff/GnomMusic/releases/download/v$version/$name"))
+                "browser_download_url" to "https://github.com/xisscag-ops/GnomMusic/releases/download/v$version/$name"))
         }
         assertTrue(AppRelease.parseList(list, "2.0.11", true).url.endsWith(other))
         assertTrue(AppRelease.parseList(list, "2.0.11", false).url.endsWith(regular))
