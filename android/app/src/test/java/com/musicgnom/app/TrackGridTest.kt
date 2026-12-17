@@ -1,11 +1,34 @@
 package com.musicgnom.app
 
+import androidx.compose.animation.core.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.*
 import org.junit.Test
 
 class TrackGridTest {
+    @Test fun gridBrightnessMatchesActualCardSizeInBothDirections() {
+        val normal = Rect(0f, 60f, 300f, 380f)
+        for (x in listOf(0f, 160f)) for (opening in listOf(true, false)) {
+            val cell = Rect(x, 24f, x + 140f, 184f)
+            val from = if (opening) cell else normal
+            val to = if (opening) normal else cell
+            val bounds = TargetBasedAnimation(cardMotion(from, to), Rect.VectorConverter, from, to)
+            val alpha = TargetBasedAnimation(surfaceFade(!opening, !opening), Float.VectorConverter,
+                if (opening) 1f else 0f, if (opening) 0f else 1f)
+            for (step in 0..20) {
+                val part = step / 20f
+                val time = (zoomTime(opening, part) * (TRAVEL_MS + SCALE_MS) + .5f).toLong() * 1_000_000L
+                val rect = bounds.getValueFromNanos(time)
+                assertEquals(normal.center.x, rect.center.x, .01f)
+                assertEquals(normal.center.y, rect.center.y, .01f)
+                val opacity = alpha.getValueFromNanos(time)
+                assertEquals(if (opening) 1f - part else part, opacity, .001f)
+                assertEquals((normal.width - rect.width) / (normal.width - cell.width), opacity, .001f)
+            }
+        }
+    }
+
     @Test fun heldCardKeepsCenterAndInterpolatesSize() {
         val large = Rect(0f, 60f, 300f, 380f)
         val cell = Rect(160f, 24f, 300f, 184f)

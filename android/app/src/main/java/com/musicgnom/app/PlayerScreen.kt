@@ -218,6 +218,9 @@ private fun PlayerStage(m: PlayerModel) {
     }
     // Keep both panels in their original measured size (zero re-measure) and fade/glide them on GPU layers.
     val stageSize = remember { mutableStateOf(IntSize.Zero) }
+    // Retain the pager inset across grid visits, including the first lookahead
+    // measurement of the returning card. Its destination must not move by a frame.
+    val normalDeckHeight = remember { mutableIntStateOf(0) }
     val controlsHeight = remember { mutableIntStateOf(0) }
     val fullCard = remember {
         derivedStateOf { IntSize(stageSize.value.width, (stageSize.value.height - controlsHeight.intValue).coerceAtLeast(0)) }
@@ -229,7 +232,11 @@ private fun PlayerStage(m: PlayerModel) {
             Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
             Box(behind) { Sidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)) {
+                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
+                    .onSizeChanged { sz ->
+                        if (progress.value <= 0.001f) normalDeckHeight.intValue = sz.height
+                        else if (normalDeckHeight.intValue == 0) normalDeckHeight.intValue = (sz.height * .72f).roundToInt()
+                    }) {
                     if (!hasSongs) EmptyFeedCard(m)
                     else CardTransition(grid, expanded, fullDrag, { path, id ->
                         when {
@@ -245,7 +252,7 @@ private fun PlayerStage(m: PlayerModel) {
                         }
                     }) { compact, target, bounds ->
                         if (compact) TrackGrid(m, target, bounds) { grid = false }
-                        else Deck(m, expanded, progress, toggle, fullCard, bounds, grid,
+                        else Deck(m, expanded, progress, toggle, fullCard, normalDeckHeight.intValue, bounds, grid,
                             if (grid) target.preview else null)
                     }
                 }
@@ -580,7 +587,7 @@ private fun VolumeRail15(
 
 @Composable
 private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>,
-    cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?,
+    lockedNormalHeightPx: Int, cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?,
 ) {
     val feed = m.feed
     val count = feed.size
@@ -660,9 +667,6 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
     }
 
     val density = LocalDensity.current
-    // Lock normal Deck height when unexpanded so VerticalPager's contentPadding stays constant during
-    // expand/collapse (zero Deck/Pager recomposition and zero 1-frame onSizeChanged feedback loop).
-    var lockedNormalHeightPx by remember { mutableIntStateOf(0) }
     val isBusy = remember(pager, progress) {
         {
             val t = progress.value
@@ -679,14 +683,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
     Layout(
         modifier = Modifier
             .fillMaxSize()
-            .clip(CardOuterShape)
-            .onSizeChanged { sz ->
-                if (progress.value <= 0.001f) {
-                    if (lockedNormalHeightPx != sz.height) lockedNormalHeightPx = sz.height
-                } else if (lockedNormalHeightPx == 0 && sz.height > 0) {
-                    lockedNormalHeightPx = (sz.height * 0.72f).roundToInt()
-                }
-            },
+            .clip(CardOuterShape),
         content = {
             VerticalPager(
                 state = pager,

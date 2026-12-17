@@ -154,22 +154,40 @@ internal fun gridStartRow(rows: List<Song>, current: String?): Int {
     return index - index % 2
 }
 
-// Reserve the last part of the timeline for settling after pointer release.
-private const val ZOOM_MS = 520
-private const val HOLD_MS = 320
+// The miniature travels to/from the deck anchor at constant size. Only the
+// middle (scaling) part is scrubbed by the fingers, with the same clock for alpha.
+internal const val TRAVEL_MS = 140
+internal const val SCALE_MS = 320
+private const val ZOOM_MS = TRAVEL_MS + SCALE_MS
 
 internal fun centeredCard(start: Rect, end: Rect, center: Offset, fraction: Float): Rect {
     val scaled = lerp(start, end, fraction)
     return scaled.translate(center - scaled.center)
 }
 
-private fun cardMotion(start: Rect, end: Rect, center: Offset) = keyframes<Rect> {
+internal fun cardMotion(start: Rect, end: Rect) = keyframes<Rect> {
     durationMillis = ZOOM_MS
-    start at 0 using FastOutSlowInEasing
-    centeredCard(start, end, center, .18f) at 58 using LinearEasing
-    centeredCard(start, end, center, 1f) at HOLD_MS using FastOutSlowInEasing
+    if (end.width > start.width) {
+        start at 0 using FastOutSlowInEasing
+        centeredCard(start, end, end.center, 0f) at TRAVEL_MS using LinearEasing
+    } else {
+        start at 0 using LinearEasing
+        centeredCard(start, end, start.center, 1f) at SCALE_MS using FastOutSlowInEasing
+    }
     end at ZOOM_MS
 }
+
+internal fun surfaceFade(toGrid: Boolean, entering: Boolean) = keyframes<Float> {
+    durationMillis = ZOOM_MS
+    val from = if (entering) 0f else 1f
+    val to = 1f - from
+    from at 0 using LinearEasing
+    if (toGrid) to at SCALE_MS else from at TRAVEL_MS using LinearEasing
+    to at ZOOM_MS
+}
+
+internal fun zoomTime(grid: Boolean, fraction: Float): Float =
+    ((if (grid) TRAVEL_MS else 0) + fraction * SCALE_MS) / ZOOM_MS
 
 // The lazy grid and the pager can use different orders. Keep the song ID as
 // the only shared key and let Compose animate between the two measured bounds.
@@ -192,8 +210,20 @@ internal fun CardTransition(
     LaunchedEffect(state, grid, touching) {
         if (touching) {
             if (state.currentState != grid) state.snapTo(grid)
+            if (grid) {
+                // Finish lifting independently of finger speed. A paused or
+                // reversed spread must never leave the card halfway across.
+                state.seekTo(0f, false)
+                val start = withFrameNanos { it }
+                do {
+                    val elapsed = withFrameNanos { it - start } / 1_000_000f
+                    val lift = (elapsed / TRAVEL_MS).coerceAtMost(1f)
+                    if (drag.floatValue < 0f) return@LaunchedEffect
+                    state.seekTo(lift * zoomTime(true, drag.floatValue), false)
+                } while (lift < 1f)
+            }
             snapshotFlow { drag.floatValue }.collect { fraction ->
-                if (fraction >= 0f) state.seekTo(fraction * HOLD_MS / ZOOM_MS, !grid)
+                if (fraction >= 0f) state.seekTo(zoomTime(grid, fraction), !grid)
             }
         } else {
             state.animateTo(grid)
@@ -206,10 +236,8 @@ internal fun CardTransition(
         transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                ((fadeIn(tween(240, delayMillis = 60)) + scaleIn(tween(ZOOM_MS, easing = LinearEasing),
-                    initialScale = if (targetState) 1.15f else .65f)) togetherWith
-                    (fadeOut(tween(260)) + scaleOut(tween(ZOOM_MS, easing = LinearEasing),
-                        targetScale = if (targetState) .65f else 1.15f)))
+                (fadeIn(surfaceFade(targetState, true)) togetherWith
+                    fadeOut(surfaceFade(targetState, false)))
                     .using(null)
             },
         ) { compact ->
@@ -221,11 +249,7 @@ internal fun CardTransition(
                         animatedVisibilityScope = visibility,
                         enter = fadeIn(tween(210, delayMillis = 85)),
                         exit = fadeOut(tween(215, delayMillis = 65)),
-                        boundsTransform = { start, end ->
-                            val size = target.root?.takeIf { it.isAttached }?.size
-                            val center = if (size == null) end.center else Offset(size.width / 2f, size.height / 2f)
-                            cardMotion(start, end, center)
-                        },
+                        boundsTransform = { start, end -> cardMotion(start, end) },
                         resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
                     )
                 }
