@@ -25,9 +25,9 @@ internal fun shouldShowNews(firstLaunch: Boolean, seen: Int, installed: Int) =
     !firstLaunch && installed > seen
 
 // Ship the copy with the APK so it always describes the installed build, even offline.
-private const val overview = "Соседние обложки плавно проявляются при уменьшении карточки и исчезают при её увеличении."
+private const val overview = "Разведите пальцы на миниатюре. Она сразу начнёт увеличиваться и плавно двигаться к центру."
 private val releaseHighlights = listOf(
-    "Раскрытие по центру" to "Выбранная миниатюра сначала перемещается в центр карточки, затем увеличивается без бокового сдвига.",
+    "Раскрытие по центру" to "Чем ближе карточка к центру, тем медленнее она смещается. Размер следует за пальцами.",
     "Плавный возврат" to "При сведении пальцев карточка уменьшается на месте и после отпускания возвращается в свою ячейку.",
 )
 

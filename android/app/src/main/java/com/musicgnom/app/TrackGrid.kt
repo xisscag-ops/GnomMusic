@@ -154,8 +154,7 @@ internal fun gridStartRow(rows: List<Song>, current: String?): Int {
     return index - index % 2
 }
 
-// The miniature travels to/from the deck anchor at constant size. Only the
-// middle (scaling) part is scrubbed by the fingers, with the same clock for alpha.
+// Opening uses the full timeline. Only closing reserves a final snap to the grid.
 internal const val TRAVEL_MS = 140
 internal const val SCALE_MS = 320
 private const val ZOOM_MS = TRAVEL_MS + SCALE_MS
@@ -168,8 +167,13 @@ internal fun centeredCard(start: Rect, end: Rect, center: Offset, fraction: Floa
 internal fun cardMotion(start: Rect, end: Rect) = keyframes<Rect> {
     durationMillis = ZOOM_MS
     if (end.width > start.width) {
-        start at 0 using FastOutSlowInEasing
-        centeredCard(start, end, end.center, 0f) at TRAVEL_MS using LinearEasing
+        // Scale linearly with the fingers. Ease the center into the deck anchor
+        // on the same timeline, so reversing the gesture retraces the same path.
+        for (step in 0 until 20) {
+            val t = step / 20f
+            val center = lerp(start.center, end.center, t * (2f - t))
+            centeredCard(start, end, center, t) at (step * ZOOM_MS / 20) using LinearEasing
+        }
     } else {
         start at 0 using LinearEasing
         centeredCard(start, end, start.center, 1f) at SCALE_MS using FastOutSlowInEasing
@@ -182,12 +186,12 @@ internal fun surfaceFade(toGrid: Boolean, entering: Boolean) = keyframes<Float> 
     val from = if (entering) 0f else 1f
     val to = 1f - from
     from at 0 using LinearEasing
-    if (toGrid) to at SCALE_MS else from at TRAVEL_MS using LinearEasing
+    if (toGrid) to at SCALE_MS
     to at ZOOM_MS
 }
 
 internal fun zoomTime(grid: Boolean, fraction: Float): Float =
-    ((if (grid) TRAVEL_MS else 0) + fraction * SCALE_MS) / ZOOM_MS
+    if (grid) fraction else fraction * SCALE_MS / ZOOM_MS
 
 // The lazy grid and the pager can use different orders. Keep the song ID as
 // the only shared key and let Compose animate between the two measured bounds.
@@ -210,18 +214,6 @@ internal fun CardTransition(
     LaunchedEffect(state, grid, touching) {
         if (touching) {
             if (state.currentState != grid) state.snapTo(grid)
-            if (grid) {
-                // Finish lifting independently of finger speed. A paused or
-                // reversed spread must never leave the card halfway across.
-                state.seekTo(0f, false)
-                val start = withFrameNanos { it }
-                do {
-                    val elapsed = withFrameNanos { it - start } / 1_000_000f
-                    val lift = (elapsed / TRAVEL_MS).coerceAtMost(1f)
-                    if (drag.floatValue < 0f) return@LaunchedEffect
-                    state.seekTo(lift * zoomTime(true, drag.floatValue), false)
-                } while (lift < 1f)
-            }
             snapshotFlow { drag.floatValue }.collect { fraction ->
                 if (fraction >= 0f) state.seekTo(zoomTime(grid, fraction), !grid)
             }

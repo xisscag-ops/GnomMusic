@@ -20,13 +20,30 @@ class TrackGridTest {
                 val part = step / 20f
                 val time = (zoomTime(opening, part) * (TRAVEL_MS + SCALE_MS) + .5f).toLong() * 1_000_000L
                 val rect = bounds.getValueFromNanos(time)
-                assertEquals(normal.center.x, rect.center.x, .01f)
-                assertEquals(normal.center.y, rect.center.y, .01f)
+                val remaining = if (opening) (1f - part) * (1f - part) else 0f
+                val center = normal.center + (cell.center - normal.center) * remaining
+                assertEquals(center.x, rect.center.x, .01f)
+                assertEquals(center.y, rect.center.y, .01f)
                 val opacity = alpha.getValueFromNanos(time)
                 assertEquals(if (opening) 1f - part else part, opacity, .001f)
                 assertEquals((normal.width - rect.width) / (normal.width - cell.width), opacity, .001f)
             }
         }
+    }
+
+    @Test fun spreadMovesAndScalesEvenOnTheFirstFrame() {
+        val cell = Rect(160f, 230f, 300f, 390f)
+        val normal = Rect(0f, 60f, 300f, 380f)
+        val animation = TargetBasedAnimation(cardMotion(cell, normal), Rect.VectorConverter, cell, normal)
+        var previous = cell
+        for (ms in 1..(TRAVEL_MS + SCALE_MS)) {
+            val frame = animation.getValueFromNanos(ms * 1_000_000L)
+            assertTrue(frame.width > previous.width && frame.height > previous.height)
+            assertTrue((frame.center - normal.center).getDistance() <
+                (previous.center - normal.center).getDistance())
+            previous = frame
+        }
+        assertEquals(normal, previous)
     }
 
     @Test fun heldCardKeepsCenterAndInterpolatesSize() {
