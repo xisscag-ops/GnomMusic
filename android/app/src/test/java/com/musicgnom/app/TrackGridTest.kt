@@ -1,9 +1,49 @@
 package com.musicgnom.app
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.*
 import org.junit.Test
 
 class TrackGridTest {
+    @Test fun heldCardKeepsCenterAndInterpolatesSize() {
+        val large = Rect(0f, 60f, 300f, 380f)
+        val cell = Rect(160f, 24f, 300f, 184f)
+        val center = Offset(150f, 190f)
+        val half = centeredCard(large, cell, center, .5f)
+        assertEquals(center, half.center)
+        assertEquals(220f, half.width, .001f)
+        assertEquals(half, centeredCard(cell, large, center, .5f))
+        assertEquals(cell.size, centeredCard(large, cell, center, 1f).size)
+    }
+
+    @Test fun automaticDownloadDestinationHonorsToggleAndPreservesExistingSongs() {
+        val downloads = Mix(DOWNLOADS, "downloads", listOf("old"))
+        val manual = downloads.copy(id = "manual")
+        val incoming = listOf("new", "old")
+        assertSame(downloads, downloads.withImportedKeys(incoming, false))
+        assertSame(manual, manual.withImportedKeys(incoming, true))
+        assertEquals(incoming, downloads.withImportedKeys(incoming, true).keys)
+    }
+
+    @Test fun zoomMovesOneLevelAtATime() {
+        assertEquals(ZoomPath.GRID, zoomPath(true, false, true))
+        assertEquals(ZoomPath.FULL, zoomPath(false, false, true))
+        assertEquals(ZoomPath.FULL, zoomPath(false, true, false))
+        assertEquals(ZoomPath.GRID, zoomPath(false, false, false))
+        assertNull(zoomPath(false, true, true))
+        assertNull(zoomPath(true, false, false))
+        assertTrue(gridPinch(18f, 0f, 65f, 0f, 26f, true))
+    }
+
+    @Test fun midpointHitsVisibleCellAfterScrollButNotGutter() {
+        assertTrue(insideCell(155f, 24f, 108, -46, 100, 110))
+        assertFalse(insideCell(155f, 24f, 0, -46, 100, 110))
+        assertFalse(insideCell(100f, 24f, 0, -46, 100, 110))
+        assertFalse(insideCell(104f, 24f, 108, -46, 100, 110))
+        assertFalse(insideCell(155f, 64f, 108, -46, 100, 110))
+    }
+
     @Test fun followsSpanInBothDirectionsAndClamps() {
         for (i in 0..10) {
             val part = i / 10f

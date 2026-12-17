@@ -2,6 +2,10 @@ package com.musicgnom.app
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.keyframes
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
@@ -9,6 +13,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -35,7 +43,7 @@ import kotlin.math.hypot
 
 internal fun gridPinch(dx: Float, dy: Float, x: Float, y: Float, threshold: Float, grid: Boolean): Boolean {
     val span = hypot(dx, dy)
-    if (span < threshold || dx * x + dy * y <= 0f) return false
+    if (span < (if (grid) threshold / 2f else threshold) || dx * x + dy * y <= 0f) return false
     val change = hypot(x, y) - span
     val required = maxOf(threshold, span * .17f)
     return if (grid) change >= required else change <= -required
@@ -43,22 +51,54 @@ internal fun gridPinch(dx: Float, dy: Float, x: Float, y: Float, threshold: Floa
 
 // Full travel corresponds to halving the original span or doubling it on return.
 internal fun pinchFraction(start: Float, span: Float, threshold: Float, grid: Boolean): Float {
-    if (start < threshold) return 0f
+    if (start < (if (grid) threshold / 2f else threshold)) return 0f
     val distance = if (grid) span - start else start - span
     val travel = maxOf(2f * threshold, if (grid) start else start * .5f)
     return (distance / travel).coerceIn(0f, 1f)
 }
 
-// Capture only multi-touch, before the pager, vinyl and speed rail handle movement.
-private fun Modifier.cardPinch(grid: Boolean, drag: MutableFloatState, changeMode: (Boolean) -> Unit) =
-    pointerInput(grid, drag) {
+internal enum class ZoomPath { GRID, FULL }
+
+internal fun zoomPath(grid: Boolean, expanded: Boolean, spread: Boolean): ZoomPath? = when {
+    grid -> if (spread) ZoomPath.GRID else null
+    expanded -> if (spread) null else ZoomPath.FULL
+    spread -> ZoomPath.FULL
+    else -> ZoomPath.GRID
+}
+
+internal fun insideCell(x: Float, y: Float, left: Int, top: Int, width: Int, height: Int) =
+    x >= left && x < left + width && y >= top && y < top + height
+
+internal class GridTarget {
+    var root: LayoutCoordinates? = null
+    var cells: LayoutCoordinates? = null
+    var list: LazyGridState? = null
+    var preview by mutableStateOf<String?>(null)
+
+    fun hit(center: Offset): String? {
+        val source = root?.takeIf { it.isAttached } ?: return null
+        val grid = cells?.takeIf { it.isAttached } ?: return null
+        val point = grid.localPositionOf(source, center)
+        if (!insideCell(point.x, point.y, 0, 0, grid.size.width, grid.size.height)) return null
+        return list?.layoutInfo?.visibleItemsInfo?.firstOrNull {
+            insideCell(point.x, point.y, it.offset.x, it.offset.y, it.size.width, it.size.height)
+        }?.key as? String
+    }
+}
+
+// Lock the destination before either surface moves. Only commit playback on release.
+private fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, target: GridTarget,
+    drag: MutableFloatState, fullDrag: MutableFloatState, commit: (ZoomPath, String?) -> Unit) =
+    pointerInput(grid, expanded, target) {
         try {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                var initial = androidx.compose.ui.geometry.Offset.Zero
+                var initial = Offset.Zero
                 var tracking = false
                 var done = false
-                var commit = false
+                var accept = false
+                var path: ZoomPath? = null
+                var songId: String? = null
                 val threshold = 26.dp.toPx()
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -67,21 +107,40 @@ private fun Modifier.cardPinch(grid: Boolean, drag: MutableFloatState, changeMod
                         fingers.forEach { it.consume() }
                         if (!done && (fingers.size != 2 || fingers.any { !it.pressed })) {
                             done = true
-                            if (commit && fingers.size <= 2) changeMode(!grid)
+                            if (accept && fingers.size <= 2) path?.let { commit(it, songId) }
                             drag.floatValue = -1f
+                            fullDrag.floatValue = -1f
                         }
                         if (!done) {
                             val span = fingers[0].position - fingers[1].position
-                            if (!tracking) initial = span
-                            val fraction = pinchFraction(initial.getDistance(), span.getDistance(), threshold, grid)
-                            if (fraction > 0f || drag.floatValue >= 0f) drag.floatValue = fraction
-                            commit = gridPinch(initial.x, initial.y, span.x, span.y, threshold, grid)
+                            if (!tracking) {
+                                initial = span
+                                if (grid) {
+                                    songId = target.hit((fingers[0].position + fingers[1].position) / 2f)
+                                    if (songId == null) done = true
+                                }
+                            }
+                            val delta = span.getDistance() - initial.getDistance()
+                            if (!done && path == null && kotlin.math.abs(delta) >= 3.dp.toPx()) {
+                                path = zoomPath(grid, expanded, delta > 0f)
+                                if (path == ZoomPath.GRID) target.preview = songId
+                            }
+                            path?.let { route ->
+                                val spread = if (route == ZoomPath.GRID) grid else !expanded
+                                val value = pinchFraction(initial.getDistance(), span.getDistance(), threshold, spread)
+                                if (route == ZoomPath.GRID) drag.floatValue = value
+                                else fullDrag.floatValue = if (expanded) 1f - value else value
+                                accept = gridPinch(initial.x, initial.y, span.x, span.y, threshold, spread)
+                            }
                         }
                         tracking = true
                     }
                 } while (event.changes.any { it.pressed })
             }
-        } finally { drag.floatValue = -1f }
+        } finally {
+            drag.floatValue = -1f
+            fullDrag.floatValue = -1f
+        }
     }
 
 internal fun gridOrder(feed: List<Song>, downloads: Mix?): List<Song> {
@@ -95,15 +154,35 @@ internal fun gridStartRow(rows: List<Song>, current: String?): Int {
     return index - index % 2
 }
 
+// Reserve the last part of the timeline for settling after pointer release.
+private const val ZOOM_MS = 520
+private const val HOLD_MS = 320
+
+internal fun centeredCard(start: Rect, end: Rect, center: Offset, fraction: Float): Rect {
+    val scaled = lerp(start, end, fraction)
+    return scaled.translate(center - scaled.center)
+}
+
+private fun cardMotion(start: Rect, end: Rect, center: Offset) = keyframes<Rect> {
+    durationMillis = ZOOM_MS
+    start at 0 using FastOutSlowInEasing
+    centeredCard(start, end, center, .18f) at 58 using LinearEasing
+    centeredCard(start, end, center, 1f) at HOLD_MS using FastOutSlowInEasing
+    end at ZOOM_MS
+}
+
 // The lazy grid and the pager can use different orders. Keep the song ID as
 // the only shared key and let Compose animate between the two measured bounds.
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun CardTransition(
     grid: Boolean,
-    changeMode: (Boolean) -> Unit,
-    content: @Composable (Boolean, @Composable (String) -> Modifier) -> Unit,
+    expanded: Boolean,
+    fullDrag: MutableFloatState,
+    commit: (ZoomPath, String?) -> Unit,
+    content: @Composable (Boolean, GridTarget, @Composable (String) -> Modifier) -> Unit,
 ) {
+    val target = remember { GridTarget() }
     val drag = remember { mutableFloatStateOf(-1f) }
     val touching by remember { derivedStateOf { drag.floatValue >= 0f } }
     val state = remember { SeekableTransitionState(grid) }
@@ -114,33 +193,39 @@ internal fun CardTransition(
         if (touching) {
             if (state.currentState != grid) state.snapTo(grid)
             snapshotFlow { drag.floatValue }.collect { fraction ->
-                if (fraction >= 0f) state.seekTo(fraction, !grid)
+                if (fraction >= 0f) state.seekTo(fraction * HOLD_MS / ZOOM_MS, !grid)
             }
         } else {
             state.animateTo(grid)
         }
     }
-    SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds().cardPinch(grid, drag, changeMode)) {
+    SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()
+        .onGloballyPositioned { target.root = it }
+        .cardPinch(grid, expanded, target, drag, fullDrag, commit)) {
         val shared = this
         transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                ((fadeIn(tween(240, delayMillis = 60)) + scaleIn(tween(360, easing = LinearEasing),
+                ((fadeIn(tween(240, delayMillis = 60)) + scaleIn(tween(ZOOM_MS, easing = LinearEasing),
                     initialScale = if (targetState) 1.15f else .65f)) togetherWith
-                    (fadeOut(tween(260)) + scaleOut(tween(360, easing = LinearEasing),
+                    (fadeOut(tween(260)) + scaleOut(tween(ZOOM_MS, easing = LinearEasing),
                         targetScale = if (targetState) .65f else 1.15f)))
                     .using(null)
             },
         ) { compact ->
             val visibility = this
-            content(compact) { id ->
+            content(compact, target) { id ->
                 with(shared) {
                     Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = id),
                         animatedVisibilityScope = visibility,
                         enter = fadeIn(tween(210, delayMillis = 85)),
                         exit = fadeOut(tween(215, delayMillis = 65)),
-                        boundsTransform = { _, _ -> tween(360, easing = LinearEasing) },
+                        boundsTransform = { start, end ->
+                            val size = target.root?.takeIf { it.isAttached }?.size
+                            val center = if (size == null) end.center else Offset(size.width / 2f, size.height / 2f)
+                            cardMotion(start, end, center)
+                        },
                         resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
                     )
                 }
@@ -150,7 +235,7 @@ internal fun CardTransition(
 }
 
 @Composable
-internal fun TrackGrid(m: PlayerModel, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
+internal fun TrackGrid(m: PlayerModel, target: GridTarget, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
     val p = LocalPalette.current
     val activeMix = m.selected
     val feed = m.feed
@@ -160,6 +245,10 @@ internal fun TrackGrid(m: PlayerModel, cardBounds: @Composable (String) -> Modif
     // the tapped cell before its exit transition has captured its coordinates.
     val start = remember { gridStartRow(rows, current) }
     val state = rememberLazyGridState(initialFirstVisibleItemIndex = start)
+    DisposableEffect(state, target) {
+        target.list = state
+        onDispose { target.list = null; target.cells = null }
+    }
     LaunchedEffect(state) {
         snapshotFlow { state.isScrollInProgress }.collect {
             m.userScrolling = it
@@ -175,7 +264,8 @@ internal fun TrackGrid(m: PlayerModel, cardBounds: @Composable (String) -> Modif
             Text("К плееру", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).clickable(onClick = close).padding(10.dp))
         }
-        LazyVerticalGrid(columns = GridCells.Fixed(2), state = state, modifier = Modifier.weight(1f),
+        LazyVerticalGrid(columns = GridCells.Fixed(2), state = state, modifier = Modifier.weight(1f)
+            .onGloballyPositioned { target.cells = it },
             verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(rows, key = { it.id }) { song ->
                 val selected = song.id == current

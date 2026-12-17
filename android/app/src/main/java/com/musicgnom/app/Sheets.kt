@@ -1569,7 +1569,16 @@ private fun SettingsSheet(m: PlayerModel) {
     GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
     val auto = options.optBoolean("autoImportMp3")
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
-        SettingRow15("Автодобавление MP3", auto, { m.set("autoImportMp3", it) }, icon = Icons.Default.Add)
+        SettingRow15("Автодобавление MP3", auto, { m.set("autoImportMp3", it) },
+            help = "Искать новые MP3 на устройстве при запуске и при изменениях в медиатеке Android.",
+            icon = Icons.Default.Add)
+        if (auto) {
+            SheetDivider()
+            SettingRow15("Добавлять в загрузки", options.optBoolean("autoMp3ToDownloads", true),
+                { m.set("autoMp3ToDownloads", it) },
+                help = "Новые MP3 из автопоиска появятся в плейлисте downloads. Если выключить, они попадут только в медиатеку. Уже добавленные треки останутся на месте.",
+                icon = Icons.Default.Add)
+        }
         SheetDivider()
         Row(
             Modifier.fillMaxWidth().padding(vertical = 10.dp),

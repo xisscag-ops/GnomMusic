@@ -48,7 +48,7 @@ internal class MainActivity : VolumeActivity() {
     fun event(source: NativeFeature, event: String, data: ResultData) {
         if (!::model.isInitialized) return
         lifecycleScope.launch {
-            if (event == "newMp3Found") model.importTracks(data, true)
+            if (event == "newMp3Found") model.importTracks(data, scanning = true, automatic = true)
             else if (source == updates) model.updateText = "Скачивание · " + data.optInt("percent") + "%"
             else model.progress = when (source) {
                 downloads -> "Загружено " + data.optLong("bytes") / 1024 + " КБ"

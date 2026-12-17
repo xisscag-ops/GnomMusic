@@ -4,6 +4,9 @@ import android.content.ContentResolver
 import android.provider.MediaStore
 import java.io.File
 
+internal fun Mix.withImportedKeys(newKeys: List<String>, addToDownloads: Boolean): Mix =
+    if (id == DOWNLOADS && addToDownloads) copy(keys = (newKeys + keys).distinct()) else this
+
 // Keep manual playlist order and missing cloud keys. Only Downloads is chronological.
 internal fun Library.newestDownloads(): Library {
     val dates = songs.associate { it.key to it.addedMs }

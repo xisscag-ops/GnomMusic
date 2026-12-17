@@ -194,16 +194,21 @@ private fun PlayerStage(m: PlayerModel) {
     BackHandler(enabled = (grid || expanded) && m.sheet.isEmpty()) {
         if (grid) grid = false else expanded = false
     }
-    // Critically-damped physics spring: interruptible mid-flight with velocity preservation and silky landing.
-    val progress = animateFloatAsState(
-        targetValue = if (expanded) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 260f,
-            visibilityThreshold = 0.0005f,
-        ),
-        label = "playerExpansion",
-    )
+    val fullDrag = remember { mutableFloatStateOf(-1f) }
+    val dragging by remember { derivedStateOf { fullDrag.floatValue >= 0f } }
+    val expansion = remember { Animatable(if (expanded) 1f else 0f) }
+    val progress = expansion.asState()
+    LaunchedEffect(expanded, dragging) {
+        if (dragging) {
+            snapshotFlow { fullDrag.floatValue }.collect { if (it >= 0f) expansion.snapTo(it) }
+        } else {
+            expansion.animateTo(if (expanded) 1f else 0f, spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = 260f,
+                visibilityThreshold = 0.0005f,
+            ))
+        }
+    }
     val toggle = remember(m) {
         {
             m.adding = false
@@ -226,9 +231,22 @@ private fun PlayerStage(m: PlayerModel) {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)) {
                     if (!hasSongs) EmptyFeedCard(m)
-                    else CardTransition(grid, { grid = it }) { compact, bounds ->
-                        if (compact) TrackGrid(m, bounds) { grid = false }
-                        else Deck(m, expanded, progress, toggle, fullCard, bounds, grid)
+                    else CardTransition(grid, expanded, fullDrag, { path, id ->
+                        when {
+                            path == ZoomPath.FULL -> toggle()
+                            !grid -> grid = true
+                            else -> {
+                                val index = m.feed.indexOfFirst { it.id == id }
+                                if (index >= 0) {
+                                    if (index != m.index) m.play(index)
+                                    grid = false
+                                }
+                            }
+                        }
+                    }) { compact, target, bounds ->
+                        if (compact) TrackGrid(m, target, bounds) { grid = false }
+                        else Deck(m, expanded, progress, toggle, fullCard, bounds, grid,
+                            if (grid) target.preview else null)
                     }
                 }
                 Transport(m, Modifier.onSizeChanged { controlsHeight.intValue = it.height })
@@ -562,16 +580,23 @@ private fun VolumeRail15(
 
 @Composable
 private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>,
-    cardBounds: @Composable (String) -> Modifier, leaving: Boolean,
+    cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?,
 ) {
     val feed = m.feed
     val count = feed.size
     val base = if (count == 1) 0 else (500000 / count) * count
-    val pager = rememberPagerState(initialPage = base + m.index) { if (count == 1) 1 else max(1000000, count * 3) }
+    val previewIndex = remember(feed, preview) {
+        if (preview == null) -1 else feed.indexOfFirst { it.id == preview }
+    }
+    val pager = rememberPagerState(initialPage = base + (if (previewIndex >= 0) previewIndex else m.index)) { if (count == 1) 1 else max(1000000, count * 3) }
     var moving by remember { mutableStateOf(false) }
 
-    LaunchedEffect(feed, m.index, leaving) {
-        if (leaving) return@LaunchedEffect
+    LaunchedEffect(feed, m.index, leaving, previewIndex) {
+        if (leaving) {
+            if (previewIndex >= 0 && pager.currentPage % count != previewIndex)
+                pager.scrollToPage(base + previewIndex)
+            return@LaunchedEffect
+        }
         if (pager.currentPage % count != m.index || (count == 1 && pager.currentPage != 0)) {
             moving = true
             try {

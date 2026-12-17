@@ -559,17 +559,18 @@ internal class PlayerModel(val host: MainActivity) {
 
     fun watch(enabled: Boolean) = job {
         if (enabled) {
-            scan()
-            call(action=host.scanner::startWatching)
+            scan(automatic = true)
+            if (options.optBoolean("autoImportMp3")) call(action=host.scanner::startWatching)
         } else call(action=host.scanner::stopWatching)
     }
-    suspend fun scan() {
+    suspend fun scan(automatic: Boolean = false) {
         val result = call(action=host.scanner::requestPermissionsAndScan)
         if (!result.optBoolean("granted")) toast("Разрешите доступ к аудио")
-        else importTracks(result,true)
+        else importTracks(result, scanning = true, automatic = automatic)
     }
 
-    suspend fun importTracks(data: JSONObject, scanning: Boolean = false): List<Song> = lock.withLock {
+    suspend fun importTracks(data: JSONObject, scanning: Boolean = false, automatic: Boolean = false): List<Song> = lock.withLock {
+        if (automatic && !options.optBoolean("autoImportMp3")) return@withLock emptyList()
         val rows = data.list("tracks").rows()
         if (rows.isEmpty()) return@withLock emptyList()
         val before = lib
@@ -606,9 +607,11 @@ internal class PlayerModel(val host: MainActivity) {
             }
             val newest = relinked.asReversed().sortedByDescending { it.addedMs }
             val keys = newest.map { it.key }
+            if (automatic && !options.optBoolean("autoImportMp3")) return@withLock emptyList()
+            val addToDownloads = !automatic || options.optBoolean("autoMp3ToDownloads", true)
             val updatedMixes = lib.mixes.map { mix ->
                 val remapped = if (keyRemap.isEmpty()) mix.keys else mix.keys.map { keyRemap[it] ?: it }.distinct()
-                if (mix.id == DOWNLOADS) mix.copy(keys = (keys + remapped).distinct()) else mix.copy(keys = remapped)
+                mix.copy(keys = remapped).withImportedKeys(keys, addToDownloads)
             }
             lib = lib.copy(songs = newest + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes).newestDownloads()
             rebuild()
