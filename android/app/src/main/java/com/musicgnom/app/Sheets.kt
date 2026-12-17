@@ -502,10 +502,21 @@ private fun ColumnScope.SearchSheet(m: PlayerModel) {
 }
 
 @Composable
+private fun mixCoverPicker(m: PlayerModel, id: String) =
+    rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) m.job {
+            val encoded = withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver, uri) }
+            m.changeMixArt(id, encoded)
+            m.toast("Обложка сохранена")
+        }
+    }
+
+@Composable
 private fun ColumnScope.MixSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val mix = m.currentMix ?: return
     val ranked = mix.id == FREQUENT
+    val picker = mixCoverPicker(m, mix.id)
     val isBuiltIn = ranked || mix.id == LIKES || mix.id == DOWNLOADS
     var confirmDelete by remember(mix.id) { mutableStateOf(false) }
 
@@ -534,12 +545,13 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
             Box(
                 Modifier
                     .size(44.dp)
+                    .clickable(onClickLabel = "Выбрать обложку") { picker.launch("image/*") }
                     .clip(RoundedCornerShape(12.dp))
                     .background(p.accent.copy(alpha = 0.14f))
                     .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (art != null && !m.options.optBoolean("noCovers")) {
+                if (art != null) {
                     Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 } else if (ranked) {
                     Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(24.dp))
@@ -558,6 +570,9 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
         }
 
         if (ranked) {
+            if (mix.art.isNotBlank()) GnomGhostButton(
+                "Сбросить обложку", { m.changeMixArt(mix.id, "") }, modifier = Modifier.fillMaxWidth()
+            )
             GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
         }
         // Action row: Play, All tracks, Edit, Delete
@@ -643,14 +658,7 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
     val art by produceState<ImageBitmap?>(null, mix.art) {
         value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            m.job {
-                val encoded = withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver, uri) }
-                m.editMix(mix.copy(art = encoded))
-            }
-        }
-    }
+    val picker = mixCoverPicker(m, mix.id)
 
     LazyColumn(
         Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 16.dp),
@@ -663,6 +671,7 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
                     Box(
                         Modifier
                             .size(44.dp)
+                            .clickable(onClickLabel = "Выбрать обложку") { picker.launch("image/*") }
                             .clip(RoundedCornerShape(12.dp))
                             .background(p.accent.copy(alpha = 0.14f))
                             .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
@@ -707,7 +716,7 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
                     )
                     GnomGhostButton(
                         text = "Сбросить",
-                        onClick = { m.editMix(mix.copy(art = "")) },
+                        onClick = { m.changeMixArt(mix.id, "") },
                         enabled = mix.art.isNotBlank(),
                     )
                 }
@@ -812,12 +821,17 @@ private fun AddSheet(m: PlayerModel) {
     var name by remember { mutableStateOf("") }
     var include by remember { mutableStateOf(m.song != null) }
     var art by remember { mutableStateOf("") }
+    var loadingCover by remember { mutableStateOf(false) }
     val artBitmap by produceState<ImageBitmap?>(null, art) {
         value = withContext(Dispatchers.Default) { mixThumbnail(art) }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            m.job { art = withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver, uri) } }
+            loadingCover = true
+            m.job {
+                try { art = withContext(Dispatchers.IO) { encodeArt(m.host.contentResolver, uri) } }
+                finally { loadingCover = false }
+            }
         }
     }
 
@@ -919,7 +933,7 @@ private fun AddSheet(m: PlayerModel) {
             m.editMix(Mix(UUID.randomUUID().toString(), name.trim(), if (include) listOfNotNull(m.song?.key) else emptyList(), art))
             m.sheet = ""
         },
-        enabled = name.isNotBlank(),
+        enabled = name.isNotBlank() && !loadingCover,
         modifier = Modifier.fillMaxWidth(),
         minHeight = 48.dp,
         radius = 15.dp,

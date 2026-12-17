@@ -10,14 +10,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 
-private val mixThumbCache = LruCache<Int, ImageBitmap>(24)
+private val mixThumbCache by lazy { LruCache<Int, ImageBitmap>(24) }
+
+internal fun thumbnailSample(width: Int, height: Int): Int {
+    var sample = 1
+    while (maxOf(width, height) / sample > 384) sample *= 2
+    return sample
+}
 
 private fun thumbnail(decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     decode(opts)
     if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
     opts.inJustDecodeBounds = false
-    while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 384) opts.inSampleSize *= 2
+    opts.inSampleSize = thumbnailSample(opts.outWidth, opts.outHeight)
     return decode(opts)
 }
 
@@ -26,7 +32,7 @@ internal fun encodeArt(resolver: ContentResolver, uri: Uri): String {
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
     } ?: error("Не удалось открыть изображение")
     val output = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)
+    check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) { "Не удалось сохранить обложку" }
     return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
 }
 

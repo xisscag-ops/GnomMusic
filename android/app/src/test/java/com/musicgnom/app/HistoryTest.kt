@@ -56,6 +56,13 @@ class HistoryTest {
         }
     }
 
+    @Test fun coversAlwaysHavePositiveSampling() {
+        assertEquals(1, thumbnailSample(120, 120))
+        assertEquals(1, thumbnailSample(384, 384))
+        assertEquals(2, thumbnailSample(640, 480))
+        assertEquals(16, thumbnailSample(3024, 4032))
+    }
+
     @Test fun siteNamesDetectedAndStripped() {
         for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net", "audmix.net", "AUD MIX NET", "AudM1x\nNet", "Аudmiх NЕТ")) {
             assertTrue(text, CoverPlaceholder.hasSite(text))

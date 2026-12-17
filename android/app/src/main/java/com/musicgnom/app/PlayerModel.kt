@@ -86,7 +86,8 @@ internal class PlayerModel(val host: MainActivity) {
         private set
     private fun readListens() = host.getSharedPreferences(Service.LISTENS, Context.MODE_PRIVATE)
         .all.mapValues { it.value as? Int ?: 0 }
-    val frequent by derivedStateOf { frequentMix(lib.songs, listens) }
+    private var frequentArt by mutableStateOf(prefs.getString("frequentCover", "").orEmpty())
+    val frequent by derivedStateOf { frequentMix(lib.songs, listens).copy(art = frequentArt) }
     val currentMix get() = if (mixId == FREQUENT) frequent else lib.mixes.find { it.id == mixId }
     val selected get() = if (lib.selected == FREQUENT) frequent else lib.mixes.find { it.id == lib.selected }
     val cloud = CloudControls(this)
@@ -649,6 +650,18 @@ internal class PlayerModel(val host: MainActivity) {
         save(triggerCloudSync = false)
         syncWidgetTheme()
         return linked
+    }
+
+    fun changeMixArt(id: String, image: String) {
+        if (id == FREQUENT) {
+            frequentArt = image
+            prefs.edit().putString("frequentCover", image).apply()
+            return
+        }
+        if (lib.mixes.none { it.id == id }) return
+        // Cover edits must not rebuild a shuffled queue or replace concurrent track edits.
+        lib = lib.copy(mixes = lib.mixes.map { if (it.id == id) it.copy(art = image) else it })
+        save()
     }
 
     fun editMix(mix: Mix, remove: Boolean = false) {

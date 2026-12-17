@@ -584,8 +584,27 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
         }
     }
     LaunchedEffect(pager, feed) {
-        snapshotFlow { pager.settledPage }.drop(1).collect {
-            if (!moving && it % count != m.index) m.play(it % count, m.options.optBoolean("autoPlayOnScroll", true))
+        // An interrupted animation can leave the same settledPage with a fractional offset.
+        // Observe the idle boundary too, without collecting every frame of a drag.
+        snapshotFlow {
+            if (moving || pager.isScrollInProgress) null
+            else pager.currentPage to pager.currentPageOffsetFraction
+        }.collect { idle ->
+            if (idle == null) return@collect
+            val (page, offset) = idle
+            if (abs(offset) > .001f) {
+                delay(70)
+                if (moving || pager.isScrollInProgress || page != pager.currentPage ||
+                    offset != pager.currentPageOffsetFraction) return@collect
+                // Keep cancellation by a fresh gesture local to the correction.
+                coroutineScope {
+                    launch { pager.animateScrollToPage(page, animationSpec = tween(150)) }
+                }
+            }
+            if (!moving && !pager.isScrollInProgress && page == pager.currentPage &&
+                abs(pager.currentPageOffsetFraction) <= .001f && page % count != m.index) {
+                m.play(page % count, m.options.optBoolean("autoPlayOnScroll", true))
+            }
         }
     }
     LaunchedEffect(pager) {
@@ -1955,11 +1974,12 @@ private fun Shelf(m: PlayerModel) {
                         contentAlignment = Alignment.Center,
                     ) {
                         val art by produceState<ImageBitmap?>(cachedMixThumbnail(mix.art), mix.art) {
+                            value = cachedMixThumbnail(mix.art)
                             if (value == null && mix.art.isNotBlank()) {
                                 value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
                             }
                         }
-                        if (art != null && !m.options.optBoolean("noCovers")) {
+                        if (art != null) {
                             Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         } else if (mix.id == FREQUENT) {
                             Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(28.dp))
