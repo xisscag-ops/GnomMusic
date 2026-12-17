@@ -112,8 +112,8 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             Bundle sizes = manager.getAppWidgetOptions(id);
             boolean locked = (sizes.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY)
                 & android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0;
-            int extra = locked ? 16 : 8;
-            int vinylWidth = COMPACT_WITH_VINYL + 2 * extra;
+            int extra = locked ? 4 : 0;
+            int vinylWidth = COMPACT_WITH_VINYL + 12 + 2 * extra;
             int largeWidth = LARGE_WIDTH;
             RemoteViews large = compact ? null : render(context, true, theme, plain, title, open, prev, toggle, next);
             RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
@@ -121,9 +121,9 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
             for (RemoteViews view : new RemoteViews[]{large, small, narrow}) {
                 if (view == null) continue;
-                int side = Math.round(((view == large ? 10 : 8) + extra) * density);
-                int vertical = Math.round((view == large ? 5 : 4) * density);
-                view.setViewPadding(R.id.widget_root, side, vertical, side, vertical);
+                // The inner row owns the permanent margins even if a lock screen resets root padding.
+                int side = Math.round(extra * density);
+                view.setViewPadding(R.id.widget_root, side, 0, side, 0);
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Map<SizeF, RemoteViews> variants = new java.util.LinkedHashMap<>();
@@ -200,6 +200,8 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             : playing ? R.string.widget_playing : R.string.widget_paused);
         if (!empty) {
             int dash = title.indexOf(" - ");
+            if (dash < 0) dash = title.indexOf(" — ");
+            if (dash < 0) dash = title.indexOf(" – ");
             if (dash > 0 && dash + 3 < title.length()) {
                 displaySubtitle = title.substring(0, dash).trim();
                 displayTitle = title.substring(dash + 3).trim();

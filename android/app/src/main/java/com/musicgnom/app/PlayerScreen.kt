@@ -1907,6 +1907,11 @@ private fun Shelf(m: PlayerModel) {
                                     m.sheet = "mix"
                                 }
                             },
+                            onDoubleClick = if (m.adding) null else ({
+                                val first = mix.firstAvailable(m.lib.songs)
+                                if (first != null) m.select(mix.id, first)
+                                else m.toast("В плейлисте пока нет треков")
+                            }),
                             onLongClick = {
                                 m.mixId = mix.id
                                 m.sheet = if (mix.id == FREQUENT) "mix" else "mixEdit"

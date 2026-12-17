@@ -304,10 +304,27 @@ public class LibraryStoragePlugin extends NativeFeature {
         call.resolve();
     }
 
+    // Only successfully packed audio travels with a shared archive. Paths, settings
+    // and playlist membership are private to the sender.
+    static JSONObject sharedManifest(JSONArray tracks) throws Exception {
+        JSONArray packed = new JSONArray();
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject row = tracks.optJSONObject(i);
+            if (row == null || row.optString("bundleEntry").isEmpty()) continue;
+            packed.put(new JSONObject()
+                .put("id", row.getString("id"))
+                .put("title", row.optString("title"))
+                .put("duration", row.optDouble("duration", 0))
+                .put("bundleEntry", row.getString("bundleEntry")));
+        }
+        return new JSONObject().put("version", 1).put("tracksOnly", true).put("tracks", packed);
+    }
+
     public void exportBackup(NativeCall call) {
         Context ctx = getContext();
         String json = call.getString("json");
         String target = call.getString("target", "share");
+        boolean tracksOnly = Boolean.TRUE.equals(call.getBoolean("tracksOnly", false));
         boolean includeTracks = Boolean.TRUE.equals(call.getBoolean("includeTracks", true));
 
         if (ctx == null || json == null || json.isEmpty()) {
@@ -322,8 +339,9 @@ public class LibraryStoragePlugin extends NativeFeature {
                 JSONArray tracksArr = snap.optJSONArray("tracks");
                 int totalTracks = (includeTracks && tracksArr != null) ? tracksArr.length() : 0;
 
+                if (tracksOnly && totalTracks == 0) throw new java.io.IOException("Нет треков для отправки");
                 if (totalTracks > 0) {
-                    File zipFile = new File(ctx.getCacheDir(), "music-gnom-backup.zip");
+                    File zipFile = new File(ctx.getCacheDir(), tracksOnly ? "music-gnom-tracks.zip" : "music-gnom-backup.zip");
                     if (zipFile.exists()) {
                         //noinspection ResultOfMethodCallIgnored
                         zipFile.delete();
@@ -373,7 +391,7 @@ public class LibraryStoragePlugin extends NativeFeature {
                         }
 
                         // Записываем library.json с привязками bundleEntry к упакованным файлам
-                        byte[] jsonBytes = snap.toString().getBytes(StandardCharsets.UTF_8);
+                        byte[] jsonBytes = (tracksOnly ? sharedManifest(tracksArr) : snap).toString().getBytes(StandardCharsets.UTF_8);
                         zos.putNextEntry(new ZipEntry(BUNDLE_LIBRARY_ENTRY));
                         zos.write(jsonBytes);
                         zos.closeEntry();
@@ -388,6 +406,7 @@ public class LibraryStoragePlugin extends NativeFeature {
                         return;
                     }
 
+                    if (tracksOnly && packedCount == 0) throw new java.io.IOException("Не удалось прочитать аудиофайлы");
                     Uri shareUri = FileProvider.getUriForFile(
                         ctx,
                         ctx.getPackageName() + ".fileprovider",
@@ -398,8 +417,8 @@ public class LibraryStoragePlugin extends NativeFeature {
                         ctx,
                         shareUri,
                         "application/zip",
-                        "Music Gnom — копия (" + packedCount + " треков)",
-                        "telegram".equals(target) ? "Отправить треки в Telegram" : "Поделиться копией с треками",
+                        "Music Gnom — " + packedCount + " треков",
+                        "telegram".equals(target) ? "Отправить треки в Telegram" : tracksOnly ? "Поделиться треками" : "Поделиться копией",
                         target
                     );
 

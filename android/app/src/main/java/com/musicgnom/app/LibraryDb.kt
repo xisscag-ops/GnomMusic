@@ -39,6 +39,21 @@ internal data class Mix(val id: String, val name: String, val keys: List<String>
     fun encode() = json("id" to id, "name" to name, "trackKeys" to JSONArray(keys),
         "customArt" to art.ifBlank { null }, "onlineTracks" to online.takeIf { it.isNotBlank() }?.let { JSONArray(it) })
 }
+internal fun Mix.firstAvailable(songs: List<Song>): Song? {
+    val byKey = songs.associateBy { it.key }
+    return keys.firstNotNullOfOrNull { byKey[it] }
+}
+
+internal fun sharedAudioRows(source: JSONObject): JSONObject {
+    val tracks = source.list("tracks").rows().mapNotNull { song ->
+        val path = song.text("nativePath")
+        if (path.isBlank()) return@mapNotNull null
+        json("path" to path, "title" to song.text("title"),
+            "durationMs" to (song.optDouble("duration", 0.0) * 1000).toLong())
+    }
+    return json("tracks" to JSONArray(tracks))
+}
+
 internal const val FREQUENT = "p_frequent"
 
 internal fun frequentMix(songs: List<Song>, counts: Map<String, Int>): Mix {

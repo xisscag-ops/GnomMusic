@@ -628,152 +628,156 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
         }
     }
 
-    Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    LazyColumn(
+        Modifier.weight(1f, fill = false).fillMaxWidth().padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(p.accent.copy(alpha = 0.14f))
-                    .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
-                else VinylDiscBadge(Modifier.size(34.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(mix.name, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
-                    color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                Text("Позиция: ${pos + 1} из $total", color = p.textMuted, fontSize = 12.sp)
-            }
-            GnomCloseButton({ m.sheet = "" }, size = 32.dp)
-        }
-
-        if (!isBuiltIn) {
-            Text("Название плейлиста", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GnomTextInput(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    placeholder = "Название",
-                    modifier = Modifier.weight(1f),
-                )
-                GnomPrimaryButton(
-                    text = "OK",
-                    onClick = { if (name.isNotBlank()) m.editMix(mix.copy(name = name.trim())) },
-                    enabled = name.isNotBlank() && name.trim() != mix.name,
-                )
-            }
-        }
-
-        // Cover section
-        Text("Обложка плейлиста", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GnomPrimaryButton(
-                text = "Выбрать обложку",
-                onClick = { picker.launch("image/*") },
-                modifier = Modifier.weight(1f),
-            )
-            GnomGhostButton(
-                text = "Сбросить",
-                onClick = { m.editMix(mix.copy(art = "")) },
-                enabled = mix.art.isNotBlank(),
-            )
-        }
-
-        // Reorder section
-        Text("Передвинуть плейлист", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GnomGhostButton(
-                text = "← Влево",
-                onClick = { m.moveMix(mix.id, -1) },
-                enabled = pos > 0,
-                modifier = Modifier.weight(1f),
-            )
-            GnomGhostButton(
-                text = "Вправо →",
-                onClick = { m.moveMix(mix.id, +1) },
-                enabled = pos in 0 until total - 1,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        SheetDivider()
-
-        // Multi-select remove tracks
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Удалить лишние треки", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            if (songs.isNotEmpty()) {
-                val allSelected = selectedKeys.size == songs.size
-                GnomGhostButton(
-                    text = if (allSelected) "Снять все" else "Выбрать все",
-                    onClick = {
-                        if (allSelected) selectedKeys.clear()
-                        else {
-                            selectedKeys.clear()
-                            selectedKeys.addAll(songs.map { it.key })
-                        }
-                    },
-                    minHeight = 30.dp,
-                    radius = 10.dp,
-                )
-            }
-        }
-
-        if (songs.isEmpty()) {
-            Text("В плейлисте нет треков", color = p.textMuted, fontSize = 12.5.sp)
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                songs.take(80).forEach { song ->
-                    val checked = song.key in selectedKeys
-                    val rowShape = RoundedCornerShape(12.dp)
-                    Row(
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
                         Modifier
-                            .fillMaxWidth()
-                            .clip(rowShape)
-                            .background(if (checked) Color(0x3DA82924) else if (p.glass) Color.White.copy(0.06f) else p.well)
-                            .border(1.dp, if (checked) Color(0xFFFF8E88) else p.borderSoft, rowShape)
-                            .clickable {
-                                if (checked) selectedKeys.remove(song.key) else selectedKeys.add(song.key)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(p.accent.copy(alpha = 0.14f))
+                            .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (checked) Color(0xFFD6453F) else p.pillDark)
-                                .border(1.8.dp, if (checked) Color(0xFFFF8E88) else p.accent.copy(0.55f), RoundedCornerShape(6.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (checked) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(song.title, color = p.textLight, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (song.seconds > 0) {
-                                Text(formatDuration(song.seconds), color = p.textDim, fontSize = 11.sp)
-                            }
-                        }
+                        if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
+                        else VinylDiscBadge(Modifier.size(34.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(mix.name, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
+                            color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text("Позиция: ${pos + 1} из $total", color = p.textMuted, fontSize = 12.sp)
+                    }
+                    GnomCloseButton({ m.sheet = "" }, size = 32.dp)
+                }
+
+                if (!isBuiltIn) {
+                    Text("Название плейлиста", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        GnomTextInput(
+                            value = name,
+                            onValueChange = { name = it.take(40) },
+                            placeholder = "Название",
+                            modifier = Modifier.weight(1f),
+                        )
+                        GnomPrimaryButton(
+                            text = "OK",
+                            onClick = { if (name.isNotBlank()) m.editMix(mix.copy(name = name.trim())) },
+                            enabled = name.isNotBlank() && name.trim() != mix.name,
+                        )
+                    }
+                }
+
+                // Cover section
+                Text("Обложка плейлиста", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomPrimaryButton(
+                        text = "Выбрать обложку",
+                        onClick = { picker.launch("image/*") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GnomGhostButton(
+                        text = "Сбросить",
+                        onClick = { m.editMix(mix.copy(art = "")) },
+                        enabled = mix.art.isNotBlank(),
+                    )
+                }
+
+                // Reorder section
+                Text("Передвинуть плейлист", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GnomGhostButton(
+                        text = "← Влево",
+                        onClick = { m.moveMix(mix.id, -1) },
+                        enabled = pos > 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                    GnomGhostButton(
+                        text = "Вправо →",
+                        onClick = { m.moveMix(mix.id, +1) },
+                        enabled = pos in 0 until total - 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                SheetDivider()
+
+                // Multi-select remove tracks
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Удалить лишние треки", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (songs.isNotEmpty()) {
+                        val allSelected = selectedKeys.size == songs.size
+                        GnomGhostButton(
+                            text = if (allSelected) "Снять все" else "Выбрать все",
+                            onClick = {
+                                if (allSelected) selectedKeys.clear()
+                                else {
+                                    selectedKeys.clear()
+                                    selectedKeys.addAll(songs.map { it.key })
+                                }
+                            },
+                            minHeight = 30.dp,
+                            radius = 10.dp,
+                        )
                     }
                 }
             }
         }
 
+        if (songs.isEmpty()) {
+            item { Text("В плейлисте нет треков", color = p.textMuted, fontSize = 12.5.sp) }
+        }
+        items(songs, key = { it.id }) { song ->
+            val checked = song.key in selectedKeys
+            val rowShape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(rowShape)
+                    .background(if (checked) Color(0x3DA82924) else if (p.glass) Color.White.copy(0.06f) else p.well)
+                    .border(1.dp, if (checked) Color(0xFFFF8E88) else p.borderSoft, rowShape)
+                    .clickable {
+                        if (checked) selectedKeys.remove(song.key) else selectedKeys.add(song.key)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (checked) Color(0xFFD6453F) else p.pillDark)
+                        .border(1.8.dp, if (checked) Color(0xFFFF8E88) else p.accent.copy(0.55f), RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (checked) Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(song.title, color = p.textLight, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (song.seconds > 0) {
+                        Text(formatDuration(song.seconds), color = p.textDim, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedKeys.isNotEmpty()) {
+        SheetDivider()
         GnomDangerButton(
-            text = "Удалить выбранные (${selectedKeys.size})",
+            text = "Убрать из плейлиста (${selectedKeys.size})",
             onClick = {
                 m.removeKeysFromMix(mix, selectedKeys.toSet())
                 selectedKeys.clear()
             },
-            confirming = selectedKeys.isNotEmpty(),
-            enabled = selectedKeys.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth(),
+            confirming = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         )
     }
 }
@@ -1710,7 +1714,7 @@ private fun SettingsSheet(m: PlayerModel) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("GnomMusic 2.0.26", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("GnomMusic 2.0.27", color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(m.updateText.ifBlank { "Проверка обновлений GitHub Releases" }, color = p.textMuted, fontSize = 12.sp)
         }
         val hasUpdate = m.update.text("version").isNotEmpty()
@@ -1726,7 +1730,49 @@ private fun SettingsSheet(m: PlayerModel) {
         )
     }
 
-    SectionHeader("Копия в файле")
+    fun exportAudio(target: String, tracksOnly: Boolean) {
+        if (tracksOnly && m.lib.songs.isEmpty()) {
+            m.toast("Нет треков для отправки")
+            return
+        }
+        exporting = true
+        val snapshot = m.lib.copy(options = m.options.toString())
+        m.job {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    if (tracksOnly) json("tracks" to JSONArray(snapshot.songs.map { it.encode() })).toString()
+                    else snapshot.export()
+                }
+                call(json("json" to raw, "target" to target, "tracksOnly" to tracksOnly), m.host.files::exportBackup)
+            } finally {
+                exporting = false
+                m.progress = ""
+            }
+        }
+    }
+
+    fun importAudio(restoreLibrary: Boolean) {
+        m.job {
+            try {
+                val result = call(action = m.host.files::importBackupFile)
+                if (result.optBoolean("cancelled")) return@job
+                val raw = result.getString("json")
+                val source = withContext(Dispatchers.IO) { org.json.JSONObject(raw) }
+                if (restoreLibrary && !source.optBoolean("tracksOnly")) {
+                    m.restore(raw)
+                } else if (result.optBoolean("isBundle")) {
+                    val audio = withContext(Dispatchers.Default) { sharedAudioRows(source) }
+                    if (m.importTracks(audio).isEmpty()) m.toast("Новых треков нет")
+                } else {
+                    m.toast("Выберите ZIP с аудиофайлами")
+                }
+            } finally {
+                m.progress = ""
+            }
+        }
+    }
+
+    SectionHeader("Обмен треками")
     Column(
         Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(13.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1734,51 +1780,16 @@ private fun SettingsSheet(m: PlayerModel) {
         if (exporting) {
             GnomGhostButton("Отменить сборку", { m.job { call(action = m.host.files::cancelExport) } }, modifier = Modifier.fillMaxWidth())
         } else {
+            Text("Только музыка, без плейлистов и настроек", color = p.textMuted, fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GnomGhostButton(
-                    "В Telegram",
-                    {
-                        m.job {
-                            exporting = true
-                            try {
-                                val raw = withContext(Dispatchers.IO) { m.lib.copy(options = m.options.toString()).export() }
-                                call(json("json" to raw, "target" to "telegram"), m.host.files::exportBackup)
-                            } finally {
-                                exporting = false
-                                m.progress = ""
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                GnomGhostButton(
-                    "Поделиться",
-                    {
-                        m.job {
-                            exporting = true
-                            try {
-                                val raw = withContext(Dispatchers.IO) { m.lib.copy(options = m.options.toString()).export() }
-                                call(json("json" to raw, "target" to "share"), m.host.files::exportBackup)
-                            } finally {
-                                exporting = false
-                                m.progress = ""
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                GnomGhostButton("В Telegram", { exportAudio("telegram", true) }, modifier = Modifier.weight(1f))
+                GnomGhostButton("Поделиться", { exportAudio("share", true) }, modifier = Modifier.weight(1f))
             }
-            GnomGhostButton(
-                "Импортировать копию",
-                {
-                    m.job {
-                        val res = call(action = m.host.files::importBackupFile)
-                        if (!res.optBoolean("cancelled")) m.restore(res.getString("json"))
-                        m.progress = ""
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            GnomGhostButton("Добавить треки из ZIP", { importAudio(false) }, modifier = Modifier.fillMaxWidth())
+            SheetDivider()
+            Text("Полная копия с плейлистами и настройками", color = p.textMuted, fontSize = 12.sp)
+            GnomGhostButton("Создать полную копию", { exportAudio("share", false) }, modifier = Modifier.fillMaxWidth())
+            GnomGhostButton("Восстановить полную копию", { importAudio(true) }, modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -1989,8 +2000,8 @@ private fun ColumnScope.InternetSheet(m: PlayerModel) {
                                 "audius" -> "AUDIUS · ${track.format.uppercase()}"
                                 "archive" -> "ARCHIVE · MP3"
                                 "ccmixter" -> "CCMIXTER · ${track.format.uppercase()}"
-                                "deezer" -> "DEEZER · 30с"
-                                "itunes" -> "ITUNES · 30с"
+                                "deezer" -> "Deezer · только превью"
+                                "itunes" -> "iTunes · только превью"
                                 else -> track.source.uppercase()
                             }
                             Text(
