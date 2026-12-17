@@ -25,9 +25,10 @@ internal fun shouldShowNews(firstLaunch: Boolean, seen: Int, installed: Int) =
     !firstLaunch && installed > seen
 
 // Ship the copy with the APK so it always describes the installed build, even offline.
-private const val overview = "Обложка сохраняет один размер при развороте и сворачивании плеера."
+private const val overview = "Сведите два пальца по диагонали на карточке трека, чтобы увидеть сетку обложек."
 private val releaseHighlights = listOf(
-    "Плавный переход" to "Рамка раскрывается вокруг обложки. Даже если нажать на кнопку ещё раз во время анимации, масштаб картинки останется прежним.",
+    "Быстрая прокрутка" to "Листайте по две карточки в ряд без смены музыки. Нажмите на нужный трек или разведите пальцы, чтобы вернуться.",
+    "Сначала новые" to "В плейлисте downloads последние загрузки теперь в начале списка.",
 )
 
 @Composable

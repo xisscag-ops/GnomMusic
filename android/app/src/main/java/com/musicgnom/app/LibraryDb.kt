@@ -27,9 +27,9 @@ internal object Engine {
 }
 
 @Immutable
-internal data class Song(val id: String, val key: String, val title: String, val path: String, val uri: String, val seconds: Double) {
+internal data class Song(val id: String, val key: String, val title: String, val path: String, val uri: String, val seconds: Double, val addedMs: Long = 0L) {
     fun encode() = json("id" to id, "importKey" to key, "title" to title, "nativePath" to path, "contentUri" to uri,
-        "duration" to seconds, "isBlobStored" to false)
+        "duration" to seconds, "addedMs" to addedMs, "isBlobStored" to false)
     fun item() = MediaPlaybackService.QueueItem().also {
         it.id = id; it.path = path; it.contentUri = uri; it.title = title; it.durationMs = (seconds * 1000).toLong()
     }
@@ -78,7 +78,7 @@ internal data class Library(val songs: List<Song>, val mixes: List<Mix>, val opt
             val songs = root.list("tracks").rows().map { row ->
                 val key = row.text("importKey").ifBlank { row.getString("id") }
                 Song(row.getString("id"), key, names?.optString(key, row.text("title")) ?: row.text("title"),
-                    row.text("nativePath"),row.text("contentUri"),row.optDouble("duration",0.0))
+                    row.text("nativePath"),row.text("contentUri"),row.optDouble("duration",0.0),row.optLong("addedMs", 0L))
             }.distinctBy { it.id }
             val mixes = root.list("playlists").rows().map {
                 Mix(it.getString("id"),it.text("name"),it.list("trackKeys").strings(),it.text("customArt"),it.text("onlineTracks"))

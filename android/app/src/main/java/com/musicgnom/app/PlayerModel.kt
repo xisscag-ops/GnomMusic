@@ -111,7 +111,13 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     fun load() = job {
-        val saved = withContext(Dispatchers.IO) { db.load().also { Engine.index(it.songs) } }
+        val saved = withContext(Dispatchers.IO) {
+            val old = db.load()
+            old.withDownloadDates(host.contentResolver).also {
+                if (old !== it) db.save(it)
+                Engine.index(it.songs)
+            }
+        }
         listens = withContext(Dispatchers.IO) { readListens() }
         lib = saved
         options = JSONObject(saved.options)
@@ -569,13 +575,15 @@ internal class PlayerModel(val host: MainActivity) {
         val before = lib
         val added = withContext(Dispatchers.Default) {
             val existing = before.songs.flatMap { listOf(it.key,it.path) } + if (scanning) before.removed else emptyList()
+            val importedAt = System.currentTimeMillis()
             Engine.unique(existing, rows.map { it.text("path") }).map { offset ->
                 val row = rows[offset]
                 val path = row.getString("path")
                 val artist = row.text("artist").takeUnless { it=="<unknown>" }.orEmpty()
                 val name = row.text("title").ifBlank { row.text("displayName").substringBeforeLast('.').ifBlank { path.substringAfterLast('/') } }
                 Song(UUID.randomUUID().toString(),path,if (artist.isBlank()) name else "$artist - $name",path,
-                    row.text("contentUri"),row.optLong("durationMs")/1000.0)
+                    row.text("contentUri"),row.optLong("durationMs")/1000.0,
+                    row.optLong("dateAdded").takeIf { it > 0 }?.times(1000L) ?: importedAt)
             }
         }
         if (added.isNotEmpty()) {
@@ -596,12 +604,13 @@ internal class PlayerModel(val host: MainActivity) {
                     } else song
                 }
             }
-            val keys = relinked.map { it.key }
+            val newest = relinked.asReversed().sortedByDescending { it.addedMs }
+            val keys = newest.map { it.key }
             val updatedMixes = lib.mixes.map { mix ->
                 val remapped = if (keyRemap.isEmpty()) mix.keys else mix.keys.map { keyRemap[it] ?: it }.distinct()
                 if (mix.id == DOWNLOADS) mix.copy(keys = (keys + remapped).distinct()) else mix.copy(keys = remapped)
             }
-            lib = lib.copy(songs = relinked + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes)
+            lib = lib.copy(songs = newest + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes).newestDownloads()
             rebuild()
             save(relinked.map { it.id })
             if (ready && options.optBoolean("bakeCovers", true) && !options.optBoolean("noCovers")) {
@@ -647,7 +656,7 @@ internal class PlayerModel(val host: MainActivity) {
         prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, options.optBoolean("bakeCovers", true)).apply()
 
         val selectedId = payload.text("selectedPlaylistId").takeIf { id -> mixes.any { it.id == id } }.orEmpty()
-        lib = lib.copy(songs = updatedSongs, mixes = mixes, selected = selectedId)
+        lib = lib.copy(songs = updatedSongs, mixes = mixes, selected = selectedId).newestDownloads()
         rebuild()
         if (Service.isUsingNativePlayer) {
             command(Service.ACTION_SET_EQ)
@@ -675,6 +684,7 @@ internal class PlayerModel(val host: MainActivity) {
             else if (lib.mixes.any { it.id==mix.id }) lib.mixes.map { if(it.id==mix.id) mix else it }
             else lib.mixes + mix
         lib = lib.copy(mixes=items,selected=if(remove && lib.selected==mix.id) "" else lib.selected)
+        if (mix.id == DOWNLOADS) lib = lib.newestDownloads()
         val old = song?.id
         if (mix.id == lib.selected || remove) {
             rebuild()
@@ -736,7 +746,7 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     suspend fun restore(raw: String) {
-        val restored = withContext(Dispatchers.IO) { Library.decode(JSONObject(raw)) }
+        val restored = withContext(Dispatchers.IO) { Library.decode(JSONObject(raw)).withDownloadDates(host.contentResolver) }
         if (playing) command(Service.ACTION_PAUSE_NATIVE)
         lib = restored
         options = JSONObject(restored.options)

@@ -180,6 +180,10 @@ internal fun GnomPlayer(m: PlayerModel) {
 private fun PlayerStage(m: PlayerModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hasSongs = m.feed.isNotEmpty()
+    var grid by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
+    LaunchedEffect(hasSongs, m.guide.current != null, m.sheet) {
+        if (!hasSongs || m.guide.current != null || m.sheet == "mix") grid = false
+    }
     // Playlist actions always return to the shelf, including actions from the track menu.
     LaunchedEffect(m.guide.current != null) {
         if (m.guide.current != null) expanded = false
@@ -187,7 +191,9 @@ private fun PlayerStage(m: PlayerModel) {
     LaunchedEffect(hasSongs, m.adding) {
         if (!hasSongs || m.adding) expanded = false
     }
-    BackHandler(enabled = expanded && m.sheet.isEmpty()) { expanded = false }
+    BackHandler(enabled = (grid || expanded) && m.sheet.isEmpty()) {
+        if (grid) grid = false else expanded = false
+    }
     // Critically-damped physics spring: interruptible mid-flight with velocity preservation and silky landing.
     val progress = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
@@ -218,8 +224,13 @@ private fun PlayerStage(m: PlayerModel) {
             Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
             Box(behind) { Sidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)) {
-                    if (hasSongs) Deck(m, expanded, progress, toggle, fullCard) else EmptyFeedCard(m)
+                Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
+                    .then(if (hasSongs) Modifier.cardPinch(grid) { grid = it } else Modifier)) {
+                    when {
+                        !hasSongs -> EmptyFeedCard(m)
+                        grid -> TrackGrid(m) { grid = false }
+                        else -> Deck(m, expanded, progress, toggle, fullCard)
+                    }
                 }
                 Transport(m, Modifier.onSizeChanged { controlsHeight.intValue = it.height })
             }
@@ -1331,7 +1342,7 @@ internal fun Record(
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
+                        if (!change.pressed || event.changes.size > 1) break
 
                         val rx = change.position.x - cx
                         val ry = change.position.y - cy
@@ -1495,16 +1506,32 @@ private val artCache = object : android.util.LruCache<String, ImageBitmap>(
     override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
 }
 
-private fun decodeSampledCover(path: String): ImageBitmap? {
+private fun decodeSampledCover(path: String, maxSide: Int = 720): ImageBitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, opts)
     if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
     var sample = 1
-    while (maxOf(opts.outWidth, opts.outHeight) / sample > 720 && sample < 64) sample *= 2
+    while (maxOf(opts.outWidth, opts.outHeight) / sample > maxSide && sample < 64) sample *= 2
     opts.inSampleSize = sample
     opts.inJustDecodeBounds = false
     opts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
     return BitmapFactory.decodeFile(path, opts)?.also { it.prepareToDraw() }?.asImageBitmap()
+}
+
+// A fling must not start network searches or fill the full-size artwork cache.
+@Composable
+internal fun gridCover(m: PlayerModel, song: Song): State<ImageBitmap?> {
+    val enabled = !m.options.optBoolean("noCovers")
+    val baked = m.options.optBoolean("bakeCovers", true)
+    return produceState<ImageBitmap?>(null, song.id, enabled, baked, coverGlobalRevision, coverRevisions[song.id]) {
+        value = if (enabled) artCache.get(song.id) else null
+        if (!enabled || value != null) return@produceState
+        delay(65)
+        value = withContext(Dispatchers.IO) {
+            val file = CoverArtPlugin.existingCoverFile(m.host.filesDir, song.id, song.title, baked)
+            file?.let { decodeSampledCover(it.absolutePath, 320) }
+        }
+    }
 }
 
 private val coverRevisions = mutableStateMapOf<String, Int>()
