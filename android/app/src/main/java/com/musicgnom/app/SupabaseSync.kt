@@ -17,9 +17,11 @@ import java.util.concurrent.TimeUnit
 
 internal class SupabaseSync(private val m: PlayerModel) {
     companion object {
-        private const val BASE_URL = "https://kyuxkucivskoyrdwdihq.supabase.co"
-        private const val API_KEY = "sb_publishable_EJdc0_tM_kaauudyDCh1og_Kj_z9gtD"
-        private const val PREFS = "gnom_supabase_sync"
+        private const val PROJECT = "keelarqbmegvgtpixjib"
+        private const val BASE_URL = "https://$PROJECT.supabase.co"
+        private const val API_KEY = "sb_publishable_iiaQPTj-yhV-Ox7_xY2Fqg__c2IIHh5"
+        // Sessions, pending OTPs and cached cloud metadata belong to one project.
+        private const val PREFS = "gnom_supabase_sync_$PROJECT"
         private const val MAX_JSON_BYTES = 1_500_000
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
@@ -34,7 +36,8 @@ internal class SupabaseSync(private val m: PlayerModel) {
     var nextCodeAt by mutableLongStateOf(prefs.getLong("next_code", 0L))
     init { prefs.getString("pending_email", null)?.let { emailInput = it } }
     var signedInEmail by mutableStateOf(prefs.getString("email", "").takeIf { !prefs.getString("refresh_token", "").isNullOrBlank() }.orEmpty())
-    var autoSync by mutableStateOf(prefs.getBoolean("auto_sync", true))
+    var autoSync by mutableStateOf(prefs.getBoolean("auto_sync",
+        m.host.getSharedPreferences("gnom_supabase_sync", Context.MODE_PRIVATE).getBoolean("auto_sync", true)))
     var busy by mutableStateOf(false)
     var status by mutableStateOf("")
     var remoteSummary by mutableStateOf("")
