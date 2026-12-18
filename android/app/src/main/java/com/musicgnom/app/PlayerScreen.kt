@@ -181,6 +181,8 @@ private fun PlayerStage(m: PlayerModel) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hasSongs = m.feed.isNotEmpty()
     var grid by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
+    var dense by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
+    val target = remember(m.lib.selected) { GridTarget() }
     LaunchedEffect(hasSongs, m.guide.current != null, m.sheet) {
         if (!hasSongs || m.guide.current != null || m.sheet == "mix") grid = false
     }
@@ -192,7 +194,7 @@ private fun PlayerStage(m: PlayerModel) {
         if (!hasSongs || m.adding) expanded = false
     }
     BackHandler(enabled = (grid || expanded) && m.sheet.isEmpty()) {
-        if (grid) grid = false else expanded = false
+        if (grid && dense) dense = false else if (grid) grid = false else expanded = false
     }
     val fullDrag = remember { mutableFloatStateOf(-1f) }
     val dragging by remember { derivedStateOf { fullDrag.floatValue >= 0f } }
@@ -229,9 +231,22 @@ private fun PlayerStage(m: PlayerModel) {
     val fullCard = remember {
         derivedStateOf { IntSize(stageSize.value.width, (stageSize.value.height - controlsHeight.intValue).coerceAtLeast(0)) }
     }
+    val pinch = if (!hasSongs) Modifier else Modifier.cardPinch(grid, expanded, dense, target, fullDrag) { path, id ->
+        when (path) {
+            ZoomPath.FULL -> toggle()
+            ZoomPath.DENSITY -> dense = !dense
+            ZoomPath.GRID -> {
+                if (grid && id != null) {
+                    val index = m.feed.indexOfFirst { it.id == id }
+                    if (index >= 0 && index != m.index) m.play(index)
+                }
+                grid = !grid
+            }
+        }
+    }
     val behind = if (expanded) Modifier.clearAndSetSemantics {} else Modifier
     Layout(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(10.dp).onSizeChanged { stageSize.value = it },
+        modifier = Modifier.fillMaxSize().then(pinch).safeDrawingPadding().padding(10.dp).onSizeChanged { stageSize.value = it },
         content = {
             Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
             Box(behind) { Sidebar(m) }
@@ -242,22 +257,13 @@ private fun PlayerStage(m: PlayerModel) {
                         else if (normalDeckHeight.intValue == 0) normalDeckHeight.intValue = (sz.height * .72f).roundToInt()
                     }) {
                     if (!hasSongs) EmptyFeedCard(m)
-                    else CardTransition(grid, expanded, fullDrag, returningFromGrid, { path, id ->
-                        when {
-                            path == ZoomPath.FULL -> toggle()
-                            !grid -> grid = true
-                            else -> {
-                                val index = m.feed.indexOfFirst { it.id == id }
-                                if (index >= 0) {
-                                    if (index != m.index) m.play(index)
-                                    grid = false
-                                }
-                            }
-                        }
-                    }) { compact, target, bounds ->
-                        if (compact) TrackGrid(m, target, bounds) { grid = false }
-                        else Deck(m, expanded, progress, toggle, fullCard, normalDeckHeight.intValue, bounds, grid,
-                            if (grid) target.preview else null)
+                    else CardTransition(grid, target, returningFromGrid) { compact, cells, bounds ->
+                        if (compact) {
+                            // Keep the tapped tile in its column until the outgoing grid is gone.
+                            DisposableEffect(cells) { onDispose { dense = false } }
+                            TrackGrid(m, dense, { dense = !dense }, cells, bounds) { grid = false }
+                        } else Deck(m, expanded, progress, toggle, fullCard, normalDeckHeight.intValue, bounds, grid,
+                            if (grid) target.preview else null) { grid = true }
                     }
                 }
                 Transport(m, Modifier.onSizeChanged { controlsHeight.intValue = it.height })
@@ -299,9 +305,9 @@ private fun PlayerStage(m: PlayerModel) {
 }
 
 @Composable
-private fun ExpandButton(expanded: Boolean, progress: State<Float>, onClick: () -> Unit) {
+private fun CardViewButton(expanded: Boolean, progress: State<Float>, onClick: () -> Unit, gridIcon: Boolean = false) {
     val p = LocalPalette.current
-    val description = if (expanded) "Свернуть плеер" else "Развернуть плеер"
+    val description = if (gridIcon) "Сетка треков" else if (expanded) "Свернуть плеер" else "Развернуть плеер"
     Box(
         Modifier.size(48.dp)
             .semantics { contentDescription = description }
@@ -316,6 +322,14 @@ private fun ExpandButton(expanded: Boolean, progress: State<Float>, onClick: () 
             contentAlignment = Alignment.Center,
         ) {
             Canvas(Modifier.size(20.dp)) {
+                if (gridIcon) {
+                    val side = size.width * .32f
+                    repeat(4) { i ->
+                        drawRoundRect(p.textSoft, Offset(size.width * (.12f + .44f * (i % 2)),
+                            size.height * (.12f + .44f * (i / 2))), Size(side, side), CornerRadius(1.5.dp.toPx()))
+                    }
+                    return@Canvas
+                }
                 val span = size.width * .225f
                 val inset = size.width * .14f
                 val pivot = Offset(inset + span / 2f, inset + span / 2f)
@@ -591,7 +605,7 @@ private fun VolumeRail15(
 
 @Composable
 private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>,
-    lockedNormalHeightPx: Int, cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?,
+    lockedNormalHeightPx: Int, cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?, openGrid: () -> Unit,
 ) {
     val feed = m.feed
     val count = feed.size
@@ -702,7 +716,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
                 val song = feed[page % count]
                 val isActive = page == pager.settledPage
                 TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, fullCard,
-                    if (isActive) cardBounds(song.id) else Modifier)
+                    if (isActive) cardBounds(song.id) else Modifier, openGrid)
             }
         },
     ) { measurables, constraints ->
@@ -747,6 +761,7 @@ private fun TrackCard(
     isScrolling: () -> Boolean,
     fullCard: State<IntSize>,
     sharedCard: Modifier,
+    openGrid: () -> Unit,
 ) {
     val p = LocalPalette.current
     val art by cover(m, s)
@@ -924,7 +939,12 @@ private fun TrackCard(
 
                 if (active) {
                     Box(Modifier.align(Alignment.TopEnd).padding(3.dp).guideTarget(m, Hint.EXPAND)) {
-                        ExpandButton(expanded, progress, toggle)
+                        CardViewButton(expanded, progress, toggle)
+                    }
+                    if (!expanded) {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = 43.dp)) {
+                            CardViewButton(false, progress, openGrid, gridIcon = true)
+                        }
                     }
                 }
 
@@ -977,7 +997,7 @@ private fun TrackCard(
                     isScrolling = isScrolling,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 40.dp, start = 3.dp, end = 3.dp)
+                        .padding(bottom = 40.dp, start = 3.dp, end = if (expanded) 3.dp else 51.dp)
                         .fillMaxWidth()
                         .height(34.dp),
                 )

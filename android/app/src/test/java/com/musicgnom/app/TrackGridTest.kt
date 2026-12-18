@@ -1,7 +1,6 @@
 package com.musicgnom.app
 
 import androidx.compose.animation.core.*
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,9 +9,9 @@ class TrackGridTest {
     @Test fun interruptedOpeningRetracesPositionSizeAndOpacityWithoutSnapping() {
         val cell = Rect(160f, 230f, 300f, 390f)
         val normal = Rect(0f, 60f, 300f, 380f)
-        val bounds = TargetBasedAnimation(cardMotion(cell, normal), Rect.VectorConverter, cell, normal)
-        val fade = TargetBasedAnimation(surfaceFade(false, false), Float.VectorConverter, 1f, 0f)
-        fun time(f: Float) = (f * (TRAVEL_MS + SCALE_MS) * 1_000_000L).toLong()
+        val bounds = TargetBasedAnimation(cardMotion(), Rect.VectorConverter, cell, normal)
+        val fade = TargetBasedAnimation(surfaceFade(false), Float.VectorConverter, 1f, 0f)
+        fun time(f: Float) = (f * ZOOM_MS * 1_000_000L).toLong()
         for (frame in listOf(.05f, .32f, .6f, .98f)) {
             val reverse = GridScrub(true, frame, false)
             assertEquals(frame, reverse.position(0f), 0f)
@@ -31,14 +30,6 @@ class TrackGridTest {
         }
     }
 
-    @Test fun tileWaitsUntilHalfAndRetracesWhenReversed() {
-        for (i in 0..50) assertEquals(0f, tileProgress(i / 100f), 0f)
-        assertEquals(.02f, tileProgress(.51f), .001f)
-        assertEquals(.5f, tileProgress(.75f), 0f)
-        assertEquals(1f, tileProgress(1f), 0f)
-        assertEquals(0f, tileProgress(.4f), 0f)
-    }
-
     @Test fun rapidRegrabsPreserveTheCurrentFrameInBothDirections() {
         for (fromGrid in listOf(true, false)) {
             var frame = .55f
@@ -50,7 +41,7 @@ class TrackGridTest {
                 assertTrue(if (reverse) next < frame else next > frame)
                 frame = next
             }
-            assertEquals(zoomTime(fromGrid, 1f), GridScrub(fromGrid, 0f, fromGrid).position(1f), 0f)
+            assertEquals(1f, GridScrub(fromGrid, 0f, fromGrid).position(1f), 0f)
         }
     }
 
@@ -60,14 +51,14 @@ class TrackGridTest {
             val cell = Rect(x, 24f, x + 140f, 184f)
             val from = if (opening) cell else normal
             val to = if (opening) normal else cell
-            val bounds = TargetBasedAnimation(cardMotion(from, to), Rect.VectorConverter, from, to)
-            val alpha = TargetBasedAnimation(surfaceFade(!opening, !opening), Float.VectorConverter,
+            val bounds = TargetBasedAnimation(cardMotion(), Rect.VectorConverter, from, to)
+            val alpha = TargetBasedAnimation(surfaceFade(!opening), Float.VectorConverter,
                 if (opening) 1f else 0f, if (opening) 0f else 1f)
             for (step in 0..20) {
                 val part = step / 20f
-                val time = (zoomTime(opening, part) * (TRAVEL_MS + SCALE_MS) + .5f).toLong() * 1_000_000L
+                val time = (part * ZOOM_MS + .5f).toLong() * 1_000_000L
                 val rect = bounds.getValueFromNanos(time)
-                val remaining = if (opening) (1f - part) * (1f - part) else 0f
+                val remaining = if (opening) 1f - part else part
                 val center = normal.center + (cell.center - normal.center) * remaining
                 assertEquals(center.x, rect.center.x, .01f)
                 assertEquals(center.y, rect.center.y, .01f)
@@ -78,12 +69,27 @@ class TrackGridTest {
         }
     }
 
+    @Test fun compactCellMovesAndShrinksTogetherThroughoutPinch() {
+        val card = Rect(0f, 60f, 300f, 380f)
+        val tile = Rect(234f, 10f, 300f, 80f)
+        val animation = TargetBasedAnimation(cardMotion(), Rect.VectorConverter, card, tile)
+        var previous = card
+        for (ms in 1..ZOOM_MS) {
+            val frame = animation.getValueFromNanos(ms * 1_000_000L)
+            assertTrue(frame.width < previous.width && frame.height < previous.height)
+            assertTrue((frame.center - tile.center).getDistance() <
+                (previous.center - tile.center).getDistance())
+            previous = frame
+        }
+        assertEquals(tile, previous)
+    }
+
     @Test fun spreadMovesAndScalesEvenOnTheFirstFrame() {
         val cell = Rect(160f, 230f, 300f, 390f)
         val normal = Rect(0f, 60f, 300f, 380f)
-        val animation = TargetBasedAnimation(cardMotion(cell, normal), Rect.VectorConverter, cell, normal)
+        val animation = TargetBasedAnimation(cardMotion(), Rect.VectorConverter, cell, normal)
         var previous = cell
-        for (ms in 1..(TRAVEL_MS + SCALE_MS)) {
+        for (ms in 1..ZOOM_MS) {
             val frame = animation.getValueFromNanos(ms * 1_000_000L)
             assertTrue(frame.width > previous.width && frame.height > previous.height)
             assertTrue((frame.center - normal.center).getDistance() <
@@ -91,17 +97,6 @@ class TrackGridTest {
             previous = frame
         }
         assertEquals(normal, previous)
-    }
-
-    @Test fun heldCardKeepsCenterAndInterpolatesSize() {
-        val large = Rect(0f, 60f, 300f, 380f)
-        val cell = Rect(160f, 24f, 300f, 184f)
-        val center = Offset(150f, 190f)
-        val half = centeredCard(large, cell, center, .5f)
-        assertEquals(center, half.center)
-        assertEquals(220f, half.width, .001f)
-        assertEquals(half, centeredCard(cell, large, center, .5f))
-        assertEquals(cell.size, centeredCard(large, cell, center, 1f).size)
     }
 
     @Test fun automaticDownloadDestinationHonorsToggleAndPreservesExistingSongs() {
@@ -119,7 +114,9 @@ class TrackGridTest {
         assertEquals(ZoomPath.FULL, zoomPath(false, true, false))
         assertEquals(ZoomPath.GRID, zoomPath(false, false, false))
         assertNull(zoomPath(false, true, true))
-        assertNull(zoomPath(true, false, false))
+        assertEquals(ZoomPath.DENSITY, zoomPath(true, false, false))
+        assertEquals(ZoomPath.DENSITY, zoomPath(true, false, true, dense = true))
+        assertNull(zoomPath(true, false, false, dense = true))
         assertTrue(gridPinch(18f, 0f, 65f, 0f, 26f, true))
     }
 
