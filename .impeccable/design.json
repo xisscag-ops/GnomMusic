@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T18:12:17+03:00",
+  "title": "Design System: GnomMusic",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "canonical": "#5DF8D0",
+        "displayName": "Мята",
+        "role": "primary",
+        "tonalRamp": [
+          "#15382f",
+          "#246051",
+          "#358d76",
+          "#46b99c",
+          "#56e6c1",
+          "#80fada",
+          "#b6fcea",
+          "#e7fef8"
+        ]
+      },
+      "ink": {
+        "canonical": "#06161E",
+        "displayName": "Тёмный фон",
+        "role": "neutral",
+        "tonalRamp": [
+          "#1b2a31",
+          "#39454c",
+          "#596469",
+          "#798286",
+          "#99a0a3",
+          "#b9bec0",
+          "#d7d9db",
+          "#f2f2f3"
+        ]
+      },
+      "pillDark": {
+        "canonical": "#0A1119",
+        "displayName": "Знак на кнопке",
+        "role": "neutral",
+        "tonalRamp": [
+          "#1f262d",
+          "#3c4248",
+          "#5c6166",
+          "#7b7f84",
+          "#9b9ea1",
+          "#bbbdbf",
+          "#d8d9da",
+          "#f2f2f3"
+        ]
+      },
+      "textMuted": {
+        "canonical": "#C4CDD6",
+        "displayName": "Вторичный текст",
+        "role": "neutral",
+        "tonalRamp": [
+          "#252628",
+          "#3f4245",
+          "#5d6165",
+          "#7a8085",
+          "#979ea5",
+          "#b4bdc5",
+          "#d2d9e0",
+          "#f0f2f5"
+        ]
+      },
+      "discFill": {
+        "canonical": "#102E30",
+        "displayName": "Винил",
+        "role": "neutral",
+        "tonalRamp": [
+          "#173436",
+          "#354e50",
+          "#566b6c",
+          "#768889",
+          "#97a4a5",
+          "#b8c1c1",
+          "#d6dbdb",
+          "#f1f3f3"
+        ]
+      },
+      "labelFill": {
+        "canonical": "#43A993",
+        "displayName": "Этикетка",
+        "role": "secondary",
+        "tonalRamp": [
+          "#163730",
+          "#265f53",
+          "#378b79",
+          "#50af9a",
+          "#7ac2b3",
+          "#a4d5cb",
+          "#cbe7e1",
+          "#eef7f5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "playlist": {
+        "displayName": "Название плейлиста",
+        "purpose": "Подпись на полке"
+      }
+    },
+    "motion": [
+      {
+        "name": "playShape",
+        "value": "220ms",
+        "purpose": "Смена формы кнопки воспроизведения"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Воспроизвести",
+      "kind": "button",
+      "refersTo": "play",
+      "description": "Воспроизвести",
+      "html": "<button class=\"ds-play\" aria-label=\"Воспроизвести\"><svg width=\"28\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M8 5v14l11-7z\"/></svg></button>",
+      "css": ".ds-play{display:grid;place-items:center;border:0;background:#06161E;color:#5DF8D0;background:#5DF8D0;color:#0A1119;width:100px;height:64px;border-radius:32px;transition:border-radius 220ms}.ds-play:hover{filter:brightness(1.1)}.ds-play:focus-visible{outline:2px solid #5DF8D0}.ds-play:active{opacity:.8}"
+    },
+    {
+      "name": "Пауза",
+      "kind": "button",
+      "refersTo": "pause",
+      "description": "Пауза",
+      "html": "<button class=\"ds-pause\" aria-label=\"Пауза\"><svg width=\"28\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M6 5h4v14H6zM14 5h4v14h-4z\"/></svg></button>",
+      "css": ".ds-pause{display:grid;place-items:center;border:0;background:#06161E;color:#5DF8D0;background:#5DF8D0;color:#0A1119;width:100px;height:64px;border-radius:20px;transition:border-radius 220ms}.ds-pause:hover{filter:brightness(1.1)}.ds-pause:focus-visible{outline:2px solid #5DF8D0}.ds-pause:active{opacity:.8}"
+    },
+    {
+      "name": "Следующий трек",
+      "kind": "button",
+      "refersTo": "skip",
+      "description": "Следующий трек",
+      "html": "<button class=\"ds-skip\" aria-label=\"Следующий трек\"><svg width=\"24\" viewBox=\"0 0 24 24\" fill=\"currentColor\"><path d=\"M5 5v14l10-7zM16 5h3v14h-3z\"/></svg></button>",
+      "css": ".ds-skip{display:grid;place-items:center;border:0;background:#06161E;color:#5DF8D0;width:48px;height:48px;color:#C4CDD6}.ds-skip:hover{filter:brightness(1.1)}.ds-skip:focus-visible{outline:2px solid #5DF8D0}.ds-skip:active{opacity:.8}"
+    },
+    {
+      "name": "Выбранный плейлист",
+      "kind": "button",
+      "refersTo": "playlist",
+      "description": "Выбранный плейлист",
+      "html": "<button class=\"ds-playlist\" aria-label=\"Выбранный плейлист\">Избранное</button>",
+      "css": ".ds-playlist{display:grid;place-items:center;border:0;background:#06161E;color:#5DF8D0;font:500 12px system-ui;padding:12px}.ds-playlist:hover{filter:brightness(1.1)}.ds-playlist:focus-visible{outline:2px solid #5DF8D0}.ds-playlist:active{opacity:.8}"
+    },
+    {
+      "name": "Пластинка",
+      "kind": "custom",
+      "refersTo": "vinyl",
+      "description": "Пластинка",
+      "html": "<button class=\"ds-vinyl\" aria-label=\"Пластинка\"></button>",
+      "css": ".ds-vinyl{display:grid;place-items:center;border:0;background:#06161E;color:#5DF8D0;width:78px;height:78px;border-radius:50%;background:radial-gradient(#06161E 3%,#43A993 4% 28%,transparent 29%),repeating-radial-gradient(#102E30 0 3px,#1A4C46 4px)}.ds-vinyl:hover{filter:brightness(1.1)}.ds-vinyl:focus-visible{outline:2px solid #5DF8D0}.ds-vinyl:active{opacity:.8}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Конверт виниловой пластинки",
+    "overview": "Обложка и пластинка образуют единую композицию. Под ней расположены шкала времени и кнопки проигрывателя. Нижняя полка позволяет выбрать следующий плейлист одной рукой.",
+    "keyCharacteristics": [
+      "Вертикальная лента треков",
+      "Крупный диск с тонармом",
+      "Акцентная кнопка в центре ряда"
+    ],
+    "rules": [],
+    "dos": [
+      "Проверять длинные названия во всех четырёх масштабах.",
+      "Подписывать действия для TalkBack."
+    ],
+    "donts": [
+      "Не накладывать светлые подписи на светлые участки обложки без затемнения."
+    ]
+  }
+}

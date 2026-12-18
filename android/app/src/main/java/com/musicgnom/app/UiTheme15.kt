@@ -1,5 +1,6 @@
 package com.musicgnom.app
 
+import org.json.JSONObject
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -78,6 +79,37 @@ internal data class GnomPalette(
     val textureRes: Int,
     val vinyl: VinylColors,
 )
+
+internal val JSONObject.classicPlayer: Boolean get() = optString("playerLayout") == "classic"
+internal val JSONObject.playerThemeKey: String get() = if (classicPlayer) "theme" else "studioTheme"
+internal val JSONObject.playerTheme: String get() = optString(playerThemeKey).takeIf { it in themeIds } ?: "green"
+
+internal val themeIds = listOf("green", "taupe", "sand", "lavender")
+internal val classicLabels = listOf("Зелёный", "Камень", "Песок", "Лаванда")
+internal val studioLabels = listOf("Прилив", "Коралл", "Мёд", "Ирис")
+
+// Keep the original appearance and widget settings intact when switching layouts.
+internal fun playerPalette(classic: Boolean, theme: String, glass: Boolean): GnomPalette {
+    if (classic) return paletteFor(theme, glass)
+    val base = paletteFor(theme, false)
+    val (bg, surface, accent) = when (theme) {
+        "taupe" -> Triple(Color(0xFF1B1215), Color(0xFF302127), Color(0xFFFF9887))
+        "sand" -> Triple(Color(0xFF191610), Color(0xFF302A20), Color(0xFFFFCC65))
+        "lavender" -> Triple(Color(0xFF141329), Color(0xFF272541), Color(0xFFBEADFF))
+        else -> Triple(Color(0xFF09151C), Color(0xFF132933), Color(0xFF70E5CE))
+    }
+    val raised = lerp(surface, accent, .10f)
+    val text = lerp(Color.White, accent, .07f)
+    val muted = lerp(text, surface, .30f)
+    return base.copy(
+        bgApp = bg, ink = bg, surface = surface, raised = raised, well = lerp(bg, surface, .54f),
+        accent = accent, borderAccentDim = accent.copy(.40f), borderSoft = text.copy(.13f),
+        textLight = text, textSoft = lerp(text, surface, .10f), textMuted = muted, textDim = muted,
+        iconDark = text, iconMuted = muted, surfaceDark = bg, surfaceSubtle = raised,
+        vinyl = base.vinyl.copy(labelFill = lerp(surface, accent, .67f), labelStroke = accent,
+            labelSheen = text, armBody = lerp(text, accent, .3f), armSheen = text)
+    )
+}
 
 internal fun paletteFor(theme: String, glass: Boolean): GnomPalette {
     val id = when (theme) {

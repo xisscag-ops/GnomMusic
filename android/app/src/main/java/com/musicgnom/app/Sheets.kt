@@ -1444,39 +1444,44 @@ private fun SettingsSheet(m: PlayerModel) {
         m.guide.start(m.feed.isNotEmpty())
     }
 
-    SectionHeader("Оформление", first = true)
-
-    // Appearance segmented tabs: Жидкое стекло / Обычный
+    val classic = options.classicPlayer
+    SectionHeader("Интерфейс плеера", first = true)
     GnomSegmentedTabs(
-        leftLabel = "Жидкое стекло",
-        rightLabel = "Обычный",
-        selectedRight = options.text("appearance") == "plain",
-        onSelect = { plain -> m.set("appearance", if (plain) "plain" else "glass") },
+        leftLabel = "Новый",
+        rightLabel = "Классический",
+        selectedRight = classic,
+        onSelect = { if (it != classic) m.set("playerLayout", if (it) "classic" else "studio") },
     )
+    Text(if (classic) "Громкость и меню справа от обложки" else "Громкость и меню под кнопками воспроизведения",
+        style = MaterialTheme.typography.bodySmall, color = p.textMuted)
 
-    // 4-column Theme Switcher with mini vinyl swatches (exact v1.5 .theme-switcher)
-    val themes = listOf(
-        Triple("green", "Зелёный", (if (p.glass) Color(0xFF5DF8D0) else Color(0xFFC4F54A)) to (if (p.glass) Color(0xFF165A53) else Color(0xFF566A10))),
-        Triple("taupe", "Камень", Color(0xFFE3C0A2) to Color(0xFF6B5B54)),
-        Triple("sand", "Песок", Color(0xFFFFD3A2) to Color(0xFFAA7A50)),
-        Triple("lavender", "Лаванда", Color(0xFFCBB6FF) to Color(0xFF665C90)),
-    )
-    val activeTheme = options.text("theme").ifBlank { "green" }
-
+    SectionHeader("Оформление")
+    if (classic) {
+        GnomSegmentedTabs(
+            leftLabel = "Жидкое стекло",
+            rightLabel = "Обычный",
+            selectedRight = options.text("appearance") == "plain",
+            onSelect = { plain -> m.set("appearance", if (plain) "plain" else "glass") },
+        )
+    }
+    val activeTheme = options.playerTheme
+    val labels = if (classic) classicLabels else studioLabels
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        themes.forEach { (id, label, colors) ->
+        themeIds.forEachIndexed { index, id ->
+            val label = labels[index]
+            val sample = remember(classic, p.glass, id) { playerPalette(classic, id, p.glass) }
             val isActive = activeTheme == id
             Column(
                 Modifier
                     .weight(1f)
                     .sheetGroupSurface(p, 16.dp, highlighted = isActive)
-                    .clickable { m.set("theme", id) }
+                    .clickable { m.set(options.playerThemeKey, id) }
                     .padding(vertical = 10.dp, horizontal = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    MiniVinylSwatch(colors.first, colors.second, Modifier.size(38.dp))
+                    MiniVinylSwatch(sample.accent, sample.vinyl.labelFill, Modifier.size(38.dp))
                     if (isActive) {
                         Box(
                             Modifier

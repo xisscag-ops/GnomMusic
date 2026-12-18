@@ -26,13 +26,13 @@ import androidx.compose.ui.unit.sp
 internal enum class Hint(val title: String, val body: String) {
     FEED("Лента треков", "Сведите пальцы для перехода в сетку. Разведите их на миниатюре, чтобы открыть трек, и ещё раз на карточке, чтобы развернуть плеер на весь экран."),
     RECORD("Пластинка", "Одно нажатие ставит музыку на паузу или продолжает её. Два нажатия добавляют трек в любимые. Удерживайте пластинку, чтобы открыть меню."),
-    EXPAND("На весь экран", "Нажмите на стрелки, чтобы развернуть плеер. Повторное нажатие вернёт плейлисты и громкость."),
+    EXPAND("На весь экран", "Нажмите на стрелки, чтобы развернуть плеер. Повторное нажатие вернёт плейлисты."),
     CONTROLS("Воспроизведение", "Перетащите ползунок для перемотки. Кнопки по краям включают повтор и случайный порядок."),
     SHELF("Плейлисты", "Нажмите один раз, чтобы открыть список песен, дважды — чтобы начать слушать. Удерживайте плейлист для редактирования."),
     ADD("Добавить песню", "Нажмите плюс и выберите плейлист. Чтобы выйти из режима добавления, нажмите крестик."),
     SEARCH("Поиск", "Введите название песни или имя исполнителя. В результатах с пометкой «Только превью» доступен фрагмент."),
     EQ("Эквалайзер", "Настройте частоты и добавьте реверберацию прямо во время воспроизведения."),
-    VOLUME("Громкость", "Ведите пальцем вверх или вниз по шкале справа, чтобы менять громкость музыки."),
+    VOLUME("Громкость", "Проведите по шкале под кнопкой паузы вправо, чтобы увеличить громкость, или влево, чтобы уменьшить."),
     SETTINGS("Настройки", "Здесь можно изменить оформление, настроить обложки и снова запустить инструкцию.")
 }
 
@@ -67,7 +67,7 @@ internal fun Modifier.guideTarget(m: PlayerModel, hint: Hint, active: Boolean = 
 }
 
 @Composable
-internal fun GuideOverlay(guide: PlayerGuide) {
+internal fun GuideOverlay(guide: PlayerGuide, classic: Boolean) {
     val step = guide.current ?: return
     val p = LocalPalette.current
     val index = guide.index
@@ -97,7 +97,7 @@ internal fun GuideOverlay(guide: PlayerGuide) {
             val shape = RoundedCornerShape(24.dp)
             Column(
                 Modifier.align(if (below) Alignment.BottomCenter else Alignment.TopCenter)
-                    .safeDrawingPadding().padding(end = if (step == Hint.VOLUME) 56.dp else 0.dp).padding(16.dp).widthIn(max = 420.dp).fillMaxWidth()
+                    .safeDrawingPadding().padding(end = if (classic && step == Hint.VOLUME) 56.dp else 0.dp).padding(16.dp).widthIn(max = 420.dp).fillMaxWidth()
                     .graphicsLayer {
                         alpha = entry.value
                         translationY = (1f - entry.value) * (if (below) 14.dp.toPx() else -14.dp.toPx())
@@ -113,7 +113,8 @@ internal fun GuideOverlay(guide: PlayerGuide) {
                 }
                 Text(if (emptyFeed) "Первая песня" else step.title, color = p.textLight, fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text(if (emptyFeed) "Нажмите «Загрузить треки», чтобы добавить музыку с устройства. После загрузки листайте песни вверх и вниз." else step.body,
+                Text(if (classic && step == Hint.VOLUME) "Ведите пальцем вверх или вниз по шкале справа, чтобы менять громкость музыки."
+                    else if (emptyFeed) "Нажмите «Загрузить треки», чтобы добавить музыку с устройства. После загрузки листайте песни вверх и вниз." else step.body,
                     color = p.textSoft, fontSize = 15.sp, lineHeight = 21.sp)
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {

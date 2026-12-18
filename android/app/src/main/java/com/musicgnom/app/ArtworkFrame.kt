@@ -19,3 +19,15 @@ internal fun artworkFrame(
     val y = (height - h + (top - bottom) * progress.coerceIn(0f, 1f)) * .5f
     return Rect(x, y, x + w, y + h)
 }
+
+// Coordinates are relative to the artwork above the caption, including the top buttons.
+internal data class CoverControls(val gridOnTop: Boolean, val speedY: Int, val speedHeight: Int)
+
+internal fun coverControls(height: Int, button: Int, grid: Boolean, density: Float): CoverControls {
+    val gap = (14 * density).roundToInt()
+    val room = (height - button - 2 * gap).coerceAtLeast(0)
+    val gridOnTop = grid && room - button < (120 * density).roundToInt()
+    val available = if (grid && !gridOnTop) room - button else room
+    val speedHeight = min(available, (216 * density).roundToInt())
+    return CoverControls(gridOnTop, button + gap + (available - speedHeight) / 2, speedHeight)
+}

@@ -4,6 +4,9 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -100,9 +103,10 @@ private val TonearmSheenPath = Path().apply {
 
 @Composable
 internal fun GnomPlayer(m: PlayerModel) {
-    val theme = m.options.text("theme")
-    val glass = m.options.text("appearance") != "plain"
-    val palette = remember(theme, glass) { paletteFor(theme, glass) }
+    val classic = m.options.classicPlayer
+    val theme = m.options.playerTheme
+    val glass = classic && m.options.text("appearance") != "plain"
+    val palette = remember(classic, theme, glass) { playerPalette(classic, theme, glass) }
 
     val colors = remember(palette) {
         darkColorScheme(
@@ -170,7 +174,7 @@ internal fun GnomPlayer(m: PlayerModel) {
 
                 if (m.sheet.isNotEmpty()) Sheets(m)
                 else if (m.newsVisible && m.guide.current == null) NewsBanner(m)
-                else if (m.guide.current != null) GuideOverlay(m.guide)
+                else if (m.guide.current != null) GuideOverlay(m.guide, classic)
             }
         }
     }
@@ -178,6 +182,7 @@ internal fun GnomPlayer(m: PlayerModel) {
 
 @Composable
 private fun PlayerStage(m: PlayerModel) {
+    val classic = m.options.classicPlayer
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hasSongs = m.feed.isNotEmpty()
     var grid by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
@@ -249,7 +254,7 @@ private fun PlayerStage(m: PlayerModel) {
         modifier = Modifier.fillMaxSize().then(pinch).safeDrawingPadding().padding(10.dp).onSizeChanged { stageSize.value = it },
         content = {
             Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
-            Box(behind) { Sidebar(m) }
+            Box(behind) { if (classic) ClassicSidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
                     .onSizeChanged { sz ->
@@ -266,27 +271,37 @@ private fun PlayerStage(m: PlayerModel) {
                             if (grid) target.preview else null) { grid = true }
                     }
                 }
-                Transport(m, Modifier.onSizeChanged { controlsHeight.intValue = it.height })
+                val controls = Modifier.onSizeChanged { controlsHeight.intValue = it.height }
+                if (classic) ClassicTransport(m, controls) else Transport(m, controls)
             }
         },
     ) { children, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val gap = 9.dp.roundToPx()
+        val side = !classic && height < 510.dp.roundToPx() && width >= 580.dp.roundToPx()
         val rail = children[1].measure(Constraints(maxWidth = width, maxHeight = height))
-        val normalWidth = (width - rail.width - gap).coerceAtLeast(0)
-        val shelf = children[0].measure(Constraints.fixedWidth(normalWidth).copy(maxHeight = height))
+        val panelWidth = when {
+            classic -> (width - rail.width - gap).coerceAtLeast(0)
+            side -> minOf(width / 2, 380.dp.roundToPx())
+            else -> width
+        }
+        val shelf = children[0].measure(Constraints.fixedWidth(panelWidth).copy(maxHeight = height))
         val t = progress.value.coerceIn(0f, 1f)
-        val normalHeight = (height - shelf.height - gap).coerceAtLeast(0)
-        val playerWidth = (normalWidth + (width - normalWidth) * t).roundToInt()
-        val playerHeight = (normalHeight + (height - normalHeight) * t).roundToInt().coerceAtLeast(0)
-        val player = children[2].measure(Constraints.fixed(playerWidth, playerHeight))
+        val bottom = if (side) 0 else ((shelf.height + gap) * (1f - t)).roundToInt()
+        val right = when {
+            side -> panelWidth + gap
+            classic -> width - panelWidth
+            else -> 0
+        }
+        val playerWidth = width - (right * (1f - t)).roundToInt()
+        val player = children[2].measure(Constraints.fixed(playerWidth, (height - bottom).coerceAtLeast(0)))
         layout(width, height) {
             if (t < 0.995f) {
                 val inv = 1f - t
                 val opacity = inv * inv
                 val panelScale = 1f - 0.03f * t
-                shelf.placeRelativeWithLayer(0, height - shelf.height) {
+                shelf.placeRelativeWithLayer(if (side) width - panelWidth else 0, height - shelf.height) {
                     alpha = opacity
                     translationY = t * (shelf.height * 0.28f)
                     scaleX = panelScale
@@ -294,7 +309,7 @@ private fun PlayerStage(m: PlayerModel) {
                 }
                 rail.placeRelativeWithLayer(width - rail.width, 0) {
                     alpha = opacity
-                    translationX = t * (rail.width * 0.35f)
+                    translationX = t * rail.width * .35f
                     scaleX = panelScale
                     scaleY = panelScale
                 }
@@ -401,206 +416,65 @@ private fun EmptyFeedCard(m: PlayerModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sidebar(m: PlayerModel) {
-    val p = LocalPalette.current
-
-    Column(
-        Modifier.width(46.dp).fillMaxHeight(),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .height(112.dp)
-                .glassPanel(p, 24.dp)
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceEvenly,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                Modifier.size(32.dp).guideTarget(m, Hint.SEARCH).clip(CircleShape).clickable { m.sheet = "search" },
-                contentAlignment = Alignment.Center,
-            ) {
-                IconSearch15(p.iconDark)
-            }
-            Box(
-                Modifier.size(32.dp).guideTarget(m, Hint.EQ).clip(CircleShape).clickable { m.sheet = "eq" },
-                contentAlignment = Alignment.Center,
-            ) {
-                IconEq15(p.iconDark)
-            }
-            Box(
-                Modifier.size(32.dp).guideTarget(m, Hint.SETTINGS).clip(CircleShape).clickable { m.sheet = "settings" },
-                contentAlignment = Alignment.Center,
-            ) {
-                IconGear15(p.iconDark, if (p.glass) p.ink else p.surface)
-            }
-        }
-
-        VolumePanel(m, Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.VOLUME))
-    }
-}
-
-@Composable
-private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
+private fun PlayerToolbar(m: PlayerModel) {
     val p = LocalPalette.current
     val volume = m.musicVolume.state
-    val draggingVol by remember(volume) { derivedStateOf { volume.dragging } }
-    val targetVol by remember(volume) { derivedStateOf { volume.fraction } }
-    var visualVol by remember(volume) { mutableFloatStateOf(volume.fraction) }
-    val displayPercent by remember { derivedStateOf { (visualVol * 100f).roundToInt().coerceIn(0, 100) } }
+    DisposableEffect(volume) { onDispose { if (volume.dragging) volume.drag(false) } }
 
-    // Silky v1.5 exponential inertia glide: starts moving immediately on frame 1, lags slightly on fast drags, glides softly to a stop
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            snapshotFlow { abs(targetVol - visualVol) > 0.0004f }.first { it }
-            var lastNanos = 0L
-            while (abs(targetVol - visualVol) > 0.0004f) {
-                withFrameNanos { now ->
-                    val dtMs = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
-                    lastNanos = now
-                    val tauMs = if (draggingVol) 45f else 95f
-                    val alpha = 1f - exp(-dtMs / tauMs)
-                    visualVol += (targetVol - visualVol) * alpha
+    // Equal side slots keep the track centred on Play, including with large text.
+    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.width(96.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ m.sheet = "search" }, Modifier.guideTarget(m, Hint.SEARCH)
+                .semantics { contentDescription = "Поиск" }) { IconSearch15(p.textLight) }
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (volume.dragging) {
+                    Text("${(volume.fraction * 100).roundToInt()}%", color = p.accent,
+                        style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                } else {
+                    Canvas(Modifier.size(17.dp)) {
+                        val u = size.width / 20
+                        val speaker = Path().apply {
+                            moveTo(u, 7*u); lineTo(5*u, 7*u); lineTo(10*u, 3*u)
+                            lineTo(10*u, 17*u); lineTo(5*u, 13*u); lineTo(u, 13*u); close()
+                        }
+                        drawPath(speaker, p.textMuted)
+                        repeat(2) { i ->
+                            val r = (5 + 3*i)*u
+                            drawArc(p.textMuted, -48f, 96f, false, Offset(10*u-r,10*u-r),
+                                Size(2*r,2*r), style = Stroke(1.6f*u, cap = StrokeCap.Round))
+                        }
+                    }
                 }
             }
-            visualVol = targetVol
+        }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            Slider(
+                value = volume.fraction,
+                onValueChange = {
+                    if (!volume.dragging) volume.drag(true)
+                    volume.move(it)
+                },
+                onValueChangeFinished = { volume.drag(false) },
+                modifier = Modifier.widthIn(max = 100.dp).fillMaxWidth().height(48.dp)
+                    .guideTarget(m, Hint.VOLUME).semantics { contentDescription = "Громкость" },
+                thumb = { Box(Modifier.size(12.dp).background(p.accent, CircleShape)) },
+                track = { state ->
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                        .background(p.textMuted.copy(.30f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(state.value).background(p.accent))
+                    }
+                },
+            )
+        }
+        Row(Modifier.width(96.dp)) {
+            IconButton({ m.sheet = "eq" }, Modifier.guideTarget(m, Hint.EQ)
+                .semantics { contentDescription = "Эквалайзер" }) { IconEq15(p.textLight) }
+            IconButton({ m.sheet = "settings" }, Modifier.guideTarget(m, Hint.SETTINGS)
+                .semantics { contentDescription = "Настройки" }) { IconGear15(p.textLight, p.surface) }
         }
     }
-
-    Column(
-        modifier
-            .glassPanel(p, 24.dp)
-            .padding(top = 10.dp, bottom = 14.dp, start = 4.dp, end = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            displayPercent.toString(),
-            color = p.textLight,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-        VolumeRail15(
-            valueProvider = { visualVol },
-            draggingProvider = { draggingVol },
-            onDragState = volume::drag,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            onChange = volume::move,
-        )
-    }
-}
-
-@Composable
-private fun VolumeRail15(
-    valueProvider: () -> Float,
-    draggingProvider: () -> Boolean,
-    onDragState: (Boolean) -> Unit,
-    modifier: Modifier,
-    onChange: (Float) -> Unit,
-) {
-    val p = LocalPalette.current
-    val latest by rememberUpdatedState(onChange)
-    val latestDrag by rememberUpdatedState(onDragState)
-
-    Box(
-        modifier
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    latestDrag(true)
-                    fun update(y: Float) {
-                        val pad = 14.dp.toPx()
-                        val span = (size.height - pad * 2).coerceAtLeast(1f)
-                        latest((1f - (y - pad) / span).coerceIn(0f, 1f))
-                    }
-                    update(down.position.y)
-                    try {
-                        drag(down.id) {
-                            update(it.position.y)
-                            it.consume()
-                        }
-                    } finally {
-                        latestDrag(false)
-                    }
-                }
-            }
-            .drawWithCache {
-                val cx = size.width / 2f
-                val trackW = 12.dp.toPx()
-                val pad = 14.dp.toPx()
-                val topY = pad
-                val botY = size.height - pad
-                val trackH = (botY - topY).coerceAtLeast(1f)
-                val trackCorner = CornerRadius(trackW / 2f, trackW / 2f)
-                val trackBg = if (p.glass) Color(0x88040910) else p.well
-                val fillColor = p.accent.copy(alpha = if (p.glass) 0.48f else 0.55f)
-                val tickColor = if (p.glass) Color.White.copy(alpha = 0.48f) else p.textMuted.copy(alpha = 0.55f)
-                val tickX0 = cx - trackW / 2f + 1.5.dp.toPx()
-                val tickX1 = cx - trackW / 2f + 5.5.dp.toPx()
-                val tickW = 1.2.dp.toPx()
-
-                val baseR = min(size.width * 0.36f, 12.5.dp.toPx())
-                val dragR = baseR * 1.12f
-                val dragGlowR = dragR * 1.9f
-                val idleGlowR = baseR * 1.7f
-                val dragGlowBrush = Brush.radialGradient(listOf(Color.White.copy(alpha = 0.90f), Color.Transparent), Offset.Zero, dragGlowR)
-                val idleGlowBrush = Brush.radialGradient(listOf(p.accent.copy(alpha = 0.38f), Color.Transparent), Offset.Zero, idleGlowR)
-                val glassThumbIdle = Brush.radialGradient(
-                    colors = listOf(Color.White, p.accent, Color.White.copy(alpha = 0.7f)),
-                    center = Offset(-baseR * 0.28f, -baseR * 0.35f),
-                    radius = baseR * 1.35f,
-                )
-                val glassThumbDrag = Brush.radialGradient(
-                    colors = listOf(Color.White, p.accent, Color.White.copy(alpha = 0.7f)),
-                    center = Offset(-dragR * 0.28f, -dragR * 0.35f),
-                    radius = dragR * 1.35f,
-                )
-                val strokeIdle = Stroke(1.dp.toPx())
-                val strokeDrag = Stroke(1.6.dp.toPx())
-                val strokePlainDrag = Stroke(2.dp.toPx())
-
-                onDrawBehind {
-                    val value = valueProvider().coerceIn(0f, 1f)
-                    val dragging = draggingProvider()
-                    val thumbY = botY - trackH * value
-
-                    drawRoundRect(trackBg, Offset(cx - trackW / 2f, 0f), Size(trackW, size.height), trackCorner)
-                    val fillTop = thumbY.coerceIn(0f, size.height)
-                    if (size.height - fillTop > 1f) {
-                        drawRoundRect(fillColor, Offset(cx - trackW / 2f, fillTop), Size(trackW, size.height - fillTop), trackCorner)
-                    }
-                    for (i in 0 until 13) {
-                        val ty = topY + trackH * i / 12f
-                        drawLine(tickColor, Offset(tickX0, ty), Offset(tickX1, ty), tickW, StrokeCap.Round)
-                    }
-
-                    val r = if (dragging) dragR else baseR
-                    translate(cx, thumbY) {
-                        if (dragging) {
-                            drawCircle(dragGlowBrush, dragGlowR, Offset.Zero)
-                        } else if (p.glass) {
-                            drawCircle(idleGlowBrush, idleGlowR, Offset.Zero)
-                        }
-                        if (p.glass) {
-                            drawCircle(if (dragging) glassThumbDrag else glassThumbIdle, r, Offset.Zero)
-                            drawCircle(
-                                color = if (dragging) Color.White else Color.White.copy(alpha = 0.72f),
-                                radius = r,
-                                center = Offset.Zero,
-                                style = if (dragging) strokeDrag else strokeIdle,
-                            )
-                        } else {
-                            drawCircle(p.accent, r, Offset.Zero)
-                            if (dragging) drawCircle(Color.White, r, Offset.Zero, style = strokePlainDrag)
-                        }
-                    }
-                }
-            }
-    )
 }
 
 @Composable
@@ -691,9 +565,13 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             pager.isScrollInProgress || (t > 0.001f && t < 0.999f)
         }
     }
-    val basePeek = remember(count, lockedNormalHeightPx, density) {
+    val classic = m.options.classicPlayer
+    val basePeek = remember(count, lockedNormalHeightPx, density, classic) {
         if (count <= 1 || lockedNormalHeightPx <= 0) 0.dp
-        else with(density) { minOf(108.dp, lockedNormalHeightPx.toDp() * 0.21f) }
+        else with(density) {
+            if (classic) minOf(108.dp, lockedNormalHeightPx.toDp() * .21f)
+            else minOf(14.dp, lockedNormalHeightPx.toDp() * .04f)
+        }
     }
     val basePeekPx = with(density) { basePeek.roundToPx() }
     val pagerPadding = remember(basePeek) { PaddingValues(top = basePeek) }
@@ -764,6 +642,8 @@ private fun TrackCard(
     openGrid: () -> Unit,
 ) {
     val p = LocalPalette.current
+    val classic = m.options.classicPlayer
+    val captionHeight = if (classic) 40.dp else 52.dp
     val art by cover(m, s)
     val showArt = art != null && !m.options.optBoolean("noCovers")
     var heartTick by remember(s.id) { mutableIntStateOf(0) }
@@ -834,7 +714,7 @@ private fun TrackCard(
             val speedProvider = remember(m) { { m.liveSpeed } }
             val scratchHandler = remember(m) { { rate: Float, persist: Boolean -> m.setLiveSpeed(rate, persist) } }
 
-            // Cover or Vinyl area (above the 40dp caption bar)
+            // Cover or Vinyl area (above the caption bar)
             // Single-tap play/pause is handled strictly on the circular vinyl disc inside Record().
             Box(
                 Modifier
@@ -863,28 +743,11 @@ private fun TrackCard(
                         onScratchSpeed = scratchHandler,
                         mod = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(bottom = 38.dp)
+                            .padding(bottom = if (classic) 38.dp else captionHeight)
                             .guideTarget(m, Hint.RECORD, active)
                             .width(116.dp)
                             .aspectRatio(220f / 206f),
                     )
-                    // Speed control along right edge when cover art is shown (always clear of TopEnd ExpandButton and bottom caption)
-                    if (active) {
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(top = 56.dp, bottom = 58.dp, end = 4.dp),
-                            contentAlignment = Alignment.CenterEnd,
-                        ) {
-                            SpeedControl15(
-                                m = m,
-                                modifier = Modifier
-                                    .width(52.dp)
-                                    .fillMaxHeight(0.84f)
-                                    .heightIn(max = 216.dp),
-                            )
-                        }
-                    }
                 } else {
                     // Full centered vinyl stage with guaranteed clearance below TopEnd ExpandButton and above bottom spectrum/caption (zero subcomposition!)
                     Box(
@@ -938,12 +801,17 @@ private fun TrackCard(
                 }
 
                 if (active) {
-                    Box(Modifier.align(Alignment.TopEnd).padding(3.dp).guideTarget(m, Hint.EXPAND)) {
-                        CardViewButton(expanded, progress, toggle)
-                    }
-                    if (!expanded) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = 43.dp)) {
-                            CardViewButton(false, progress, openGrid, gridIcon = true)
+                    if (showArt) {
+                        CoverActions(m, expanded, progress, toggle, openGrid,
+                            Modifier.fillMaxSize().padding(bottom = captionHeight).padding(3.dp))
+                    } else {
+                        Box(Modifier.align(Alignment.TopEnd).padding(3.dp).guideTarget(m, Hint.EXPAND)) {
+                            CardViewButton(expanded, progress, toggle)
+                        }
+                        if (!expanded) {
+                            Box(Modifier.align(Alignment.BottomEnd).padding(end = 3.dp, bottom = captionHeight + 3.dp)) {
+                                CardViewButton(false, progress, openGrid, gridIcon = true)
+                            }
                         }
                     }
                 }
@@ -997,49 +865,67 @@ private fun TrackCard(
                     isScrolling = isScrolling,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 40.dp, start = 3.dp, end = if (expanded) 3.dp else 51.dp)
+                        .padding(bottom = captionHeight, start = 3.dp, end = if (expanded) 3.dp else 51.dp)
                         .fillMaxWidth()
                         .height(34.dp),
                 )
             }
 
-            // Bottom Caption Bar overlaying the cover (exact v1.5 .cover-caption)
-            val captionBg = remember(p.glass, p.surface, active) {
-                if (p.glass) {
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(if (active) 0xBF0B0F16.toInt() else 0x990B0F16.toInt()),
-                            Color(if (active) 0xF2070B12.toInt() else 0xEB070B12.toInt()),
-                        )
-                    )
-                } else {
-                    SolidColor(p.surface)
-                }
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .background(captionBg)
-                    .drawBehind {
-                        if (p.glass) {
-                            drawLine(Color.White.copy(0.14f), Offset(0f, 0.5f), Offset(size.width, 0.5f), 1.dp.toPx())
-                        }
-                    }
+            if (classic) {
+                ClassicCaption(m, s, active)
+            } else Row(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(captionHeight)
+                    .background(p.ink.copy(.94f))
                     .clickable(enabled = active) { m.sheet = "track" }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    s.title,
-                    color = p.textLight,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
+                val parts = remember(s.title) {
+                    s.title.split(" — ", " – ", " - ", limit = 2).filter { it.isNotBlank() }
+                }
+                val splitTitle = parts.size == 2 && LocalDensity.current.fontScale <= 1.15f
+                Column(Modifier.weight(1f)) {
+                    if (splitTitle) {
+                        Text(parts.first(), color = p.accent, style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(if (splitTitle) parts.last() else s.title, color = p.textLight,
+                        style = if (splitTitle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                        modifier = if (active) Modifier.basicMarquee(initialDelayMillis = 1800, velocity = 30.dp) else Modifier)
+                }
+                if (active && m.feed.size > 1 && LocalDensity.current.fontScale <= 1.4f) Text("${m.index + 1} / ${m.feed.size}",
+                    color = p.accent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverActions(
+    m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
+    openGrid: () -> Unit, modifier: Modifier,
+) {
+    Layout(modifier = modifier, content = {
+        Box(Modifier.guideTarget(m, Hint.EXPAND)) { CardViewButton(expanded, progress, toggle) }
+        SpeedControl15(m, Modifier)
+        if (!expanded) CardViewButton(false, progress, openGrid, gridIcon = true)
+    }) { items, constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val expand = items[0].measure(loose)
+        val grid = items.getOrNull(2)?.measure(loose)
+        val positions = coverControls(h, expand.height, grid != null, density)
+        val speed = items[1].measure(Constraints.fixed(minOf(w, 52.dp.roundToPx()), positions.speedHeight))
+        val gap = 6.dp.roundToPx()
+        layout(w, h) {
+            expand.placeRelative(w - expand.width, 0)
+            if (positions.speedHeight > 0) speed.placeRelative(w - speed.width, positions.speedY)
+            if (grid != null) {
+                if (positions.gridOnTop) grid.placeRelative(w - expand.width - gap - grid.width, 0)
+                else grid.placeRelative(w - grid.width, h - grid.height)
             }
         }
     }
@@ -1750,127 +1636,100 @@ private fun Transport(m: PlayerModel, modifier: Modifier) {
     Column(
         modifier.guideTarget(m, Hint.CONTROLS)
             .fillMaxWidth()
-            .glassPanel(p, 26.dp)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .clip(RoundedCornerShape(24.dp))
+            .background(p.surface)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        Timeline15(m)
-
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        PlayerTimeline(m, classic = false)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically) {
             val repeat = m.options.optBoolean("repeat")
             val shuffle = m.options.optBoolean("shuffle")
-
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .then(if (repeat && p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 6.dp) else Modifier)
-                    .clickable { m.set("repeat", !repeat) },
-                contentAlignment = Alignment.Center,
-            ) {
-                IconRepeat15(if (repeat) p.accent else p.iconMuted)
+            IconToggleButton(repeat, { m.set("repeat", it) },
+                Modifier.semantics { contentDescription = "Повтор" }) {
+                IconRepeat15(if (repeat) p.accent else p.textMuted, Modifier.size(23.dp))
             }
-
-            // Center Transport Pill with overlapping glowing Play/Pause orb (exact v1.5)
-            Box(
-                Modifier.width(156.dp).height(64.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .glassLens(p, CircleShape)
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .width(48.dp)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .clickable { m.play(m.index - 1) },
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        IconChevron15(left = true, color = p.iconDark, modifier = Modifier.padding(start = 10.dp).size(20.dp))
-                    }
-                    Box(
-                        Modifier
-                            .width(48.dp)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .clickable { m.play(m.index + 1) },
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        IconChevron15(left = false, color = p.iconDark, modifier = Modifier.padding(end = 10.dp).size(20.dp))
-                    }
-                }
-
-                // Glowing Play / Pause Gem Orb
-                val isPlaying = m.playing
-                val iconScale by animateFloatAsState(
-                    targetValue = if (isPlaying) 1f else 0.96f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
-                    label = "playPauseScale",
-                )
-                Box(
-                    Modifier
-                        .size(64.dp)
-                        .then(if (p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 10.dp) else Modifier)
-                        .gemSurface(p, CircleShape)
-                        .clickable { m.toggle() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PlaybackGlyph(isPlaying, p.pillDark,
-                        Modifier.size(30.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
-                }
+            SkipButton(true) { m.play(m.index - 1) }
+            val playing = m.playing
+            val radius by animateDpAsState(if (playing) 20.dp else 32.dp, tween(220), label = "playShape")
+            Box(Modifier.weight(1f, fill = false).widthIn(max = 100.dp).fillMaxWidth().height(64.dp)
+                .clip(RoundedCornerShape(radius)).background(p.accent)
+                .semantics { contentDescription = if (playing) "Пауза" else "Воспроизвести" }
+                .clickable(role = Role.Button) { m.toggle() }, contentAlignment = Alignment.Center) {
+                PlaybackGlyph(playing, p.pillDark, Modifier.size(28.dp))
             }
-
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .then(if (shuffle && p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 6.dp) else Modifier)
-                    .clickable { m.toggleShuffle() },
-                contentAlignment = Alignment.Center,
-            ) {
-                IconShuffle15(if (shuffle) p.accent else p.iconMuted)
+            SkipButton(false) { m.play(m.index + 1) }
+            IconToggleButton(shuffle, { m.toggleShuffle() },
+                Modifier.semantics { contentDescription = "Случайный порядок" }) {
+                IconShuffle15(if (shuffle) p.accent else p.textMuted, Modifier.size(23.dp))
             }
+        }
+        HorizontalDivider(Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp), color = p.borderSoft)
+        PlayerToolbar(m)
+    }
+}
+
+@Composable
+private fun SkipButton(previous: Boolean, onClick: () -> Unit) {
+    val color = LocalPalette.current.textLight
+    IconButton(onClick, Modifier.semantics {
+        contentDescription = if (previous) "Предыдущий трек" else "Следующий трек"
+    }) {
+        Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = if (previous) -1f else 1f }) {
+            val u = size.width / 24
+            drawPath(Path().apply {
+                moveTo(4*u, 4*u); lineTo(16*u, 12*u); lineTo(4*u, 20*u); close()
+            }, color)
+            drawRoundRect(color, Offset(17*u,4*u), Size(3*u,16*u), CornerRadius(u))
         }
     }
 }
 
 @Composable
-private fun Timeline15(m: PlayerModel) {
+internal fun PlayerTimeline(m: PlayerModel, classic: Boolean) {
     val p = LocalPalette.current
     var drag by remember { mutableStateOf<Float?>(null) }
-    val fraction = drag ?: (m.position.toFloat() / m.duration.coerceAtLeast(1)).coerceIn(0f, 1f)
-    fun fmt(ms: Long): String {
-        val s = (ms / 1000.0 / m.speed).toInt().coerceAtLeast(0)
-        return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+    // Playback ticks invalidate the painted indicator. Recompose labels only on a new second.
+    val fraction by remember(m) {
+        derivedStateOf { drag ?: (m.position.toFloat() / m.duration.coerceAtLeast(1)).coerceIn(0f, 1f) }
     }
-    val curText = fmt((fraction * m.duration).toLong())
-    val durText = fmt(m.duration)
+    val elapsed by remember(m) {
+        derivedStateOf {
+            val ms = drag?.let { (it.toDouble() * m.duration).toLong() } ?: m.position.coerceIn(0L, m.duration.coerceAtLeast(0L))
+            (ms / 1000.0 / m.speed).toInt().coerceAtLeast(0)
+        }
+    }
+    fun fmt(seconds: Int) = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+    val curText = remember(elapsed) { fmt(elapsed) }
+    val durText = remember(m.duration, m.speed) { fmt((m.duration / 1000.0 / m.speed).toInt().coerceAtLeast(0)) }
+    fun seek(value: Float): Boolean {
+        if (m.duration <= 0L) return false
+        m.position = (value.coerceIn(0f, 1f).toDouble() * m.duration).toLong()
+        if (MediaPlaybackService.isUsingNativePlayer) {
+            m.command(MediaPlaybackService.ACTION_SEEK_NATIVE, m.position)
+        }
+        return true
+    }
 
+    val timeColor = if (classic && p.glass) Color(0xFFE4EDF5) else p.textMuted
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        // Centered bold current time on top (exact v1.5 .time-current)
-        Text(curText, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        if (classic) Text(curText, color = p.textLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Text(curText, color = if (p.glass) Color(0xFFE4EDF5) else p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            Text(curText, color = if (classic) timeColor else p.accent, style = MaterialTheme.typography.labelMedium)
             Box(
                 Modifier
                     .weight(1f)
-                    .height(20.dp)
-                    .pointerInput(Unit) {
+                    .height(if (classic) 20.dp else 48.dp)
+                    .semantics {
+                        contentDescription = "Перемотка"
+                        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                        setProgress { seek(it) }
+                    }
+                    .pointerInput(m.song?.id) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             fun frac(x: Float): Float {
@@ -1887,54 +1746,35 @@ private fun Timeline15(m: PlayerModel) {
                                     it.consume()
                                 }
                             } finally {
-                                val dur = m.duration
-                                if (completed && dur > 0L) {
-                                    m.position = (cur * dur).toLong()
-                                    if (MediaPlaybackService.isUsingNativePlayer) {
-                                        m.command(MediaPlaybackService.ACTION_SEEK_NATIVE, m.position)
-                                    }
-                                }
+                                if (completed) seek(cur)
                                 drag = null
                             }
                         }
                     }
-                    .drawWithCache {
+                    .then(if (classic) Modifier.classicSeekTrack(p) { fraction } else Modifier.drawWithCache {
                         val cy = size.height / 2f
                         val pad = 7.dp.toPx()
-                        val trackH = 4.dp.toPx()
-                        val startX = pad
-                        val endX = size.width - pad
-                        val trackColor = Color.White.copy(alpha = 0.27f)
-                        val r = 6.5.dp.toPx()
-                        val glowR = r * 1.8f
-                        val glowBrush = Brush.radialGradient(listOf(p.accent.copy(0.45f), Color.Transparent), Offset.Zero, glowR)
-                        val thumbBrush = Brush.radialGradient(
-                            listOf(Color.White, p.accent, Color.White.copy(0.65f)),
-                            Offset(-r * 0.25f, -r * 0.35f),
-                            r * 1.35f,
-                        )
-                        val ringColor = Color.White.copy(0.75f)
-                        val ringStroke = Stroke(1.dp.toPx())
-
+                        val end = size.width - pad
+                        val stroke = 2.dp.toPx()
+                        val step = 5.dp.toPx()
+                        val count = ((end - pad) / step).toInt().coerceAtLeast(1)
+                        val major = 6.dp.toPx()
+                        val minor = 3.dp.toPx()
+                        val remaining = p.textLight.copy(.34f)
                         onDrawBehind {
-                            val f = drag ?: (m.position.toFloat() / m.duration.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            val thumbX = startX + (endX - startX) * f
-                            drawLine(trackColor, Offset(startX, cy), Offset(endX, cy), trackH, StrokeCap.Round)
-                            drawLine(p.accent, Offset(startX, cy), Offset(thumbX, cy), trackH, StrokeCap.Round)
-
-                            translate(thumbX, cy) {
-                                if (p.glass) {
-                                    drawCircle(glowBrush, glowR, Offset.Zero)
-                                    drawCircle(thumbBrush, r, Offset.Zero)
-                                    drawCircle(ringColor, r, Offset.Zero, style = ringStroke)
-                                } else {
-                                    drawCircle(p.accent, r, Offset.Zero)
-                                }
+                            val x = pad + (end - pad) * fraction
+                            for (i in 0..count) {
+                                val tick = pad + (end - pad) * i / count
+                                val h = if (i % 5 == 0) major else minor
+                                drawLine(if (tick <= x) p.accent else remaining,
+                                    Offset(tick, cy-h), Offset(tick, cy+h), stroke, StrokeCap.Round)
                             }
+                            val h = if (drag == null) 10.dp.toPx() else 15.dp.toPx()
+                            drawLine(p.textLight, Offset(x, cy-h), Offset(x, cy+h), 4.dp.toPx(), StrokeCap.Round)
                         }
-                    }
+                    })
             )
-            Text(durText, color = if (p.glass) Color(0xFFE4EDF5) else p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            Text(durText, color = timeColor, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -1943,61 +1783,33 @@ private fun Timeline15(m: PlayerModel) {
 @Composable
 private fun Shelf(m: PlayerModel) {
     val p = LocalPalette.current
+    val classic = m.options.classicPlayer
     Column(
         Modifier
             .fillMaxWidth()
-            .glassPanel(p, 26.dp, accentOutline = m.adding)
-            .padding(top = 8.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+            .then(if (classic) Modifier.glassPanel(p, 26.dp, accentOutline = m.adding).padding(vertical = 8.dp)
+                else Modifier.padding(horizontal = 4.dp)
+                    .drawBehind { drawLine(p.borderSoft, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }),
+        verticalArrangement = Arrangement.spacedBy(if (classic) 7.dp else 0.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(30.dp)
-                    .then(if (m.adding) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
-                    .clickable {
-                        if (m.adding) m.adding = false else m.sheet = "add"
-                    }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (m.adding) "Выберите плейлист" else "Создать плейлист",
-                    color = if (m.adding) p.pillDark else p.textSoft,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
+        if (classic) ClassicShelfHeader(m)
+        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (m.adding) "Куда добавить?" else "Плейлисты", color = p.textLight,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (!m.adding) TextButton(onClick = { m.sheet = "add" }) { Text("Создать") }
             val rot by animateFloatAsState(if (m.adding) 45f else 0f, tween(180), label = "addRot")
-            Box(
-                Modifier.guideTarget(m, Hint.ADD)
-                    .size(30.dp)
-                    .then(if (m.adding) Modifier.gemSurface(p, CircleShape) else Modifier.glassLens(p, CircleShape))
-                    .clickable {
-                        if (m.song != null) m.adding = !m.adding else m.sheet = "add"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = "Добавить в плейлист",
-                    tint = if (m.adding) p.pillDark else p.textLight,
-                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rot },
-                )
+            IconButton(onClick = {
+                if (m.song != null) m.adding = !m.adding else m.sheet = "add"
+            }, modifier = Modifier.guideTarget(m, Hint.ADD)) {
+                Icon(Icons.Default.Add, if (m.adding) "Отмена" else "Добавить в плейлист",
+                    tint = p.accent, modifier = Modifier.size(26.dp).graphicsLayer { rotationZ = rot })
             }
         }
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            contentPadding = if (classic) PaddingValues(horizontal = 10.dp) else PaddingValues(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (classic) 9.dp else 12.dp),
         ) {
             items(if (m.adding) m.lib.mixes else listOf(m.frequent) + m.lib.mixes, key = { it.id }) { mix ->
                 val contains = if (mix.id == FREQUENT) false else {
@@ -2005,26 +1817,10 @@ private fun Shelf(m: PlayerModel) {
                     m.song?.key in keys
                 }
                 val selected = mix.id == m.lib.selected
-                val itemShape = RoundedCornerShape(14.dp)
-                val itemBg = when {
-                    selected -> p.accent.copy(alpha = 0.14f)
-                    p.glass -> Color(0x33030810)
-                    else -> p.well
-                }
-                val borderColor = when {
-                    m.adding && contains -> p.accent
-                    m.adding -> p.textSoft.copy(alpha = 0.55f)
-                    selected -> p.accent
-                    else -> Color.White.copy(alpha = 0.11f)
-                }
-                val borderWidth = if (selected || (m.adding && contains)) 1.6.dp else 1.dp
-
+                val itemShape = RoundedCornerShape(if (classic) 14.dp else 10.dp)
                 Column(
-                    Modifier
-                        .width(82.dp)
-                        .clip(itemShape)
-                        .background(itemBg)
-                        .border(borderWidth, borderColor, itemShape)
+                    (if (classic) Modifier.classicPlaylistTile(p, selected, m.adding, contains, itemShape)
+                    else Modifier.width(80.dp).clip(itemShape))
                         .combinedClickable(
                             onClick = {
                                 if (m.adding) m.song?.let { m.include(mix, it) }
@@ -2043,14 +1839,15 @@ private fun Shelf(m: PlayerModel) {
                                 m.sheet = if (mix.id == FREQUENT) "mix" else "mixEdit"
                             },
                         )
-                        .padding(horizontal = 5.dp, vertical = 6.dp),
+                        .then(if (classic) Modifier.padding(horizontal = 5.dp, vertical = 6.dp) else Modifier.padding(bottom = 2.dp)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Box(
                         Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(if (classic) 46.dp else 76.dp)
+                            .clip(if (classic) RoundedCornerShape(12.dp) else itemShape)
+                            .then(if (!classic && (selected || (m.adding && contains))) Modifier.border(2.dp, p.accent, itemShape) else Modifier)
                             .background(p.accent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2067,7 +1864,7 @@ private fun Shelf(m: PlayerModel) {
                         } else if (mix.id == LIKES) {
                             Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp))
                         } else {
-                            VinylDiscBadge(Modifier.size(38.dp))
+                            VinylDiscBadge(Modifier.size(if (classic) 38.dp else 58.dp))
                         }
 
                         if (contains) {
@@ -2101,8 +1898,8 @@ private fun Shelf(m: PlayerModel) {
 
                     Text(
                         mix.name,
-                        color = p.textLight,
-                        fontSize = 11.5.sp,
+                        color = if (selected && !classic) p.accent else p.textLight,
+                        fontSize = if (classic) 11.5.sp else 12.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         textAlign = TextAlign.Center,
