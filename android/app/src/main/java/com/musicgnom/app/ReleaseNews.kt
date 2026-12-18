@@ -25,10 +25,9 @@ internal fun shouldShowNews(firstLaunch: Boolean, seen: Int, installed: Int) =
     !firstLaunch && installed > seen
 
 // Ship the copy with the APK so it always describes the installed build, even offline.
-private const val overview = "Нажмите на обложку в любой сетке, чтобы включить трек и открыть его карточку."
+private const val overview = "У GnomMusic новая иконка. Ищите на рабочем столе гнома в золотом колпаке и наушниках в виде виниловых пластинок."
 private val releaseHighlights = listOf(
-    "Увеличение обложек" to "В сетке из четырёх столбцов разведите два пальца. Обложки увеличатся до двух в ряд без смены трека.",
-    "Громкость" to "Ведите пальцем вдоль шкалы от любой точки. Бегунок сдвинется от текущего уровня. Простое касание громкость не меняет.",
+    "Тематические значки" to "Если вы включили их в Android, гном подстроится под цвета вашей темы.",
 )
 
 @Composable

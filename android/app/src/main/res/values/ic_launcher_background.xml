@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0E2428</color>
+    <color name="ic_launcher_background">#120000</color>
+    <item type="mipmap" name="ic_launcher">@mipmap/gnom_logo</item>
+    <item type="mipmap" name="ic_launcher_round">@mipmap/gnom_logo</item>
 </resources>

@@ -11,6 +11,7 @@ node_modules/
 *.key
 *.dpapi
 *.apk
+/release/GnomMusic-*-icon.png
 *.aab
 *.idsig
 .env
