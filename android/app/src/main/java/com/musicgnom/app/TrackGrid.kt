@@ -193,6 +193,33 @@ internal fun surfaceFade(toGrid: Boolean, entering: Boolean) = keyframes<Float> 
 internal fun zoomTime(grid: Boolean, fraction: Float): Float =
     if (grid) fraction else fraction * SCALE_MS / ZOOM_MS
 
+// Keep the original transition and its shared bounds alive on re-grab. The
+// grid and deck use different paths, so switching timelines mid-flight jumps.
+internal class GridScrub(val fromGrid: Boolean, private val anchor: Float, private val grid: Boolean) {
+    fun position(drag: Float): Float {
+        val end = if (grid != fromGrid) 0f else maxOf(anchor, zoomTime(fromGrid, 1f))
+        return anchor + (end - anchor) * drag.coerceIn(0f, 1f)
+    }
+}
+
+// Rewind to the original surface before disposing the other one. A new
+// gesture can interrupt this loop and read the actual displayed fraction.
+private suspend fun SeekableTransitionState<Boolean>.rewindGrid() {
+    val destination = currentState
+    val target = targetState
+    val start = fraction
+    if (start > 0f) {
+        val duration = (ZOOM_MS * start * 1_000_000L).coerceAtLeast(1f)
+        val begin = withFrameNanos { it }
+        do {
+            val elapsed = withFrameNanos { it - begin }
+            val t = (elapsed / duration).coerceIn(0f, 1f)
+            seekTo(start * (1f - t) * (1f - t), target)
+        } while (t < 1f)
+    }
+    snapTo(destination)
+}
+
 // The lazy grid and the pager can use different orders. Keep the song ID as
 // the only shared key and let Compose animate between the two measured bounds.
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -213,10 +240,12 @@ internal fun CardTransition(
     // Motion samples only seek the transition, without restarting this effect.
     LaunchedEffect(state, grid, touching) {
         if (touching) {
-            if (state.currentState != grid) state.snapTo(grid)
+            val scrub = GridScrub(state.currentState, state.fraction, grid)
             snapshotFlow { drag.floatValue }.collect { fraction ->
-                if (fraction >= 0f) state.seekTo(zoomTime(grid, fraction), !grid)
+                if (fraction >= 0f) state.seekTo(scrub.position(fraction), !scrub.fromGrid)
             }
+        } else if (state.currentState == grid && state.targetState != grid) {
+            state.rewindGrid()
         } else {
             state.animateTo(grid)
         }

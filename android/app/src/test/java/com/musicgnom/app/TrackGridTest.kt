@@ -7,6 +7,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrackGridTest {
+    @Test fun interruptedOpeningRetracesPositionSizeAndOpacityWithoutSnapping() {
+        val cell = Rect(160f, 230f, 300f, 390f)
+        val normal = Rect(0f, 60f, 300f, 380f)
+        val bounds = TargetBasedAnimation(cardMotion(cell, normal), Rect.VectorConverter, cell, normal)
+        val fade = TargetBasedAnimation(surfaceFade(false, false), Float.VectorConverter, 1f, 0f)
+        fun time(f: Float) = (f * (TRAVEL_MS + SCALE_MS) * 1_000_000L).toLong()
+        for (frame in listOf(.05f, .32f, .6f, .98f)) {
+            val reverse = GridScrub(true, frame, false)
+            assertEquals(frame, reverse.position(0f), 0f)
+            var last = bounds.getValueFromNanos(time(frame))
+            var opacity = fade.getValueFromNanos(time(frame))
+            for (i in 1..20) {
+                val point = time(reverse.position(i / 20f))
+                val rect = bounds.getValueFromNanos(point)
+                assertTrue(rect.width < last.width)
+                assertTrue((rect.center - cell.center).getDistance() <= (last.center - cell.center).getDistance())
+                assertTrue(fade.getValueFromNanos(point) >= opacity)
+                last = rect
+                opacity = fade.getValueFromNanos(point)
+            }
+            assertEquals(cell, last)
+        }
+    }
+
+    @Test fun rapidRegrabsPreserveTheCurrentFrameInBothDirections() {
+        for (fromGrid in listOf(true, false)) {
+            var frame = .55f
+            repeat(10) { step ->
+                val reverse = step % 2 == 0
+                val scrub = GridScrub(fromGrid, frame, if (reverse) !fromGrid else fromGrid)
+                assertEquals(frame, scrub.position(0f), 0f)
+                val next = scrub.position(.25f)
+                assertTrue(if (reverse) next < frame else next > frame)
+                frame = next
+            }
+            assertEquals(zoomTime(fromGrid, 1f), GridScrub(fromGrid, 0f, fromGrid).position(1f), 0f)
+        }
+    }
+
     @Test fun gridBrightnessMatchesActualCardSizeInBothDirections() {
         val normal = Rect(0f, 60f, 300f, 380f)
         for (x in listOf(0f, 160f)) for (opening in listOf(true, false)) {
