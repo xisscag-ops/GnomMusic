@@ -88,6 +88,7 @@ internal class PlayerModel(val host: MainActivity) {
     }
     var listens by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
+    private var listensRefresh: Job? = null
     private fun readListens() = host.getSharedPreferences(Service.LISTENS, Context.MODE_PRIVATE)
         .all.mapValues { it.value as? Int ?: 0 }
     private var frequentArt by mutableStateOf(prefs.getString("frequentCover", "").orEmpty())
@@ -131,16 +132,7 @@ internal class PlayerModel(val host: MainActivity) {
         // Older versions wrote the cover preference on every successful launch.
         val firstLaunch = !prefs.contains("guide_started") && !prefs.contains(CoverArtPlugin.KEY_BAKE_COVERS)
         prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, bakeEnabled).apply()
-        if (!options.optBoolean("noCovers") && feed.isNotEmpty()) {
-            val initialSongs = (-1..1).map { feed[Math.floorMod(index + it, feed.size)] }.distinctBy { it.id }
-            val mixes = lib.mixes.take(8)
-            withContext(Dispatchers.IO) {
-                prewarmCovers(host.filesDir, initialSongs, bakeEnabled)
-                for (mix in mixes) {
-                    if (mix.art.isNotBlank()) mixThumbnail(mix.art)
-                }
-            }
-        }
+        // The deck and playlist shelf load visible artwork asynchronously after the first frame.
         newsVisible = shouldShowNews(firstLaunch, prefs.getInt(NEWS_VERSION, 0), BuildConfig.VERSION_CODE)
         if (firstLaunch) {
             markNewsShown()
@@ -533,7 +525,10 @@ internal class PlayerModel(val host: MainActivity) {
             return
         }
         if (event == "listens") {
-            listens = readListens()
+            listensRefresh?.cancel()
+            listensRefresh = scope.launch {
+                listens = withContext(Dispatchers.IO) { readListens() }
+            }
             return
         }
         if (event == "nativeError") toast("Не удалось воспроизвести трек")

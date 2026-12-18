@@ -1456,18 +1456,33 @@ private fun decodeSampledCover(path: String, maxSide: Int = 720): ImageBitmap? {
     return BitmapFactory.decodeFile(path, opts)?.also { it.prepareToDraw() }?.asImageBitmap()
 }
 
-// A fling must not start network searches or fill the full-size artwork cache.
+// Grid flings should neither evict the playing cover nor start a decoder per visible tile.
+private val gridDecoders = Dispatchers.IO.limitedParallelism(2)
+private val gridArt = object : android.util.LruCache<String, ImageBitmap>(
+    (Runtime.getRuntime().maxMemory() / 48).coerceIn(1L shl 20, 4L shl 20).toInt()
+) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
+}
+
 @Composable
 internal fun gridCover(m: PlayerModel, song: Song): State<ImageBitmap?> {
     val enabled = !m.options.optBoolean("noCovers")
     val baked = m.options.optBoolean("bakeCovers", true)
-    return produceState<ImageBitmap?>(null, song.id, enabled, baked, coverGlobalRevision, coverRevisions[song.id]) {
-        value = if (enabled) artCache.get(song.id) else null
-        if (!enabled || value != null) return@produceState
+    val id = song.id
+    val revision = coverRevisions[id]
+    val global = coverGlobalRevision
+    val cached = if (enabled) artCache.get(id) ?: gridArt.get(id) else null
+    return produceState(cached, id, enabled, baked, global, revision) {
+        value = cached
+        if (!enabled || cached != null) return@produceState
         delay(65)
-        value = withContext(Dispatchers.IO) {
-            val file = CoverArtPlugin.existingCoverFile(m.host.filesDir, song.id, song.title, baked)
+        val decoded = withContext(gridDecoders) {
+            val file = CoverArtPlugin.existingCoverFile(m.host.filesDir, id, song.title, baked)
             file?.let { decodeSampledCover(it.absolutePath, 320) }
+        }
+        if (decoded != null && global == coverGlobalRevision && revision == coverRevisions[id]) {
+            gridArt.put(id, decoded)
+            value = decoded
         }
     }
 }
@@ -1490,17 +1505,19 @@ internal fun putPredecodedCover(songId: String, path: String) {
 }
 
 internal fun notifyCoverUpdated(songId: String) {
+    gridArt.remove(songId)
     coverRevisions[songId] = (coverRevisions[songId] ?: 0) + 1
 }
 
 internal fun clearArtMemoryCache() {
     artCache.evictAll()
+    gridArt.evictAll()
     coverGlobalRevision++
 }
 
 internal fun coverChanged(song: Song) {
     artCache.remove(song.id)
-    coverRevisions[song.id] = (coverRevisions[song.id] ?: 0) + 1
+    notifyCoverUpdated(song.id)
     MediaPlaybackService.refreshArtwork(song.id)
 }
 
