@@ -236,6 +236,7 @@ internal fun CardTransition(
     grid: Boolean,
     expanded: Boolean,
     fullDrag: MutableFloatState,
+    returningFromGrid: MutableState<Boolean>,
     commit: (ZoomPath, String?) -> Unit,
     content: @Composable (Boolean, GridTarget, @Composable (String) -> Modifier) -> Unit,
 ) {
@@ -262,6 +263,9 @@ internal fun CardTransition(
         .onGloballyPositioned { target.root = it }
         .cardPinch(grid, expanded, target, drag, fullDrag, commit)) {
         val shared = this
+        val returning = !grid && (state.currentState || state.targetState ||
+            transition.isRunning || shared.isTransitionActive)
+        SideEffect { returningFromGrid.value = returning }
         transition.AnimatedContent(
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {

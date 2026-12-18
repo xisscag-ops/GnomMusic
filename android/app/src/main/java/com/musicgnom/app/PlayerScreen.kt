@@ -198,7 +198,11 @@ private fun PlayerStage(m: PlayerModel) {
     val dragging by remember { derivedStateOf { fullDrag.floatValue >= 0f } }
     val expansion = remember { Animatable(if (expanded) 1f else 0f) }
     val progress = expansion.asState()
-    LaunchedEffect(expanded, dragging) {
+    val returningFromGrid = remember { mutableStateOf(false) }
+    val holdExpansion = hasSongs && returningFromGrid.value
+    LaunchedEffect(expanded, dragging, holdExpansion) {
+        // Keep the shared cover's destination fixed. Resume with the latest tap or pinch.
+        if (holdExpansion && (expanded || dragging)) return@LaunchedEffect
         if (dragging) {
             snapshotFlow { fullDrag.floatValue }.collect { if (it >= 0f) expansion.snapTo(it) }
         } else {
@@ -238,7 +242,7 @@ private fun PlayerStage(m: PlayerModel) {
                         else if (normalDeckHeight.intValue == 0) normalDeckHeight.intValue = (sz.height * .72f).roundToInt()
                     }) {
                     if (!hasSongs) EmptyFeedCard(m)
-                    else CardTransition(grid, expanded, fullDrag, { path, id ->
+                    else CardTransition(grid, expanded, fullDrag, returningFromGrid, { path, id ->
                         when {
                             path == ZoomPath.FULL -> toggle()
                             !grid -> grid = true
