@@ -185,6 +185,7 @@ private fun PlayerStage(m: PlayerModel) {
     val classic = m.options.classicPlayer
     var expanded by rememberSaveable { mutableStateOf(false) }
     val hasSongs = m.feed.isNotEmpty()
+    val browsing = if (m.browsingId.isEmpty()) null else m.shelfMixes.find { it.id == m.browsingId }
     var grid by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
     var dense by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
     val target = remember(m.lib.selected) { GridTarget() }
@@ -206,6 +207,14 @@ private fun PlayerStage(m: PlayerModel) {
     val expansion = remember { Animatable(if (expanded) 1f else 0f) }
     val progress = expansion.asState()
     val returningFromGrid = remember { mutableStateOf(false) }
+    LaunchedEffect(m.browsingId, m.guide.current, m.adding) {
+        if (m.guide.current != null || m.adding) m.browsingId = ""
+        if (m.browsingId.isNotEmpty()) {
+            grid = false
+            dense = false
+            returningFromGrid.value = false
+        }
+    }
     val holdExpansion = hasSongs && returningFromGrid.value
     LaunchedEffect(expanded, dragging, holdExpansion) {
         // Keep the shared cover's destination fixed. Resume with the latest tap or pinch.
@@ -236,7 +245,14 @@ private fun PlayerStage(m: PlayerModel) {
     val fullCard = remember {
         derivedStateOf { IntSize(stageSize.value.width, (stageSize.value.height - controlsHeight.intValue).coerceAtLeast(0)) }
     }
-    val pinch = if (!hasSongs) Modifier else Modifier.cardPinch(grid, expanded, dense, target, fullDrag) { path, id ->
+    BackHandler(enabled = browsing != null && m.sheet.isEmpty()) { m.browsingId = "" }
+    // Enter the selected track only after the list is dismissed. No second pager during the transition.
+    val reveal = remember { Animatable(1f) }
+    LaunchedEffect(browsing != null) {
+        if (browsing != null) reveal.snapTo(0f)
+        else if (reveal.value < 1f) reveal.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+    }
+    val pinch = if (!hasSongs || browsing != null) Modifier else Modifier.cardPinch(grid, expanded, dense, target, fullDrag) { path, id ->
         when (path) {
             ZoomPath.FULL -> toggle()
             ZoomPath.DENSITY -> dense = !dense
@@ -257,11 +273,18 @@ private fun PlayerStage(m: PlayerModel) {
             Box(behind) { if (classic) ClassicSidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
+                    .then(if (browsing != null) Modifier else Modifier.graphicsLayer {
+                        scaleX = .94f + .06f * reveal.value
+                        scaleY = .84f + .16f * reveal.value
+                        alpha = reveal.value
+                    })
                     .onSizeChanged { sz ->
                         if (progress.value <= 0.001f) normalDeckHeight.intValue = sz.height
                         else if (normalDeckHeight.intValue == 0) normalDeckHeight.intValue = (sz.height * .72f).roundToInt()
                     }) {
-                    if (!hasSongs) EmptyFeedCard(m)
+                    if (browsing != null) {
+                        key(browsing.id) { PlaylistTracks(m, browsing) }
+                    } else if (!hasSongs) EmptyFeedCard(m)
                     else CardTransition(grid, target, returningFromGrid) { compact, cells, bounds ->
                         if (compact) {
                             // Keep the tapped tile in its column until the outgoing grid is gone.
@@ -457,13 +480,18 @@ private fun PlayerToolbar(m: PlayerModel) {
                     volume.move(it)
                 },
                 onValueChangeFinished = { volume.drag(false) },
-                modifier = Modifier.widthIn(max = 100.dp).fillMaxWidth().height(48.dp)
+                modifier = Modifier.widthIn(max = 184.dp).fillMaxWidth().height(48.dp)
                     .guideTarget(m, Hint.VOLUME).semantics { contentDescription = "Громкость" },
-                thumb = { Box(Modifier.size(12.dp).background(p.accent, CircleShape)) },
+                // Draw the line and thumb around a shared centre, even at fractional densities.
+                thumb = { Spacer(Modifier.size(14.dp)) },
                 track = { state ->
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
-                        .background(p.textMuted.copy(.30f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(state.value).background(p.accent))
+                    Canvas(Modifier.fillMaxWidth().height(14.dp)) {
+                        val start = Offset(0f, center.y)
+                        val thumb = Offset(size.width * state.value, center.y)
+                        val stroke = 5.dp.toPx()
+                        drawLine(p.textMuted.copy(.30f), start, Offset(size.width, center.y), stroke, StrokeCap.Round)
+                        drawLine(p.accent, start, thumb, stroke, StrokeCap.Round)
+                        drawCircle(p.accent, 7.dp.toPx(), thumb)
                     }
                 },
             )
@@ -1824,107 +1852,89 @@ private fun Shelf(m: PlayerModel) {
             }
         }
 
-        LazyRow(
-            contentPadding = if (classic) PaddingValues(horizontal = 10.dp) else PaddingValues(bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (classic) 9.dp else 12.dp),
+        ShelfAlbums(m, classic)
+    }
+}
+
+@Composable
+internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: Modifier) {
+    val p = LocalPalette.current
+    val contains = if (mix.id == FREQUENT) false else {
+        val keys = remember(mix.keys) { if (mix.keys.size > 128) mix.keys.toHashSet() else mix.keys }
+        m.song?.key in keys
+    }
+    val selected = mix.id == m.browsingId.ifEmpty { m.lib.selected }
+    val itemShape = RoundedCornerShape(if (classic) 14.dp else 10.dp)
+    Column(
+        (if (classic) Modifier.classicPlaylistTile(p, selected, m.adding, contains, itemShape)
+        else Modifier.width(80.dp).clip(itemShape))
+            .then(interaction)
+            .then(if (classic) Modifier.padding(horizontal = 5.dp, vertical = 6.dp) else Modifier.padding(bottom = 2.dp)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier
+                .size(if (classic) 46.dp else 76.dp)
+                .clip(if (classic) RoundedCornerShape(12.dp) else itemShape)
+                .then(if (!classic && (selected || (m.adding && contains))) Modifier.border(2.dp, p.accent, itemShape) else Modifier)
+                .background(p.accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
         ) {
-            items(if (m.adding) m.lib.mixes else listOf(m.frequent) + m.lib.mixes, key = { it.id }) { mix ->
-                val contains = if (mix.id == FREQUENT) false else {
-                    val keys = remember(mix.keys) { if (mix.keys.size > 128) mix.keys.toHashSet() else mix.keys }
-                    m.song?.key in keys
+            val art by produceState<ImageBitmap?>(cachedMixThumbnail(mix.art), mix.art) {
+                value = cachedMixThumbnail(mix.art)
+                if (value == null && mix.art.isNotBlank()) {
+                    value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
                 }
-                val selected = mix.id == m.lib.selected
-                val itemShape = RoundedCornerShape(if (classic) 14.dp else 10.dp)
-                Column(
-                    (if (classic) Modifier.classicPlaylistTile(p, selected, m.adding, contains, itemShape)
-                    else Modifier.width(80.dp).clip(itemShape))
-                        .combinedClickable(
-                            onClick = {
-                                if (m.adding) m.song?.let { m.include(mix, it) }
-                                else {
-                                    m.mixId = mix.id
-                                    m.sheet = "mix"
-                                }
-                            },
-                            onDoubleClick = if (m.adding) null else ({
-                                val first = mix.firstAvailable(m.lib.songs)
-                                if (first != null) m.select(mix.id, first)
-                                else m.toast("В плейлисте пока нет треков")
-                            }),
-                            onLongClick = {
-                                m.mixId = mix.id
-                                m.sheet = if (mix.id == FREQUENT) "mix" else "mixEdit"
-                            },
-                        )
-                        .then(if (classic) Modifier.padding(horizontal = 5.dp, vertical = 6.dp) else Modifier.padding(bottom = 2.dp)),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+            }
+            if (art != null) {
+                Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else if (mix.id == FREQUENT) {
+                Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(28.dp))
+            } else if (mix.id == LIKES) {
+                Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp))
+            } else {
+                VinylDiscBadge(Modifier.size(if (classic) 38.dp else 58.dp))
+            }
+
+            if (contains) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .size(17.dp)
+                        .clip(CircleShape)
+                        .background(p.accent)
+                        .border(1.5.dp, Color(0xFF181810), CircleShape),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        Modifier
-                            .size(if (classic) 46.dp else 76.dp)
-                            .clip(if (classic) RoundedCornerShape(12.dp) else itemShape)
-                            .then(if (!classic && (selected || (m.adding && contains))) Modifier.border(2.dp, p.accent, itemShape) else Modifier)
-                            .background(p.accent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val art by produceState<ImageBitmap?>(cachedMixThumbnail(mix.art), mix.art) {
-                            value = cachedMixThumbnail(mix.art)
-                            if (value == null && mix.art.isNotBlank()) {
-                                value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
-                            }
-                        }
-                        if (art != null) {
-                            Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        } else if (mix.id == FREQUENT) {
-                            Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(28.dp))
-                        } else if (mix.id == LIKES) {
-                            Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp))
-                        } else {
-                            VinylDiscBadge(Modifier.size(if (classic) 38.dp else 58.dp))
-                        }
+                    Icon(Icons.Default.Check, "В плейлисте", tint = p.pillDark, modifier = Modifier.size(12.dp))
+                }
+            }
 
-                        if (contains) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(2.dp)
-                                    .size(17.dp)
-                                    .clip(CircleShape)
-                                    .background(p.accent)
-                                    .border(1.5.dp, Color(0xFF181810), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Default.Check, "В плейлисте", tint = p.pillDark, modifier = Modifier.size(12.dp))
-                            }
-                        }
-
-                        if (selected) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(3.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(p.surfaceDark)
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                            ) {
-                                Text("▶", color = p.accent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    Text(
-                        mix.name,
-                        color = if (selected && !classic) p.accent else p.textLight,
-                        fontSize = if (classic) 11.5.sp else 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        textAlign = TextAlign.Center,
-                        softWrap = false,
-                        modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
-                    )
+            if (selected) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(p.surfaceDark)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text("▶", color = p.accent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
+
+        Text(
+            mix.name,
+            color = if (selected && !classic) p.accent else p.textLight,
+            fontSize = if (classic) 11.5.sp else 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            softWrap = false,
+            modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
+        )
     }
 }

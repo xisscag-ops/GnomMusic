@@ -367,7 +367,7 @@ private fun formatCoverBytes(bytes: Long): String = when {
     else -> "0 КБ"
 }
 
-private fun formatDuration(seconds: Double): String {
+internal fun formatDuration(seconds: Double): String {
     val total = seconds.roundToInt().coerceAtLeast(0)
     return "${total / 60}:${(total % 60).toString().padStart(2, '0')}"
 }
@@ -652,8 +652,8 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
 private fun ColumnScope.MixEditSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val mix = m.currentMix ?: return
-    val pos = m.lib.mixes.indexOfFirst { it.id == mix.id }
-    val total = m.lib.mixes.size
+    val pos = m.shelfMixes.indexOfFirst { it.id == mix.id }
+    val total = m.shelfMixes.size
     val isBuiltIn = mix.id == LIKES || mix.id == DOWNLOADS
 
     var name by remember(mix.id) { mutableStateOf(mix.name) }
@@ -728,6 +728,9 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
                         enabled = mix.art.isNotBlank(),
                     )
                 }
+
+                GnomGhostButton("Действия с плейлистом", onClick = { m.sheet = "mix" },
+                    modifier = Modifier.fillMaxWidth())
 
                 // Reorder section
                 Text("Передвинуть плейлист", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -1447,7 +1450,7 @@ private fun SettingsSheet(m: PlayerModel) {
     val classic = options.classicPlayer
     SectionHeader("Интерфейс плеера", first = true)
     GnomSegmentedTabs(
-        leftLabel = "Новый",
+        leftLabel = "Альтернативный",
         rightLabel = "Классический",
         selectedRight = classic,
         onSelect = { if (it != classic) m.set("playerLayout", if (it) "classic" else "studio") },

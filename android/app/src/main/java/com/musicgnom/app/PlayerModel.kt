@@ -47,6 +47,10 @@ internal class PlayerModel(val host: MainActivity) {
     val guide = PlayerGuide()
     var sheet by mutableStateOf("")
     var mixId by mutableStateOf("")
+    var browsingId by mutableStateOf("")
+    val shelfMixes by derivedStateOf {
+        shelfOrder(lib.mixes, frequent, options.optInt("frequentSlot", 0))
+    }
     var adding by mutableStateOf(false)
     var progress by mutableStateOf("")
     var update by mutableStateOf(JSONObject())
@@ -678,6 +682,7 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     fun editMix(mix: Mix, remove: Boolean = false) {
+        if (remove && browsingId == mix.id) browsingId = ""
         val items = if (remove) lib.mixes.filterNot { it.id==mix.id }
             else if (lib.mixes.any { it.id==mix.id }) lib.mixes.map { if(it.id==mix.id) mix else it }
             else lib.mixes + mix
@@ -696,20 +701,31 @@ internal class PlayerModel(val host: MainActivity) {
         adding = false
     }
     fun moveMix(id: String, delta: Int) {
-        val list = lib.mixes.toMutableList()
-        val from = list.indexOfFirst { it.id == id }
-        val to = from + delta
-        if (from < 0 || to !in list.indices) return
-        val item = list.removeAt(from)
-        list.add(to, item)
-        lib = lib.copy(mixes = list)
+        val from = shelfMixes.indexOfFirst { it.id == id }
+        if (from >= 0) placeMix(id, from + delta)
+    }
+
+    fun placeMix(id: String, slot: Int) {
+        val before = shelfMixes
+        val after = reorderShelf(before, id, slot)
+        if (after === before) return
+        // Frequent is computed from listening history and must never become a stored playlist.
+        options = JSONObject(options.toString()).put("frequentSlot", after.indexOfFirst { it.id == FREQUENT })
+        lib = lib.copy(mixes = after.filterNot { it.id == FREQUENT })
         save()
     }
+
+    fun openMixSettings(id: String) {
+        mixId = id
+        sheet = if (id == FREQUENT) "mix" else "mixEdit"
+    }
+
     fun removeKeysFromMix(mix: Mix, keys: Set<String>) {
         if (keys.isEmpty()) return
         editMix(mix.copy(keys = mix.keys.filterNot { it in keys }))
     }
     fun select(mix: String, track: Song? = null) {
+        browsingId = ""
         if (mix == FREQUENT && options.optBoolean("shuffle")) {
             options = JSONObject(options.toString()).put("shuffle", false)
         }

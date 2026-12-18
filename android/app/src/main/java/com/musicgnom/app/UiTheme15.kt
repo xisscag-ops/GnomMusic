@@ -489,7 +489,7 @@ internal fun GnomSegmentedTabs(
             Box(
                 Modifier
                     .weight(1f)
-                    .height(40.dp)
+                    .heightIn(min = 40.dp)
                     .then(if (active) Modifier.glassLens(p, RoundedCornerShape(13.dp)) else Modifier.clip(RoundedCornerShape(13.dp)))
                     .clickable { onSelect(isRight) },
                 contentAlignment = Alignment.Center,
@@ -497,9 +497,9 @@ internal fun GnomSegmentedTabs(
                 Text(
                     label,
                     color = if (active) p.accent else p.textMuted,
-                    fontSize = 14.sp,
+                    fontSize = if (label.length > 12) 12.sp else 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = 2,
                 )
             }
         }
