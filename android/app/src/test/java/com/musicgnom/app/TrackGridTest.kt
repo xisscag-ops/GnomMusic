@@ -6,6 +6,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrackGridTest {
+    @Test fun changingColumnsKeepsTheVisibleOrPinchedRow() {
+        assertEquals(24, densityStart(26, 31, true))
+        assertEquals(30, densityStart(24, 31, false))
+        assertEquals(24, densityStart(24, null, false))
+        assertEquals(0, densityStart(0, 0, true))
+    }
+
+    @Test fun releasedZoomDeceleratesFromTheCurrentFrame() {
+        for (start in listOf(0f, .1f, .55f, .95f)) {
+            val animation = TargetBasedAnimation(settleZoom(start), Float.VectorConverter, start, 1f)
+            val end = animation.durationNanos
+            assertEquals(start, animation.getValueFromNanos(0L), .0001f)
+            assertEquals(1f, animation.getValueFromNanos(end), .0001f)
+            val middle = animation.getValueFromNanos(end / 2)
+            assertTrue(middle > (1f + start) / 2f)
+            assertTrue(animation.getValueFromNanos(end * 9 / 10) < 1f)
+            assertTrue(end <= ZOOM_MS * 1_000_000L)
+        }
+    }
+
     @Test fun interruptedOpeningRetracesPositionSizeAndOpacityWithoutSnapping() {
         val cell = Rect(160f, 230f, 300f, 390f)
         val normal = Rect(0f, 60f, 300f, 380f)

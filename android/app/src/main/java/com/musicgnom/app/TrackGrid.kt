@@ -2,6 +2,9 @@ package com.musicgnom.app
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.keyframes
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.animation.core.SeekableTransitionState
@@ -70,6 +73,8 @@ internal fun insideCell(x: Float, y: Float, left: Int, top: Int, width: Int, hei
 
 internal class GridTarget {
     val drag = mutableFloatStateOf(-1f)
+    val densityDrag = mutableFloatStateOf(-1f)
+    var focusIndex: Int? = null
     var root: LayoutCoordinates? = null
     var cells: LayoutCoordinates? = null
     var list: LazyGridState? = null
@@ -110,6 +115,7 @@ internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, dense: Boolean
                             done = true
                             if (accept && fingers.size <= 2) path?.let { commit(it, songId) }
                             drag.floatValue = -1f
+                            target.densityDrag.floatValue = -1f
                             fullDrag.floatValue = -1f
                         }
                         if (!done) {
@@ -136,7 +142,13 @@ internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, dense: Boolean
                                         target.preview = songId
                                         drag.floatValue = progress
                                     }
-                                } else if (route == ZoomPath.FULL) fullDrag.floatValue = if (expanded) 1f - progress else progress
+                                } else if (route == ZoomPath.DENSITY) {
+                                    if (target.densityDrag.floatValue < 0f) {
+                                        target.focusIndex = target.list?.layoutInfo?.visibleItemsInfo
+                                            ?.firstOrNull { it.key == songId }?.index
+                                    }
+                                    target.densityDrag.floatValue = progress
+                                } else fullDrag.floatValue = if (expanded) 1f - progress else progress
                                 accept = progress > 0f && gridPinch(initial.x, initial.y, span.x, span.y, threshold, spread)
                             }
                         }
@@ -146,6 +158,7 @@ internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, dense: Boolean
             }
         } finally {
             drag.floatValue = -1f
+            target.densityDrag.floatValue = -1f
             fullDrag.floatValue = -1f
         }
     }
@@ -162,6 +175,13 @@ internal fun gridStartRow(rows: List<Song>, current: String?): Int {
 }
 
 internal const val ZOOM_MS = 320
+
+// The underlying size and opacity stay linear for direct manipulation.
+// Ease the clock only for button presses and the remaining travel after release.
+internal fun settleZoom(fraction: Float) = tween<Float>(
+    durationMillis = (ZOOM_MS * (1f - fraction)).toInt().coerceAtLeast(1),
+    easing = if (fraction > 0f) LinearOutSlowInEasing else FastOutSlowInEasing,
+)
 
 internal fun cardMotion() = tween<Rect>(ZOOM_MS, easing = LinearEasing)
 
@@ -199,20 +219,11 @@ private suspend fun SeekableTransitionState<Boolean>.rewindGrid() {
     snapTo(destination)
 }
 
-// The lazy grid and the pager can use different orders. Keep the song ID as
-// the only shared key and let Compose animate between the two measured bounds.
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun CardTransition(
-    grid: Boolean,
-    target: GridTarget,
-    returningFromGrid: MutableState<Boolean>,
-    content: @Composable (Boolean, GridTarget, @Composable (String) -> Modifier) -> Unit,
-) {
-    val drag = target.drag
-    val touching by remember { derivedStateOf { drag.floatValue >= 0f } }
-    val state = remember { SeekableTransitionState(grid) }
-    val transition = rememberTransition(state, label = "cardGrid")
+private fun zoomTransition(grid: Boolean, drag: MutableFloatState, label: String): Transition<Boolean> {
+    val touching by remember(drag) { derivedStateOf { drag.floatValue >= 0f } }
+    val state = remember(drag) { SeekableTransitionState(grid) }
+    val transition = rememberTransition(state, label = label)
     // Read the committed mode and finger release in the same composition.
     // Motion samples only seek the transition, without restarting this effect.
     LaunchedEffect(state, grid, touching) {
@@ -224,12 +235,26 @@ internal fun CardTransition(
         } else if (state.currentState == grid && state.targetState != grid) {
             state.rewindGrid()
         } else {
-            state.animateTo(grid)
+            state.animateTo(grid, animationSpec = settleZoom(state.fraction))
         }
     }
+    return transition
+}
+
+// The lazy grid and the pager can use different orders. Keep the song ID as
+// the only shared key and let Compose animate between the two measured bounds.
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun CardTransition(
+    grid: Boolean,
+    target: GridTarget,
+    returningFromGrid: MutableState<Boolean>,
+    content: @Composable SharedTransitionScope.(Boolean, GridTarget, @Composable (String) -> Modifier) -> Unit,
+) {
+    val transition = zoomTransition(grid, target.drag, "cardGrid")
     SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
         val shared = this
-        val returning = !grid && (state.currentState || state.targetState ||
+        val returning = !grid && (transition.currentState || transition.targetState ||
             transition.isRunning || shared.isTransitionActive)
         SideEffect { returningFromGrid.value = returning }
         transition.AnimatedContent(
@@ -241,7 +266,7 @@ internal fun CardTransition(
             },
         ) { compact ->
             val visibility = this
-            content(compact, target) { id ->
+            content(shared, compact, target) { id ->
                 with(shared) {
                     Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = id),
@@ -257,8 +282,16 @@ internal fun CardTransition(
     }
 }
 
+// Preserve the top visible row, or the pinched tile when expanding a dense grid.
+internal fun densityStart(first: Int, focus: Int?, dense: Boolean): Int {
+    val columns = if (dense) 4 else 2
+    val anchor = if (dense || focus == null) first else focus
+    return anchor - anchor % columns
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun TrackGrid(m: PlayerModel, dense: Boolean, resize: () -> Unit, target: GridTarget, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
+internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, resize: () -> Unit, target: GridTarget, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
     val p = LocalPalette.current
     val activeMix = m.selected
     val feed = m.feed
@@ -267,18 +300,16 @@ internal fun TrackGrid(m: PlayerModel, dense: Boolean, resize: () -> Unit, targe
     // Only position the grid on entry. Selecting another song must not move
     // the tapped cell before its exit transition has captured its coordinates.
     val start = remember { gridStartRow(rows, current) }
-    val state = rememberLazyGridState(initialFirstVisibleItemIndex = start)
-    DisposableEffect(state, target) {
-        target.list = state
-        onDispose { target.list = null; target.cells = null }
-    }
-    LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collect {
-            m.userScrolling = it
-            m.touchInteraction()
+    val transition = zoomTransition(dense, target.densityDrag, "gridColumns")
+    val shared = this
+    DisposableEffect(target) {
+        onDispose {
+            target.list = null
+            target.cells = null
+            target.focusIndex = null
+            m.userScrolling = false
         }
     }
-    DisposableEffect(Unit) { onDispose { m.userScrolling = false } }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(Modifier.fillMaxWidth().glassPanel(p, 18.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -287,49 +318,93 @@ internal fun TrackGrid(m: PlayerModel, dense: Boolean, resize: () -> Unit, targe
             Text(if (dense) "2 в ряд" else "4 в ряд", color = p.accent, fontSize = 14.sp,
                 modifier = Modifier.clip(CircleShape).semantics {
                     contentDescription = if (dense) "Два столбца" else "Четыре столбца"
-                }.clickable(role = Role.Button, onClick = resize).padding(10.dp))
+                }.clickable(role = Role.Button, onClick = { target.focusIndex = null; resize() }).padding(10.dp))
             Text("К плееру", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).clickable(onClick = close).padding(10.dp))
         }
-        LazyVerticalGrid(columns = GridCells.Fixed(if (dense) 4 else 2), state = state, modifier = Modifier.weight(1f)
-            .onGloballyPositioned { target.cells = it },
-            verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rows, key = { it.id }) { song ->
-                val selected = song.id == current
-                val art by gridCover(m, song)
-                val radius = if (dense) 9.dp else 16.dp
-                val shape = RoundedCornerShape(radius)
-                Box(Modifier.fillMaxWidth().aspectRatio(.94f).then(cardBounds(song.id)).then(if (p.glass) Modifier.glassFeedCard(p, radius) else Modifier.clip(shape).background(p.well))
-                    .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.borderSoft, shape)
-                    .semantics { this.selected = selected }
-                    .clickable {
-                        val index = m.feed.indexOfFirst { it.id == song.id }
-                        if (index >= 0) {
-                            if (index != m.index) m.play(index) else if (!m.playing) m.toggle()
-                            close()
-                        }
-                    }) {
-                    if (art != null) {
-                        Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    } else {
-                        VinylDiscBadge(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).fillMaxWidth(.65f).aspectRatio(1f))
+        transition.AnimatedContent(
+            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                .onGloballyPositioned { target.cells = it },
+            transitionSpec = {
+                (fadeIn(surfaceFade(true)) togetherWith fadeOut(surfaceFade(false))).using(null)
+            },
+        ) { compact ->
+            val visibility = this
+            val first = remember {
+                val previous = target.list
+                if (previous == null) densityStart(start, null, compact)
+                else densityStart(previous.firstVisibleItemIndex, target.focusIndex, compact)
+            }
+            val state = rememberLazyGridState(initialFirstVisibleItemIndex = first)
+            val active = compact == transition.currentState
+            if (active) {
+                SideEffect { target.list = state }
+                LaunchedEffect(state) {
+                    snapshotFlow { state.isScrollInProgress }.collect {
+                        m.userScrolling = it
+                        m.touchInteraction()
                     }
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                        0f to Color.Transparent, .42f to Color.Transparent, 1f to Color(0xF0090C12))))
-                    if (selected && !dense) {
-                        val label = if (m.playing) "Пауза" else "Воспроизвести"
-                        Box(Modifier.size(48.dp).clip(CircleShape)
-                            .semantics { contentDescription = label }
-                            .clickable(role = Role.Button) { m.toggle() },
-                            contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(32.dp).gemSurface(p, CircleShape), contentAlignment = Alignment.Center) {
-                                PlaybackGlyph(m.playing, p.pillDark, Modifier.size(19.dp))
+                }
+            }
+            val changing = transition.currentState != transition.targetState || transition.isRunning
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (compact) 4 else 2), state = state,
+                modifier = Modifier.fillMaxSize(), userScrollEnabled = !changing,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(rows, key = { it.id }) { song ->
+                    val selected = song.id == current
+                    val art by gridCover(m, song)
+                    val radius = if (compact) 9.dp else 16.dp
+                    val shape = RoundedCornerShape(radius)
+                    // One shared scope, separate keys for deck travel and changes of column count.
+                    val bounds = with(shared) {
+                        Modifier.sharedBounds(
+                            sharedContentState = rememberSharedContentState(key = "columns:" + song.id),
+                            animatedVisibilityScope = visibility,
+                            boundsTransform = { _, _ -> cardMotion() },
+                            enter = fadeIn(surfaceFade(true)),
+                            exit = fadeOut(surfaceFade(false)),
+                            resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().aspectRatio(.94f)
+                        .then(if (active) cardBounds(song.id) else Modifier)
+                        .then(bounds)
+                        .then(if (p.glass) Modifier.glassFeedCard(p, radius) else Modifier.clip(shape).background(p.well))
+                        .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.borderSoft, shape)
+                        .semantics { this.selected = selected }
+                        .clickable {
+                            if (changing) return@clickable
+                            val index = m.feed.indexOfFirst { it.id == song.id }
+                            if (index >= 0) {
+                                if (index != m.index) m.play(index) else if (!m.playing) m.toggle()
+                                close()
+                            }
+                        }) {
+                        if (art != null) {
+                            Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else {
+                            VinylDiscBadge(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).fillMaxWidth(.65f).aspectRatio(1f))
+                        }
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                            0f to Color.Transparent, .42f to Color.Transparent, 1f to Color(0xF0090C12))))
+                        if (selected && !compact) {
+                            val label = if (m.playing) "Пауза" else "Воспроизвести"
+                            Box(Modifier.size(48.dp).clip(CircleShape)
+                                .semantics { contentDescription = label }
+                                .clickable(role = Role.Button) { m.toggle() },
+                                contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(32.dp).gemSurface(p, CircleShape), contentAlignment = Alignment.Center) {
+                                    PlaybackGlyph(m.playing, p.pillDark, Modifier.size(19.dp))
+                                }
                             }
                         }
+                        Text(song.title, modifier = Modifier.align(Alignment.BottomStart).padding(if (compact) 4.dp else 9.dp),
+                            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 10.sp else 13.sp,
+                            lineHeight = if (compact) 12.sp else 16.sp, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(song.title, modifier = Modifier.align(Alignment.BottomStart).padding(if (dense) 4.dp else 9.dp),
-                        color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (dense) 10.sp else 13.sp,
-                        lineHeight = if (dense) 12.sp else 16.sp, maxLines = if (dense) 1 else 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

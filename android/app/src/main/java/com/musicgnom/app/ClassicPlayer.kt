@@ -406,7 +406,7 @@ internal fun BoxScope.ClassicCaption(m: PlayerModel, s: Song, active: Boolean) {
 }
 
 @Composable
-internal fun ClassicShelfHeader(m: PlayerModel) {
+internal fun ClassicShelfHeader(m: PlayerModel, shelfHeight: ShelfHeight) {
     val p = LocalPalette.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp),
@@ -434,6 +434,7 @@ internal fun ClassicShelfHeader(m: PlayerModel) {
             )
         }
 
+        ShelfHandle(shelfHeight, classic = true, modifier = Modifier.width(56.dp))
         val rot by animateFloatAsState(if (m.adding) 45f else 0f, tween(180), label = "addRot")
         Box(
             Modifier.guideTarget(m, Hint.ADD)

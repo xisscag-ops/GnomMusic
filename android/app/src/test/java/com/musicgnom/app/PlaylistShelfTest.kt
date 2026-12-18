@@ -28,6 +28,28 @@ class PlaylistShelfTest {
         }
     }
 
+    @Test fun handleSettlesByDistanceAndDirection() {
+        assertFalse(shelfDestination(false, .15f, -50f))
+        assertTrue(shelfDestination(false, .4f, 0f))
+        assertTrue(shelfDestination(true, .85f, 50f))
+        assertFalse(shelfDestination(true, .6f, 0f))
+        assertTrue(shelfDestination(false, .1f, -550f))
+        assertFalse(shelfDestination(true, .9f, 550f))
+    }
+
+    @Test fun draggingAcrossRowsAndColumnsPreviewsEveryDestination() {
+        for (rows in 1..2) for (from in mixes.indices) for (to in mixes.indices) {
+            val result = reorderShelf(mixes, mixes[from].id, to)
+            for (i in mixes.indices) {
+                if (i == from) continue
+                val end = result.indexOf(mixes[i])
+                val offset = albumOffset(i, albumShift(i, from, to), rows, 92f, 109f)
+                assertEquals((end / rows) * 92f, (i / rows) * 92f + offset.x, .001f)
+                assertEquals((end % rows) * 109f, (i % rows) * 109f + offset.y, .001f)
+            }
+        }
+    }
+
     @Test fun invalidDropDoesNotChangeLibrary() {
         val initial = shelfOrder(mixes, frequent, 50)
         assertEquals(frequent, initial.last())

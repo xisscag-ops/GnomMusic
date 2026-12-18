@@ -717,7 +717,7 @@ internal class PlayerModel(val host: MainActivity) {
 
     fun openMixSettings(id: String) {
         mixId = id
-        sheet = if (id == FREQUENT) "mix" else "mixEdit"
+        sheet = "mix"
     }
 
     fun removeKeysFromMix(mix: Mix, keys: Set<String>) {

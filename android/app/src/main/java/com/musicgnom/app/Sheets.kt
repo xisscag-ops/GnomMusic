@@ -284,7 +284,7 @@ internal fun Sheets(m: PlayerModel) {
                     .clickable(enabled = false) {},
             ) {
                 // Header
-                val customHeader = page == "mix" || page == "mixEdit"
+                val customHeader = page == "mix"
                 if (!customHeader) {
                     val title = when (page) {
                         "settings" -> "Настройки"
@@ -336,7 +336,6 @@ internal fun Sheets(m: PlayerModel) {
                     when (page) {
                         "search" -> SearchSheet(m)
                         "mix" -> MixSheet(m)
-                        "mixEdit" -> MixEditSheet(m)
                         "net" -> InternetSheet(m)
                         else -> Column(
                             Modifier
@@ -524,7 +523,6 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
     val p = LocalPalette.current
     val mix = m.currentMix ?: return
     val ranked = mix.id == FREQUENT
-    val picker = mixCoverPicker(m, mix.id)
     val isBuiltIn = ranked || mix.id == LIKES || mix.id == DOWNLOADS
     var confirmDelete by remember(mix.id) { mutableStateOf(false) }
 
@@ -534,127 +532,6 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
             confirmDelete = false
         }
     }
-
-    val tracks = m.lib.songs
-    val songs = remember(tracks, mix) {
-        val byKey = tracks.associateBy { it.key }
-        mix.keys.mapNotNull { byKey[it] }
-    }
-    val art by produceState<ImageBitmap?>(null, mix.art) {
-        value = withContext(Dispatchers.Default) { mixThumbnail(mix.art) }
-    }
-
-    Column(
-        Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Header with cover thumbnail
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clickable(onClickLabel = "Выбрать обложку") { picker.launch("image/*") }
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(p.accent.copy(alpha = 0.14f))
-                    .border(1.5.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (art != null) {
-                    Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                } else if (ranked) {
-                    Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(24.dp))
-                } else if (mix.id == LIKES) {
-                    Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
-                } else {
-                    VinylDiscBadge(Modifier.size(34.dp))
-                }
-            }
-            Column(Modifier.weight(1f)) {
-                Text(mix.name, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
-                    color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                Text("${songs.size} треков", color = p.textMuted, fontSize = 12.sp)
-            }
-            GnomCloseButton({ m.sheet = "" }, size = 32.dp)
-        }
-
-        if (ranked) {
-            if (mix.art.isNotBlank()) GnomGhostButton(
-                "Сбросить обложку", { m.changeMixArt(mix.id, "") }, modifier = Modifier.fillMaxWidth()
-            )
-            GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
-        }
-        // Action row: Play, All tracks, Edit, Delete
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            GnomPrimaryButton(
-                text = "▶ Слушать",
-                onClick = { m.select(mix.id, songs.firstOrNull()) },
-                enabled = songs.isNotEmpty(),
-                modifier = Modifier.weight(1f),
-                minHeight = 40.dp,
-            )
-            if (m.lib.selected == mix.id) {
-                GnomGhostButton(
-                    text = "Все треки",
-                    onClick = { m.select("", m.song) },
-                    minHeight = 40.dp,
-                )
-            }
-            if (!ranked) GnomGhostButton(
-                text = "✎",
-                onClick = { m.sheet = "mixEdit" },
-                minHeight = 40.dp,
-            )
-            if (!isBuiltIn) {
-                GnomDangerButton(
-                    text = if (confirmDelete) "Точно?" else "🗑",
-                    onClick = {
-                        if (confirmDelete) {
-                            m.editMix(mix, remove = true)
-                            m.sheet = ""
-                        } else {
-                            confirmDelete = true
-                        }
-                    },
-                    confirming = confirmDelete,
-                    minHeight = 40.dp,
-                )
-            }
-        }
-
-        if (songs.isEmpty()) {
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.surfaceSubtle).padding(16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(if (ranked) "Здесь появятся треки, которые вы слушали не меньше ${ListenTimer.THRESHOLD_MS / 1000} секунд." else "В плейлисте пока нет треков", color = p.textMuted, fontSize = 13.sp)
-            }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f, fill = false).heightIn(max = 400.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(songs, key = { it.id }) { song ->
-                    TrackRow15(
-                        m = m,
-                        song = song,
-                        isCurrent = m.song?.id == song.id,
-                        onClick = { m.select(mix.id, song) },
-                        onRemove = if (ranked) null else ({ m.include(mix, song) }),
-                        listens = if (ranked) m.listens[song.id] else null,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ColumnScope.MixEditSheet(m: PlayerModel) {
-    val p = LocalPalette.current
-    val mix = m.currentMix ?: return
-    val pos = m.shelfMixes.indexOfFirst { it.id == mix.id }
-    val total = m.shelfMixes.size
-    val isBuiltIn = mix.id == LIKES || mix.id == DOWNLOADS
 
     var name by remember(mix.id) { mutableStateOf(mix.name) }
     val selectedKeys = remember(mix.id) { mutableStateListOf<String>() }
@@ -686,13 +563,14 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else if (ranked) Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(22.dp))
                         else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
                         else VinylDiscBadge(Modifier.size(34.dp))
                     }
                     Column(Modifier.weight(1f)) {
                         Text(mix.name, Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE, velocity = 28.dp),
                             color = p.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        Text("Позиция: ${pos + 1} из $total", color = p.textMuted, fontSize = 12.sp)
+                        Text("Треков: ${songs.size}", color = p.textMuted, fontSize = 12.sp)
                     }
                     GnomCloseButton({ m.sheet = "" }, size = 32.dp)
                 }
@@ -729,30 +607,43 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
                     )
                 }
 
-                GnomGhostButton("Действия с плейлистом", onClick = { m.sheet = "mix" },
-                    modifier = Modifier.fillMaxWidth())
-
-                // Reorder section
-                Text("Передвинуть плейлист", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GnomGhostButton(
-                        text = "← Влево",
-                        onClick = { m.moveMix(mix.id, -1) },
-                        enabled = pos > 0,
+                if (ranked) GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GnomPrimaryButton(
+                        text = "▶ Слушать",
+                        onClick = { m.select(mix.id, songs.firstOrNull()) },
+                        enabled = songs.isNotEmpty(),
                         modifier = Modifier.weight(1f),
+                        minHeight = 40.dp,
                     )
-                    GnomGhostButton(
-                        text = "Вправо →",
-                        onClick = { m.moveMix(mix.id, +1) },
-                        enabled = pos in 0 until total - 1,
-                        modifier = Modifier.weight(1f),
+                    if (m.lib.selected == mix.id) {
+                        GnomGhostButton(
+                            text = "Все треки",
+                            onClick = { m.select("", m.song) },
+                            minHeight = 40.dp,
+                        )
+                    }
+                }
+                if (!isBuiltIn) {
+                    GnomDangerButton(
+                        text = if (confirmDelete) "Подтвердить удаление" else "Удалить плейлист",
+                        onClick = {
+                            if (confirmDelete) {
+                                m.editMix(mix, remove = true)
+                                m.sheet = ""
+                            } else {
+                                confirmDelete = true
+                            }
+                        },
+                        confirming = confirmDelete,
+                        modifier = Modifier.fillMaxWidth(),
+                        minHeight = 40.dp,
                     )
                 }
 
                 SheetDivider()
 
-                // Multi-select remove tracks
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (!ranked) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Удалить лишние треки", color = p.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     if (songs.isNotEmpty()) {
                         val allSelected = selectedKeys.size == songs.size
@@ -774,9 +665,15 @@ private fun ColumnScope.MixEditSheet(m: PlayerModel) {
         }
 
         if (songs.isEmpty()) {
-            item { Text("В плейлисте нет треков", color = p.textMuted, fontSize = 12.5.sp) }
+            item { Text(if (ranked) "Здесь появятся треки, которые вы слушали не меньше ${ListenTimer.THRESHOLD_MS / 1000} секунд."
+                else "В плейлисте нет треков", color = p.textMuted, fontSize = 12.5.sp) }
         }
         items(songs, key = { it.id }) { song ->
+            if (ranked) {
+                TrackRow15(m, song, isCurrent = m.song?.id == song.id,
+                    onClick = { m.select(mix.id, song) }, listens = m.listens[song.id])
+                return@items
+            }
             val checked = song.key in selectedKeys
             val rowShape = RoundedCornerShape(12.dp)
             Row(

@@ -180,6 +180,7 @@ internal fun GnomPlayer(m: PlayerModel) {
     }
 }
 
+@OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 private fun PlayerStage(m: PlayerModel) {
     val classic = m.options.classicPlayer
@@ -200,7 +201,14 @@ private fun PlayerStage(m: PlayerModel) {
         if (!hasSongs || m.adding) expanded = false
     }
     BackHandler(enabled = (grid || expanded) && m.sheet.isEmpty()) {
-        if (grid && dense) dense = false else if (grid) grid = false else expanded = false
+        when {
+            grid && dense -> {
+                target.focusIndex = null
+                dense = false
+            }
+            grid -> grid = false
+            else -> expanded = false
+        }
     }
     val fullDrag = remember { mutableFloatStateOf(-1f) }
     val dragging by remember { derivedStateOf { fullDrag.floatValue >= 0f } }
@@ -1827,6 +1835,7 @@ internal fun PlayerTimeline(m: PlayerModel, classic: Boolean) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Shelf(m: PlayerModel) {
+    val shelfHeight = rememberShelfHeight()
     val p = LocalPalette.current
     val classic = m.options.classicPlayer
     Column(
@@ -1837,11 +1846,12 @@ private fun Shelf(m: PlayerModel) {
                     .drawBehind { drawLine(p.borderSoft, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }),
         verticalArrangement = Arrangement.spacedBy(if (classic) 7.dp else 0.dp),
     ) {
-        if (classic) ClassicShelfHeader(m)
+        if (classic) ClassicShelfHeader(m, shelfHeight)
         else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (m.adding) "Куда добавить?" else "Плейлисты", color = p.textLight,
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            ShelfHandle(shelfHeight, classic = false, modifier = Modifier.weight(.82f))
             if (!m.adding) TextButton(onClick = { m.sheet = "add" }) { Text("Создать") }
             val rot by animateFloatAsState(if (m.adding) 45f else 0f, tween(180), label = "addRot")
             IconButton(onClick = {
@@ -1852,7 +1862,7 @@ private fun Shelf(m: PlayerModel) {
             }
         }
 
-        ShelfAlbums(m, classic)
+        ShelfAlbums(m, classic, shelfHeight)
     }
 }
 
@@ -1929,7 +1939,7 @@ internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: 
         Text(
             mix.name,
             color = if (selected && !classic) p.accent else p.textLight,
-            fontSize = if (classic) 11.5.sp else 12.sp,
+            fontSize = if (classic) 11.5.sp else 12.sp, lineHeight = 18.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             textAlign = TextAlign.Center,
