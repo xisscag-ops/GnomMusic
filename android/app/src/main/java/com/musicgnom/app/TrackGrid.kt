@@ -57,6 +57,9 @@ internal fun pinchFraction(start: Float, span: Float, threshold: Float, grid: Bo
     return (distance / travel).coerceIn(0f, 1f)
 }
 
+// Only opening a grid tile uses a half-gesture dead zone.
+internal fun tileProgress(fraction: Float) = (fraction * 2f - 1f).coerceIn(0f, 1f)
+
 internal enum class ZoomPath { GRID, FULL }
 
 internal fun zoomPath(grid: Boolean, expanded: Boolean, spread: Boolean): ZoomPath? = when {
@@ -123,14 +126,19 @@ private fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, target: GridTar
                             val delta = span.getDistance() - initial.getDistance()
                             if (!done && path == null && kotlin.math.abs(delta) >= 3.dp.toPx()) {
                                 path = zoomPath(grid, expanded, delta > 0f)
-                                if (path == ZoomPath.GRID) target.preview = songId
                             }
                             path?.let { route ->
                                 val spread = if (route == ZoomPath.GRID) grid else !expanded
                                 val value = pinchFraction(initial.getDistance(), span.getDistance(), threshold, spread)
-                                if (route == ZoomPath.GRID) drag.floatValue = value
-                                else fullDrag.floatValue = if (expanded) 1f - value else value
-                                accept = gridPinch(initial.x, initial.y, span.x, span.y, threshold, spread)
+                                val openingTile = route == ZoomPath.GRID && grid
+                                val progress = if (openingTile) tileProgress(value) else value
+                                if (route == ZoomPath.GRID) {
+                                    if (progress > 0f || drag.floatValue >= 0f) {
+                                        target.preview = songId
+                                        drag.floatValue = progress
+                                    }
+                                } else fullDrag.floatValue = if (expanded) 1f - value else value
+                                accept = progress > 0f && gridPinch(initial.x, initial.y, span.x, span.y, threshold, spread)
                             }
                         }
                         tracking = true
@@ -333,9 +341,17 @@ internal fun TrackGrid(m: PlayerModel, target: GridTarget, cardBounds: @Composab
                     }
                     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                         0f to Color.Transparent, .42f to Color.Transparent, 1f to Color(0xF0090C12))))
-                    if (selected) Text(if (m.playing) "▶" else "Ⅱ", color = p.pillDark,
-                        modifier = Modifier.padding(7.dp).background(p.accent, CircleShape).padding(horizontal = 7.dp, vertical = 3.dp),
-                        fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (selected) {
+                        val label = if (m.playing) "Пауза" else "Воспроизвести"
+                        Box(Modifier.size(48.dp).clip(CircleShape)
+                            .semantics { contentDescription = label }
+                            .clickable(role = Role.Button) { m.toggle() },
+                            contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(32.dp).gemSurface(p, CircleShape), contentAlignment = Alignment.Center) {
+                                PlaybackGlyph(m.playing, p.pillDark, Modifier.size(19.dp))
+                            }
+                        }
+                    }
                     Text(song.title, modifier = Modifier.align(Alignment.BottomStart).padding(9.dp),
                         color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
                         lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

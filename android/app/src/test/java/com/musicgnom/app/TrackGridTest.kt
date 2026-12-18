@@ -31,6 +31,14 @@ class TrackGridTest {
         }
     }
 
+    @Test fun tileWaitsUntilHalfAndRetracesWhenReversed() {
+        for (i in 0..50) assertEquals(0f, tileProgress(i / 100f), 0f)
+        assertEquals(.02f, tileProgress(.51f), .001f)
+        assertEquals(.5f, tileProgress(.75f), 0f)
+        assertEquals(1f, tileProgress(1f), 0f)
+        assertEquals(0f, tileProgress(.4f), 0f)
+    }
+
     @Test fun rapidRegrabsPreserveTheCurrentFrameInBothDirections() {
         for (fromGrid in listOf(true, false)) {
             var frame = .55f

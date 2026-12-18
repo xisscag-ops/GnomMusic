@@ -1697,6 +1697,30 @@ internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
 }
 
 @Composable
+internal fun PlaybackGlyph(isPlaying: Boolean, ink: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val dark = ink
+        if (isPlaying) {
+            val barW = size.width * 0.19f
+            val barH = size.height * 0.62f
+            val top = (size.height - barH) / 2f
+            val cr = CornerRadius(barW / 2f, barW / 2f)
+            drawRoundRect(dark, Offset(size.width * 0.25f, top), Size(barW, barH), cr)
+            drawRoundRect(dark, Offset(size.width * 0.56f, top), Size(barW, barH), cr)
+        } else {
+            val path = Path().apply {
+                moveTo(size.width * 0.34f, size.height * 0.21f)
+                lineTo(size.width * 0.78f, size.height * 0.50f)
+                lineTo(size.width * 0.34f, size.height * 0.79f)
+                close()
+            }
+            drawPath(path, dark)
+            drawPath(path, dark, style = Stroke(size.minDimension / 15f, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
 private fun Transport(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
     Column(
@@ -1778,26 +1802,8 @@ private fun Transport(m: PlayerModel, modifier: Modifier) {
                         .clickable { m.toggle() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(Modifier.size(30.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
-                        val dark = p.pillDark
-                        if (isPlaying) {
-                            val barW = size.width * 0.19f
-                            val barH = size.height * 0.62f
-                            val top = (size.height - barH) / 2f
-                            val cr = CornerRadius(barW / 2f, barW / 2f)
-                            drawRoundRect(dark, Offset(size.width * 0.25f, top), Size(barW, barH), cr)
-                            drawRoundRect(dark, Offset(size.width * 0.56f, top), Size(barW, barH), cr)
-                        } else {
-                            val path = Path().apply {
-                                moveTo(size.width * 0.34f, size.height * 0.21f)
-                                lineTo(size.width * 0.78f, size.height * 0.50f)
-                                lineTo(size.width * 0.34f, size.height * 0.79f)
-                                close()
-                            }
-                            drawPath(path, dark)
-                            drawPath(path, dark, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
-                        }
-                    }
+                    PlaybackGlyph(isPlaying, p.pillDark,
+                        Modifier.size(30.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
                 }
             }
 

@@ -110,6 +110,7 @@ internal class SupabaseSync(private val m: PlayerModel) {
             .ifBlank { obj?.text("error_description").orEmpty() }
             .ifBlank { obj?.text("message").orEmpty() }
         val lower = msg.lowercase()
+        EmailCode.providerError(obj?.optString("error_code").orEmpty(), lower)?.let { return it }
         return when {
             "invalid login credentials" in lower -> "Неверная почта или пароль"
             "email not confirmed" in lower -> "Почта не подтверждена — выберите вход по коду"

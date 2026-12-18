@@ -28,6 +28,13 @@ class Update211Test {
         assertEquals(12f, EqualizerBands.interpolate(18000f, gains), 0.001f)
     }
 
+    @Test fun emailProviderAndRegistrationErrorsAreDistinct() {
+        assertTrue(EmailCode.providerError("email_provider_disabled", "")!!.contains("Вход"))
+        assertTrue(EmailCode.providerError("signup_disabled", "")!!.contains("Регистрация"))
+        assertTrue(EmailCode.providerError("email_address_not_authorized", "")!!.contains("участникам"))
+        assertNull(EmailCode.providerError("otp_expired", "token expired"))
+    }
+
     @Test fun emailRegistrationWithoutPassword() {
         val email = "test@example.com"
         val body = EmailCode.request(email)
