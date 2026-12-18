@@ -6,11 +6,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TrackGridTest {
-    @Test fun changingColumnsKeepsTheVisibleOrPinchedRow() {
-        assertEquals(24, densityStart(26, 31, true))
-        assertEquals(30, densityStart(24, 31, false))
-        assertEquals(24, densityStart(24, null, false))
-        assertEquals(0, densityStart(0, 0, true))
+    @Test fun resizingKeepsTheTopRow() {
+        assertEquals(24, densityStart(26, true))
+        assertEquals(28, densityStart(28, false))
+        assertEquals(24, densityStart(24, false))
+        assertEquals(0, densityStart(0, true))
+    }
+
+    @Test fun spreadingOnACoverInFourColumnsCannotSelectATrack() {
+        val spread = zoomPath(grid = true, expanded = false, spread = true, dense = true)
+        assertEquals(ZoomPath.DENSITY, spread)
+        assertNull(spread!!.trackOnRelease("another-song"))
+        val open = zoomPath(grid = true, expanded = false, spread = true, dense = false)
+        assertEquals("another-song", open!!.trackOnRelease("another-song"))
     }
 
     @Test fun releasedZoomDeceleratesFromTheCurrentFrame() {

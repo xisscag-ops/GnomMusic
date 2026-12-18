@@ -202,10 +202,7 @@ private fun PlayerStage(m: PlayerModel) {
     }
     BackHandler(enabled = (grid || expanded) && m.sheet.isEmpty()) {
         when {
-            grid && dense -> {
-                target.focusIndex = null
-                dense = false
-            }
+            grid && dense -> dense = false
             grid -> grid = false
             else -> expanded = false
         }
@@ -447,12 +444,10 @@ private fun EmptyFeedCard(m: PlayerModel) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlayerToolbar(m: PlayerModel) {
     val p = LocalPalette.current
     val volume = m.musicVolume.state
-    DisposableEffect(volume) { onDispose { if (volume.dragging) volume.drag(false) } }
 
     // Equal side slots keep the track centred on Play, including with large text.
     Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -481,28 +476,20 @@ private fun PlayerToolbar(m: PlayerModel) {
             }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Slider(
-                value = volume.fraction,
-                onValueChange = {
-                    if (!volume.dragging) volume.drag(true)
-                    volume.move(it)
-                },
-                onValueChangeFinished = { volume.drag(false) },
-                modifier = Modifier.widthIn(max = 184.dp).fillMaxWidth().height(48.dp)
-                    .guideTarget(m, Hint.VOLUME).semantics { contentDescription = "Громкость" },
-                // Draw the line and thumb around a shared centre, even at fractional densities.
-                thumb = { Spacer(Modifier.size(14.dp)) },
-                track = { state ->
-                    Canvas(Modifier.fillMaxWidth().height(14.dp)) {
-                        val start = Offset(0f, center.y)
-                        val thumb = Offset(size.width * state.value, center.y)
-                        val stroke = 5.dp.toPx()
-                        drawLine(p.textMuted.copy(.30f), start, Offset(size.width, center.y), stroke, StrokeCap.Round)
-                        drawLine(p.accent, start, thumb, stroke, StrokeCap.Round)
-                        drawCircle(p.accent, 7.dp.toPx(), thumb)
-                    }
-                },
-            )
+            Canvas(
+                Modifier.widthIn(max = 184.dp).fillMaxWidth().height(48.dp)
+                    .guideTarget(m, Hint.VOLUME)
+                    .volumeDrag(volume, vertical = false, inset = 7.dp)
+            ) {
+                val radius = 7.dp.toPx()
+                val start = Offset(radius, center.y)
+                val end = Offset((size.width - radius).coerceAtLeast(radius), center.y)
+                val thumb = Offset(radius + (end.x - radius) * volume.fraction, center.y)
+                val stroke = 5.dp.toPx()
+                drawLine(p.textMuted.copy(.30f), start, end, stroke, StrokeCap.Round)
+                drawLine(p.accent, start, thumb, stroke, StrokeCap.Round)
+                drawCircle(p.accent, radius, thumb)
+            }
         }
         Row(Modifier.width(96.dp)) {
             IconButton({ m.sheet = "eq" }, Modifier.guideTarget(m, Hint.EQ)

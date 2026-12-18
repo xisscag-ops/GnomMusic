@@ -14,7 +14,6 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,10 +106,8 @@ private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
         )
         VolumeRail15(
             valueProvider = { visualVol },
-            draggingProvider = { draggingVol },
-            onDragState = volume::drag,
+            volume = volume,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            onChange = volume::move,
         )
     }
 }
@@ -118,38 +115,13 @@ private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
 @Composable
 private fun VolumeRail15(
     valueProvider: () -> Float,
-    draggingProvider: () -> Boolean,
-    onDragState: (Boolean) -> Unit,
+    volume: VolumeState,
     modifier: Modifier,
-    onChange: (Float) -> Unit,
 ) {
     val p = LocalPalette.current
-    val latest by rememberUpdatedState(onChange)
-    val latestDrag by rememberUpdatedState(onDragState)
-
     Box(
         modifier
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    down.consume()
-                    latestDrag(true)
-                    fun update(y: Float) {
-                        val pad = 14.dp.toPx()
-                        val span = (size.height - pad * 2).coerceAtLeast(1f)
-                        latest((1f - (y - pad) / span).coerceIn(0f, 1f))
-                    }
-                    update(down.position.y)
-                    try {
-                        drag(down.id) {
-                            update(it.position.y)
-                            it.consume()
-                        }
-                    } finally {
-                        latestDrag(false)
-                    }
-                }
-            }
+            .volumeDrag(volume, vertical = true, inset = 14.dp)
             .drawWithCache {
                 val cx = size.width / 2f
                 val trackW = 12.dp.toPx()
@@ -187,7 +159,7 @@ private fun VolumeRail15(
 
                 onDrawBehind {
                     val value = valueProvider().coerceIn(0f, 1f)
-                    val dragging = draggingProvider()
+                    val dragging = volume.dragging
                     val thumbY = botY - trackH * value
 
                     drawRoundRect(trackBg, Offset(cx - trackW / 2f, 0f), Size(trackW, size.height), trackCorner)
