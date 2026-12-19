@@ -530,10 +530,15 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
     val previewIndex = remember(feed, preview) {
         if (preview == null) -1 else feed.indexOfFirst { it.id == preview }
     }
-    val pager = rememberPagerState(initialPage = base + (if (previewIndex >= 0) previewIndex else m.index)) { if (count == 1) 1 else max(1000000, count * 3) }
-    var moving by remember { mutableStateOf(false) }
+    // A page number from a different playlist can refer to a different song.
+    val pager = key(m.lib.selected) {
+        rememberPagerState(initialPage = base + (if (previewIndex >= 0) previewIndex else m.index)) {
+            if (count == 1) 1 else max(1000000, count * 3)
+        }
+    }
+    var moving by remember(pager) { mutableStateOf(false) }
 
-    LaunchedEffect(feed, m.index, leaving, previewIndex) {
+    LaunchedEffect(pager, feed, m.index, leaving, previewIndex) {
         if (leaving) {
             if (previewIndex >= 0 && pager.currentPage % count != previewIndex)
                 pager.scrollToPage(base + previewIndex)
@@ -573,7 +578,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
                     launch { pager.animateScrollToPage(page, animationSpec = tween(150)) }
                 }
             }
-            if (!moving && !pager.isScrollInProgress && page == pager.currentPage &&
+            if (feed === m.feed && !moving && !pager.isScrollInProgress && page == pager.currentPage &&
                 abs(pager.currentPageOffsetFraction) <= .001f && page % count != m.index) {
                 m.play(page % count, m.options.optBoolean("autoPlayOnScroll", true))
             }

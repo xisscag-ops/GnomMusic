@@ -714,6 +714,17 @@ internal class PlayerModel(val host: MainActivity) {
         if (keys.isEmpty()) return
         editMix(mix.copy(keys = mix.keys.filterNot { it in keys }))
     }
+    // Changing the queue is navigation. Only an explicit track selection should start playback.
+    fun showAllTracks() {
+        browsingId = ""
+        adding = false
+        sheet = ""
+        if (lib.selected.isEmpty()) return
+        lib = lib.copy(selected = "")
+        rebuild() // Keeps the current song by ID and sends ACTION_SYNC_QUEUE without seeking.
+        save()
+    }
+
     fun select(mix: String, track: Song? = null) {
         browsingId = ""
         if (mix == FREQUENT && options.optBoolean("shuffle")) {

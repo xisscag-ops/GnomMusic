@@ -622,7 +622,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                     if (m.lib.selected == mix.id) {
                         GnomGhostButton(
                             text = "Все треки",
-                            onClick = { m.select("", m.song) },
+                            onClick = { m.showAllTracks() },
                             minHeight = 40.dp,
                         )
                     }
@@ -878,7 +878,7 @@ private fun AddSheet(m: PlayerModel) {
     if (m.selected != null) {
         GnomGhostButton(
             text = "Показать все треки",
-            onClick = { m.select("", m.song) },
+            onClick = { m.showAllTracks() },
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1096,7 +1096,7 @@ private fun EqualizerSheet(m: PlayerModel) {
     }
 
     val labels = listOf("30", "60", "230", "910", "3,6к", "14к", "18к")
-    Text("Частота в Гц · усиление в дБ", color = p.textMuted, fontSize = 12.sp)
+    Text("Частота в Гц · настройка в дБ", color = p.textMuted, fontSize = 12.sp)
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1530,7 +1530,7 @@ private fun SettingsSheet(m: PlayerModel) {
             GnomGhostButton("Найти MP3", { m.job { m.scan() } }, minHeight = 36.dp)
         }
     }
-    GnomGhostButton("Показать все треки", { m.select("", m.song) }, modifier = Modifier.fillMaxWidth())
+    GnomGhostButton("Показать все треки", { m.showAllTracks() }, modifier = Modifier.fillMaxWidth())
 
     SectionHeader("Аккаунт по почте")
     val sb = m.supabase

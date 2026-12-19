@@ -4,6 +4,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.common.audio.BaseAudioProcessor;
 import java.nio.ByteBuffer;
+import java.util.function.Supplier;
 
 /**
  * Media3 AudioProcessor with optional room reverb that computes a 28-band real-time
@@ -41,6 +42,8 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     public static volatile float[] levels = ZERO_LEVELS;
     private static volatile int clearVersion = 0;
 
+    private final PcmEqualizer equalizer = new PcmEqualizer();
+    private final Supplier<int[]> bands;
     private final RoomReverb room = new RoomReverb();
     private final float[] mono = new float[WINDOW];
     private final float[] coeffs = new float[BANDS];
@@ -56,6 +59,11 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     private long lastComputeNanos = 0L;
 
     public SpectrumAudioProcessor() {
+        this(() -> PcmEqualizer.FLAT);
+    }
+
+    SpectrumAudioProcessor(Supplier<int[]> bands) {
+        this.bands = bands;
         updateCoeffs(44100);
     }
 
@@ -170,7 +178,9 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
         ByteBuffer out = replaceOutputBuffer(remaining);
         out.put(inputBuffer);
         out.flip();
-        room.process(out, sampleRate, channels, encoding == C.ENCODING_PCM_FLOAT, RoomReverb.level);
+        boolean floats = encoding == C.ENCODING_PCM_FLOAT;
+        room.process(out, sampleRate, channels, floats, RoomReverb.level);
+        equalizer.process(out, sampleRate, channels, floats, bands.get());
     }
 
     private void computeSpectrum() {
@@ -210,6 +220,7 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     protected void onFlush() {
         resetLocal();
         room.reset();
+        equalizer.reset();
         levels = ZERO_LEVELS;
     }
 
@@ -217,6 +228,7 @@ public final class SpectrumAudioProcessor extends BaseAudioProcessor {
     protected void onReset() {
         resetLocal();
         room.reset();
+        equalizer.reset();
         levels = ZERO_LEVELS;
     }
 }
