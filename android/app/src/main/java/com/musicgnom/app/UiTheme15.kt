@@ -17,7 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +78,7 @@ internal data class GnomPalette(
     val borderAccentDim: Color,
     val textureRes: Int,
     val vinyl: VinylColors,
+    val backdropTint: Color = accent,
 )
 
 internal val JSONObject.classicPlayer: Boolean get() = optString("playerLayout") == "classic"
@@ -88,10 +89,13 @@ internal val themeIds = listOf("green", "taupe", "sand", "lavender")
 internal val classicLabels = listOf("Зелёный", "Камень", "Песок", "Лаванда")
 internal val studioLabels = listOf("Прилив", "Коралл", "Мёд", "Ирис")
 
-// Keep the original appearance and widget settings intact when switching layouts.
+internal val JSONObject.appearanceKey get() = if (classicPlayer) "appearance" else "studioAppearance"
+internal val JSONObject.playerGlass get() = optString(appearanceKey, if (classicPlayer) "glass" else "plain") == "glass"
+internal val JSONObject.followCover get() = optBoolean("coverColors", false)
+
 internal fun playerPalette(classic: Boolean, theme: String, glass: Boolean): GnomPalette {
     if (classic) return paletteFor(theme, glass)
-    val base = paletteFor(theme, false)
+    val base = paletteFor(theme, glass)
     val (bg, surface, accent) = when (theme) {
         "taupe" -> Triple(Color(0xFF1B1215), Color(0xFF302127), Color(0xFFFF9887))
         "sand" -> Triple(Color(0xFF191610), Color(0xFF302A20), Color(0xFFFFCC65))
@@ -102,8 +106,9 @@ internal fun playerPalette(classic: Boolean, theme: String, glass: Boolean): Gno
     val text = lerp(Color.White, accent, .07f)
     val muted = lerp(text, surface, .30f)
     return base.copy(
-        bgApp = bg, ink = bg, surface = surface, raised = raised, well = lerp(bg, surface, .54f),
-        accent = accent, borderAccentDim = accent.copy(.40f), borderSoft = text.copy(.13f),
+        bgApp = bg, ink = bg, surface = if (glass) bg.copy(.58f) else surface,
+        raised = if (glass) base.raised else raised, well = if (glass) base.well else lerp(bg, surface, .54f),
+        accent = accent, backdropTint = accent, borderAccentDim = accent.copy(.40f), borderSoft = text.copy(.13f),
         textLight = text, textSoft = lerp(text, surface, .10f), textMuted = muted, textDim = muted,
         iconDark = text, iconMuted = muted, surfaceDark = bg, surfaceSubtle = raised,
         vinyl = base.vinyl.copy(labelFill = lerp(surface, accent, .67f), labelStroke = accent,
@@ -205,7 +210,7 @@ internal fun paletteFor(theme: String, glass: Boolean): GnomPalette {
 
 private data class Sextet<A, B, C, D, E, F>(val a: A, val b: B, val c: C, val d: D, val e: E, val f: F)
 
-internal val LocalPalette = staticCompositionLocalOf { paletteFor("green", true) }
+internal val LocalPalette = compositionLocalOf { paletteFor("green", true) }
 
 private val Shape26 = RoundedCornerShape(26.dp)
 private val Shape24 = RoundedCornerShape(24.dp)

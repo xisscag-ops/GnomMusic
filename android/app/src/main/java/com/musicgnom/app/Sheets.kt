@@ -9,6 +9,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -563,7 +566,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else if (ranked) Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(22.dp))
+                        else if (ranked) FrequentGraph(p.accent, Modifier.size(22.dp))
                         else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
                         else VinylDiscBadge(Modifier.size(34.dp))
                     }
@@ -1213,7 +1216,7 @@ private fun VerticalEqSlider15(
 }
 
 @Composable
-private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: LocalDate) {
+private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: LocalDate, hours: Boolean) {
     val p = LocalPalette.current
     var end by remember(today, start) { mutableStateOf(today) }
     val first = maxOf(start, end.minusDays(6))
@@ -1224,7 +1227,7 @@ private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: Lo
     val seconds = (days[selected] ?: 0L) / 1000
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Минуты по дням", Modifier.weight(1f), color = p.textLight, fontWeight = FontWeight.Bold)
+            Text(if (hours) "Часы по дням" else "Минуты по дням", Modifier.weight(1f), color = p.textLight, fontWeight = FontWeight.Bold)
             for (back in listOf(true, false)) {
                 val enabled = if (back) first > start else end < today
                 IconButton(enabled = enabled, onClick = {
@@ -1240,7 +1243,7 @@ private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: Lo
                 val ms = days[date] ?: 0L
                 val color = if (selected == date) p.accent else p.textMuted
                 Column(Modifier.weight(1f).clickable { selected = date }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text((ms / 60_000).toString(), fontSize = 11.sp, color = color)
+                    Text(chartTime(ms, hours), fontSize = if (hours) 10.sp else 11.sp, color = color, maxLines = 1)
                     Box(Modifier.height(84.dp).padding(vertical = 5.dp), contentAlignment = Alignment.BottomCenter) {
                         Box(Modifier.width(18.dp).fillMaxHeight().background(p.well, CircleShape))
                         Box(Modifier.width(18.dp).fillMaxHeight((ms.toFloat() / peak).coerceIn(0f, 1f))
@@ -1250,7 +1253,7 @@ private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: Lo
                 }
             }
         }
-        Text("${selected.format(fmt)}  ·  ${seconds / 60} мин ${seconds % 60} с",
+        Text("${selected.format(fmt)}  ·  ${listeningTime(seconds, hours)}",
             Modifier.padding(top = 10.dp), color = p.accent, fontSize = 13.sp)
     }
 }
@@ -1259,6 +1262,7 @@ private fun HistoryChart(days: Map<LocalDate, Long>, start: LocalDate, today: Lo
 private fun ListeningStatsSheet(m: PlayerModel) {
     val p = LocalPalette.current
     var period by remember { mutableStateOf(PeriodChoice.WEEK) }
+    var hours by remember { mutableStateOf(m.prefs.getBoolean("statsHours", false)) }
     var today by remember { mutableStateOf(LocalDate.now()) }
     val start = period.start(today)
     val history by produceState<History?>(null, period, today, ListeningHistory.revision.intValue) {
@@ -1297,8 +1301,13 @@ private fun ListeningStatsSheet(m: PlayerModel) {
         Modifier.fillMaxWidth().sheetGroupSurface(p, 20.dp, highlighted = true).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("Время прослушивания", color = p.textLight, fontSize = 14.sp)
-        Text("${seconds / 60} мин ${seconds % 60} с", color = p.accent, fontWeight = FontWeight.Bold, fontSize = 30.sp)
+        GnomSegmentedTabs("Минуты", "Часы", hours, onSelect = { selected ->
+            hours = selected
+            m.prefs.edit().putBoolean("statsHours", selected).apply()
+        })
+        Text("Время прослушивания", color = p.textLight, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        Text(listeningTime(seconds, hours), color = p.accent, fontWeight = FontWeight.Bold,
+            fontSize = if (hours) 24.sp else 30.sp, lineHeight = 32.sp)
         val fmt = remember { DateTimeFormatter.ofPattern("dd.MM.yyyy") }
         Text(when (start) {
             null -> "Все данные · график с версии 2.0.26"
@@ -1306,7 +1315,7 @@ private fun ListeningStatsSheet(m: PlayerModel) {
             else -> "${start.format(fmt)} — ${today.format(fmt)}"
         }, color = p.textMuted, fontSize = 12.sp)
     }
-    HistoryChart(days, start ?: minOf(days.keys.minOrNull() ?: today, today), today)
+    HistoryChart(days, start ?: minOf(days.keys.minOrNull() ?: today, today), today, hours)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         for ((label, number) in listOf("Разных треков" to counts.size, "Прослушиваний" to total)) {
             Column(Modifier.weight(1f).sheetGroupSurface(p, 16.dp).padding(14.dp)) {
@@ -1356,13 +1365,35 @@ private fun SettingsSheet(m: PlayerModel) {
         style = MaterialTheme.typography.bodySmall, color = p.textMuted)
 
     SectionHeader("Оформление")
-    if (classic) {
-        GnomSegmentedTabs(
-            leftLabel = "Жидкое стекло",
-            rightLabel = "Обычный",
-            selectedRight = options.text("appearance") == "plain",
-            onSelect = { plain -> m.set("appearance", if (plain) "plain" else "glass") },
-        )
+    GnomSegmentedTabs(
+        leftLabel = "Жидкое стекло",
+        rightLabel = "Обычный",
+        selectedRight = !options.playerGlass,
+        onSelect = { plain -> m.set(options.appearanceKey, if (plain) "plain" else "glass") },
+    )
+    Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        SettingRow15("Цвета обложки", options.followCover, { m.set("coverColors", it) },
+            help = "Пластинки и кнопки меняют цвет вместе с обложкой. Если её нет, используется запасная палитра.")
+    }
+    if (options.followCover) {
+        Text("Фон плеера и виджета", color = p.textMuted, style = MaterialTheme.typography.labelLarge)
+        Row(Modifier.fillMaxWidth().selectableGroup().sheetGroupSurface(p, 16.dp).padding(4.dp)) {
+            val current = options.coverBackground
+            for (choice in CoverBackground.entries) {
+                val selected = current == choice
+                Box(
+                    Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) p.accent else Color.Transparent)
+                        .selectable(selected, role = Role.RadioButton) { m.set("coverBackground", choice.key) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(choice.title, color = if (selected) p.pillDark else p.textSoft,
+                        style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        Text("Запасная палитра", color = p.textMuted, style = MaterialTheme.typography.labelLarge)
     }
     val activeTheme = options.playerTheme
     val labels = if (classic) classicLabels else studioLabels

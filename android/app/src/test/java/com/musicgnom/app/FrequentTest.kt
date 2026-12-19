@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FrequentTest {
+    @Test fun listenCountUsesRussianPluralForms() {
+        for (n in listOf(1, 21, 101)) assertEquals("$n прослушивание", listenCountLabel(n))
+        for (n in listOf(2, 4, 23, 102)) assertEquals("$n прослушивания", listenCountLabel(n))
+        for (n in listOf(0, 5, 11, 12, 13, 14, 20, 111, 114)) {
+            assertEquals("$n прослушиваний", listenCountLabel(n))
+        }
+    }
+
     @Test fun timeIncludesFragmentsAndContinuesAfterThreshold() {
         val t = ListenTimer()
         t.update(true, 100)

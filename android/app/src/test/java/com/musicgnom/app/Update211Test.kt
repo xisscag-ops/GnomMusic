@@ -22,7 +22,7 @@ class Update211Test {
 
     @Test fun equalizerPreservesLegacyLevels() {
         assertArrayEquals(intArrayOf(9,9,5,-1,-2,2,2), EqualizerBands.read(JSONArray("[9,5,-1,-2,2]")))
-        val gains = EqualizerBands.read(JSONArray("[-14,2,4,0,1,7,18]"))
+        val gains = EqualizerBands.read(JSONArray("[-14,2,4,0,1,7,18]")).map { it.toFloat() }.toFloatArray()
         assertEquals(-12f, EqualizerBands.interpolate(30f, gains), 0.001f)
         assertEquals(7f, EqualizerBands.interpolate(14000f, gains), 0.001f)
         assertEquals(12f, EqualizerBands.interpolate(18000f, gains), 0.001f)

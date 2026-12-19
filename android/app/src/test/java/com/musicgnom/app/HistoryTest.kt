@@ -6,6 +6,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HistoryTest {
+    @Test fun timeUnitsKeepSecondsAndHoursBeyondOneDay() {
+        assertEquals("0 ч 0 мин 59 с", listeningTime(59, true))
+        assertEquals("1 ч 0 мин 0 с", listeningTime(3600, true))
+        assertEquals("25 ч 5 мин 7 с", listeningTime(90307, true))
+        assertEquals("1505 мин 7 с", listeningTime(90307, false))
+        assertEquals("1:05", chartTime(3_907_000, true))
+        assertEquals("65", chartTime(3_907_000, false))
+        assertEquals("0:00", chartTime(0, true))
+    }
+
     @Test fun splitAcrossMidnightAndYear() {
         val zone = ZoneId.of("Europe/Moscow")
         val date = LocalDate.of(2027, 1, 1)

@@ -349,15 +349,10 @@ internal class PlayerModel(val host: MainActivity) {
         if (!ready) return
         val value = lib.copy(options=options.toString())
         val context = host.applicationContext
-        val theme = options.optString("theme","green")
         writes.execute {
             try {
                 if (db.load().songs !== value.songs) Engine.index(value.songs)
                 db.save(value)
-                if (prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME,null) != theme) {
-                    prefs.edit().putString(LibraryStoragePlugin.KEY_ACTIVE_THEME,theme).apply()
-                    MusicWidgetProvider.updateAllWidgets(context)
-                }
                 if (added.isNotEmpty()) AutoCloudJob.enqueue(context, JSONArray(added))
             } catch (e: Exception) { scope.launch { toast("Не удалось сохранить медиатеку") } }
         }
@@ -380,12 +375,7 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     private fun syncWidgetTheme() {
-        val theme = options.text("theme").ifBlank { "green" }
-        val appearance = options.text("appearance").ifBlank { "glass" }
-        prefs.edit()
-            .putString(LibraryStoragePlugin.KEY_ACTIVE_THEME, theme)
-            .putString(MusicWidgetProvider.KEY_ACTIVE_APPEARANCE, appearance)
-            .apply()
+        WidgetTheme.sync(prefs, options)
         MusicWidgetProvider.updateAllWidgets(host.applicationContext)
     }
 
@@ -394,7 +384,7 @@ internal class PlayerModel(val host: MainActivity) {
         if (key == "playbackRate") liveSpeed = (value as? Number)?.toFloat()?.coerceIn(0.5f, 1.5f) ?: liveSpeed
         if (key == "volumeKeyControls") Service.volumeKeyControlsEnabled = value == true
         when(key) {
-            "theme", "appearance" -> syncWidgetTheme()
+            "theme", "studioTheme", "appearance", "studioAppearance", "playerLayout", "coverColors", "coverBackground" -> syncWidgetTheme()
             "bakeCovers" -> {
                 val enabled = value == true
                 prefs.edit().putBoolean(CoverArtPlugin.KEY_BAKE_COVERS, enabled).apply()
@@ -764,6 +754,7 @@ internal class PlayerModel(val host: MainActivity) {
         if (playing) command(Service.ACTION_PAUSE_NATIVE)
         lib = restored
         options = JSONObject(restored.options)
+        syncWidgetTheme()
         liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
         rebuild()
         save()

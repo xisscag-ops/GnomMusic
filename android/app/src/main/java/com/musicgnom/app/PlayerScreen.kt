@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -105,8 +104,16 @@ private val TonearmSheenPath = Path().apply {
 internal fun GnomPlayer(m: PlayerModel) {
     val classic = m.options.classicPlayer
     val theme = m.options.playerTheme
-    val glass = classic && m.options.text("appearance") != "plain"
-    val palette = remember(classic, theme, glass) { playerPalette(classic, theme, glass) }
+    val glass = m.options.playerGlass
+    val auto = m.options.followCover
+    val base = remember(classic, theme, glass) { playerPalette(classic, theme, glass) }
+    val playing = if (auto && m.ready) m.song?.let { song ->
+        key(song.id) {
+            val art = cover(m, song, forPalette = true)
+            remember(art) { PlayingCover(song.id, art) }
+        }
+    } else null
+    val palette = animatedPalette(m, base, playing)
 
     val colors = remember(palette) {
         darkColorScheme(
@@ -124,6 +131,7 @@ internal fun GnomPlayer(m: PlayerModel) {
         CompositionLocalProvider(
             LocalContentColor provides palette.textLight,
             LocalPalette provides palette,
+            LocalPlayingCover provides playing,
             glassMode provides glass,
         ) {
             Box(Modifier.fillMaxSize().background(palette.bgApp)) {
@@ -132,7 +140,19 @@ internal fun GnomPlayer(m: PlayerModel) {
                         painterResource(palette.textureRes),
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
-                        alpha = 0.88f,
+                        alpha = if (auto || !classic) .68f else .88f,
+                        colorFilter = if (auto || !classic) remember(palette.backdropTint) {
+                            val c = palette.backdropTint
+                            val matrix = ColorMatrix().apply {
+                                setToSaturation(0f)
+                                for (column in 0..2) {
+                                    this[0,column] *= c.red
+                                    this[1,column] *= c.green
+                                    this[2,column] *= c.blue
+                                }
+                            }
+                            ColorFilter.colorMatrix(matrix)
+                        } else null,
                         contentScale = ContentScale.Crop,
                     )
                     Box(
@@ -140,7 +160,7 @@ internal fun GnomPlayer(m: PlayerModel) {
                             .fillMaxSize()
                             .drawWithCache {
                                 val glow = Brush.radialGradient(
-                                    colors = listOf(palette.accent.copy(alpha = 0.22f), Color.Transparent),
+                                    colors = listOf(palette.backdropTint.copy(alpha = 0.22f), Color.Transparent),
                                     center = Offset(size.width * 0.86f, size.height * 0.60f),
                                     radius = size.maxDimension * 0.58f,
                                 )
@@ -295,7 +315,7 @@ private fun PlayerStage(m: PlayerModel) {
                             // Keep the tapped tile in its column until the outgoing grid is gone.
                             DisposableEffect(cells) { onDispose { dense = false } }
                             TrackGrid(m, dense, { dense = !dense }, cells, bounds) { grid = false }
-                        } else Deck(m, expanded, progress, toggle, fullCard, normalDeckHeight.intValue, bounds, grid,
+                        } else Deck(m, expanded, progress, toggle, fullCard, normalDeckHeight, bounds, grid,
                             if (grid) target.preview else null) { grid = true }
                     }
                 }
@@ -502,7 +522,7 @@ private fun PlayerToolbar(m: PlayerModel) {
 
 @Composable
 private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, toggle: () -> Unit, fullCard: State<IntSize>,
-    lockedNormalHeightPx: Int, cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?, openGrid: () -> Unit,
+    normalHeight: IntState, cardBounds: @Composable (String) -> Modifier, leaving: Boolean, preview: String?, openGrid: () -> Unit,
 ) {
     val feed = m.feed
     val count = feed.size
@@ -589,11 +609,13 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
         }
     }
     val classic = m.options.classicPlayer
-    val basePeek = remember(count, lockedNormalHeightPx, density, classic) {
-        if (count <= 1 || lockedNormalHeightPx <= 0) 0.dp
-        else with(density) {
-            if (classic) minOf(108.dp, lockedNormalHeightPx.toDp() * .21f)
-            else minOf(14.dp, lockedNormalHeightPx.toDp() * .04f)
+    val basePeek by remember(count, normalHeight, density, classic) {
+        derivedStateOf {
+            val h = normalHeight.intValue
+            if (count <= 1 || h <= 0) 0.dp
+            else with(density) {
+                if (classic) minOf(108.dp, h.toDp() * .21f) else minOf(14.dp, h.toDp() * .04f)
+            }
         }
     }
     val basePeekPx = with(density) { basePeek.roundToPx() }
@@ -616,7 +638,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             ) { page ->
                 val song = feed[page % count]
                 val isActive = page == pager.settledPage
-                TrackCard(m, song, isActive, if (isActive) expanded else false, progress, toggle, isBusy, fullCard,
+                TrackCard(m, song, page % count, isActive, expanded, progress, toggle, isBusy, fullCard,
                     if (isActive) cardBounds(song.id) else Modifier, openGrid)
             }
         },
@@ -657,7 +679,7 @@ private fun PlayerArtwork(image: ImageBitmap, progress: State<Float>, fullCard: 
 
 @Composable
 private fun TrackCard(
-    m: PlayerModel, s: Song, active: Boolean,
+    m: PlayerModel, s: Song, trackIndex: Int, active: Boolean,
     expanded: Boolean, progress: State<Float>, toggle: () -> Unit,
     isScrolling: () -> Boolean,
     fullCard: State<IntSize>,
@@ -667,7 +689,7 @@ private fun TrackCard(
     val p = LocalPalette.current
     val classic = m.options.classicPlayer
     val captionHeight = if (classic) 40.dp else 52.dp
-    val art by cover(m, s)
+    val art by (LocalPlayingCover.current?.takeIf { it.id == s.id }?.art ?: cover(m, s))
     val showArt = art != null && !m.options.optBoolean("noCovers")
     var heartTick by remember(s.id) { mutableIntStateOf(0) }
     val heartScale = remember { Animatable(0.35f) }
@@ -709,7 +731,7 @@ private fun TrackCard(
                             .drawWithCache {
                                 val vGrad = Brush.verticalGradient(listOf(p.ink.copy(0.12f), p.ink.copy(0.70f)))
                                 val rGrad = Brush.radialGradient(
-                                    listOf(p.accent.copy(0.20f), Color.Transparent),
+                                    listOf(p.backdropTint.copy(0.20f), Color.Transparent),
                                     center = Offset(size.width * 0.43f, size.height * 0.46f),
                                     radius = size.maxDimension * 0.65f,
                                 )
@@ -913,12 +935,17 @@ private fun TrackCard(
                         Text(parts.first(), color = p.accent, style = MaterialTheme.typography.labelMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    // A fixed caption in full screen prevents marquee resets during pager resizes.
+                    val wrap = expanded && !splitTitle && LocalDensity.current.fontScale <= 1.15f
                     Text(if (splitTitle) parts.last() else s.title, color = p.textLight,
-                        style = if (splitTitle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-                        modifier = if (active) Modifier.basicMarquee(initialDelayMillis = 1800, velocity = 30.dp) else Modifier)
+                        style = if (splitTitle || wrap) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        lineHeight = if (wrap) 21.sp else TextUnit.Unspecified,
+                        fontWeight = FontWeight.Bold, maxLines = if (wrap) 2 else 1, softWrap = wrap,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (active && !expanded) Modifier.basicMarquee(initialDelayMillis = 1800, velocity = 30.dp) else Modifier)
                 }
-                if (active && m.feed.size > 1 && LocalDensity.current.fontScale <= 1.4f) Text("${m.index + 1} / ${m.feed.size}",
+                // Reserve the same caption width while the next page is sliding into place.
+                if ((active || expanded) && m.feed.size > 1 && LocalDensity.current.fontScale <= 1.4f) Text("${trackIndex + 1} / ${m.feed.size}",
                     color = p.accent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
             }
         }
@@ -1545,9 +1572,10 @@ internal fun coverChanged(song: Song) {
 }
 
 @Composable
-internal fun cover(m: PlayerModel, s: Song): State<ImageBitmap?> {
-    val enabled = !m.options.optBoolean("noCovers")
-    val online = m.options.optBoolean("onlineCovers")
+internal fun cover(m: PlayerModel, s: Song, forPalette: Boolean = false): State<ImageBitmap?> {
+    val visible = !m.options.optBoolean("noCovers")
+    val enabled = visible || forPalette
+    val online = visible && m.options.optBoolean("onlineCovers")
     val bake = m.options.optBoolean("bakeCovers", true)
     val key = s.id
     val revision = coverRevisions[key]
@@ -1676,8 +1704,7 @@ private fun Transport(m: PlayerModel, modifier: Modifier) {
     Column(
         modifier.guideTarget(m, Hint.CONTROLS)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(p.surface)
+            .then(if (p.glass) Modifier.glassPanel(p, 24.dp) else Modifier.clip(RoundedCornerShape(24.dp)).background(p.surface))
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         PlayerTimeline(m, classic = false)
@@ -1693,7 +1720,7 @@ private fun Transport(m: PlayerModel, modifier: Modifier) {
             val playing = m.playing
             val radius by animateDpAsState(if (playing) 20.dp else 32.dp, tween(220), label = "playShape")
             Box(Modifier.weight(1f, fill = false).widthIn(max = 100.dp).fillMaxWidth().height(64.dp)
-                .clip(RoundedCornerShape(radius)).background(p.accent)
+                .gemSurface(p, RoundedCornerShape(radius))
                 .semantics { contentDescription = if (playing) "Пауза" else "Воспроизвести" }
                 .clickable(role = Role.Button) { m.toggle() }, contentAlignment = Alignment.Center) {
                 PlaybackGlyph(playing, p.pillDark, Modifier.size(28.dp))
@@ -1829,17 +1856,22 @@ private fun Shelf(m: PlayerModel) {
         Modifier
             .fillMaxWidth()
             .then(if (classic) Modifier.glassPanel(p, 26.dp, accentOutline = m.adding).padding(vertical = 8.dp)
+                else if (p.glass) Modifier.glassPanel(p, 24.dp, accentOutline = m.adding).padding(horizontal = 6.dp, vertical = 4.dp)
                 else Modifier.padding(horizontal = 4.dp)
                     .drawBehind { drawLine(p.borderSoft, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }),
         verticalArrangement = Arrangement.spacedBy(if (classic) 7.dp else 0.dp),
     ) {
         if (classic) ClassicShelfHeader(m, shelfHeight)
         else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val handleGap = 10.dp
             Text(if (m.adding) "Куда добавить?" else "Плейлисты", color = p.textLight,
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                textAlign = if (m.adding) TextAlign.Start else TextAlign.End,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = if (m.adding) 0.dp else handleGap))
             ShelfHandle(shelfHeight, classic = false, modifier = Modifier.weight(.82f))
-            if (!m.adding) TextButton(onClick = { m.sheet = "add" }) { Text("Создать") }
+            if (!m.adding) TextButton(onClick = { m.sheet = "add" },
+                contentPadding = PaddingValues(horizontal = handleGap, vertical = 8.dp)) { Text("Создать") }
             val rot by animateFloatAsState(if (m.adding) 45f else 0f, tween(180), label = "addRot")
             IconButton(onClick = {
                 if (m.song != null) m.adding = !m.adding else m.sheet = "add"
@@ -1850,6 +1882,23 @@ private fun Shelf(m: PlayerModel) {
         }
 
         ShelfAlbums(m, classic, shelfHeight)
+    }
+}
+
+@Composable
+internal fun FrequentGraph(color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val u = size.minDimension / 24f
+        val graph = Path().apply {
+            moveTo(2.5f*u, 18f*u)
+            lineTo(9f*u, 11.5f*u)
+            lineTo(13f*u, 15.5f*u)
+            lineTo(21.5f*u, 6f*u)
+            moveTo(15f*u, 6f*u)
+            lineTo(21.5f*u, 6f*u)
+            lineTo(21.5f*u, 12.5f*u)
+        }
+        drawPath(graph, color, style = Stroke(2.6f*u, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -1887,7 +1936,7 @@ internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: 
             if (art != null) {
                 Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else if (mix.id == FREQUENT) {
-                Icon(Icons.Default.Star, null, tint = p.accent, modifier = Modifier.size(28.dp))
+                FrequentGraph(p.accent, Modifier.size(32.dp))
             } else if (mix.id == LIKES) {
                 Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp))
             } else {

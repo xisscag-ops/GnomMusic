@@ -24,6 +24,17 @@ internal fun splitDays(end: Long, millis: Long, zone: ZoneId): Map<LocalDate, Lo
     return result
 }
 
+internal fun listeningTime(seconds: Long, hours: Boolean): String {
+    val minutes = seconds / 60
+    val time = if (hours) "${minutes / 60} ч ${minutes % 60} мин" else "$minutes мин"
+    return "$time ${seconds % 60} с"
+}
+
+internal fun chartTime(millis: Long, hours: Boolean): String {
+    val minutes = millis / 60_000
+    return if (hours) "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}" else minutes.toString()
+}
+
 internal enum class PeriodChoice(val label: String) {
     TODAY("День"), WEEK("Неделя"), MONTH("Месяц"), ALL("Всё время");
     fun start(day: LocalDate): LocalDate? = when (this) {

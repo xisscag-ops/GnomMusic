@@ -93,9 +93,7 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         if (ids == null || ids.length == 0) return;
         hasWidgets = true;
         SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
-        String theme = prefs.getString(LibraryStoragePlugin.KEY_ACTIVE_THEME, "green");
-        if (theme == null) theme = "green";
-        boolean plain = "plain".equals(prefs.getString(KEY_ACTIVE_APPEARANCE, "glass"));
+        WidgetColors colors = WidgetTheme.colors(prefs);
         String title = MediaPlaybackService.activeTitle;
         if (title == null || title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
         if (title == null) title = "";
@@ -115,9 +113,9 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             int extra = locked ? 4 : 0;
             int vinylWidth = COMPACT_WITH_VINYL + 12 + 2 * extra;
             int largeWidth = LARGE_WIDTH;
-            RemoteViews large = compact ? null : render(context, true, theme, plain, title, open, prev, toggle, next);
-            RemoteViews small = render(context, false, theme, plain, title, open, prev, toggle, next);
-            RemoteViews narrow = render(context, false, theme, plain, title, open, prev, toggle, next);
+            RemoteViews large = compact ? null : render(context, true, colors, title, open, prev, toggle, next);
+            RemoteViews small = render(context, false, colors, title, open, prev, toggle, next);
+            RemoteViews narrow = render(context, false, colors, title, open, prev, toggle, next);
             narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
             for (RemoteViews view : new RemoteViews[]{large, small, narrow}) {
                 if (view == null) continue;
@@ -151,38 +149,15 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         return PendingIntent.getForegroundService(ctx, code, command, FLAGS);
     }
 
-    private static RemoteViews render(Context ctx, boolean large, String theme, boolean plain, String title,
+    private static RemoteViews render(Context ctx, boolean large, WidgetColors colors, String title,
                                       PendingIntent open, PendingIntent prev, PendingIntent toggle, PendingIntent next) {
         RemoteViews views = new RemoteViews(ctx.getPackageName(),
             large ? R.layout.widget_music_gnom : R.layout.widget_music_compact);
-        int background;
-        int button;
-        int accent;
-        switch (theme) {
-            case "taupe":
-                background = plain ? R.drawable.widget_bg_plain_taupe : R.drawable.widget_bg_taupe;
-                button = R.drawable.widget_btn_play_taupe;
-                accent = plain ? R.color.widget_plain_taupe : R.color.widget_taupe;
-                break;
-            case "sand":
-                background = plain ? R.drawable.widget_bg_plain_sand : R.drawable.widget_bg_sand;
-                button = R.drawable.widget_btn_play_sand;
-                accent = plain ? R.color.widget_plain_sand : R.color.widget_sand;
-                break;
-            case "lavender":
-                background = plain ? R.drawable.widget_bg_plain_lavender : R.drawable.widget_bg_lavender;
-                button = R.drawable.widget_btn_play_lavender;
-                accent = plain ? R.color.widget_plain_lavender : R.color.widget_lavender;
-                break;
-            default:
-                background = plain ? R.drawable.widget_bg_plain_green : R.drawable.widget_bg_green;
-                button = R.drawable.widget_btn_play_green;
-                accent = plain ? R.color.widget_plain_green : R.color.widget_green;
-                break;
-        }
-        int color = ctx.getColor(accent);
-        views.setInt(R.id.widget_root, "setBackgroundResource", background);
-        views.setInt(R.id.widget_btn_play, "setBackgroundResource", button);
+        int color = colors.getAccent();
+        views.setInt(R.id.widget_base, "setColorFilter", colors.getBackground());
+        views.setViewVisibility(R.id.widget_glow, colors.getGlass() ? View.VISIBLE : View.GONE);
+        views.setInt(R.id.widget_glow, "setColorFilter", colors.getGlow());
+        views.setInt(R.id.widget_play_fill, "setColorFilter", color);
         views.setInt(R.id.widget_label, "setColorFilter", color);
         views.setInt(R.id.widget_progress, "setColorFilter", color);
         views.setTextColor(R.id.widget_track_status, color);

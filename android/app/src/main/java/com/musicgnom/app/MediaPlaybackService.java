@@ -1052,7 +1052,7 @@ public class MediaPlaybackService extends Service {
                     0,
                     2.0f,
                     60.0f,
-                    4.0f,
+                    20.0f,
                     -1.0f,
                     0.0f
                 );
@@ -1080,12 +1080,9 @@ public class MediaPlaybackService extends Service {
     }
 
     private void applyRenderedEqualizerGains() {
-        float peak = 0f;
-        for (float db : eqRenderedBands) peak = Math.max(peak, db);
-        float headroom = peak > 0.05f ? peak + 1f : 0f;
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && nativeDynamics != null) {
             try {
+                float headroom = EqualizerBands.headroom(eqRenderedBands, true);
                 for (int i = 0; i < EqualizerBands.COUNT; i++) {
                     DynamicsProcessing.EqBand band = new DynamicsProcessing.EqBand(true, EQ_UPPER_CUTOFFS[i], eqRenderedBands[i] - headroom);
                     nativeDynamics.setPreEqBandAllChannelsTo(i, band);
@@ -1097,20 +1094,15 @@ public class MediaPlaybackService extends Service {
 
         if (nativeEqualizer != null) {
             try {
-                int[] rounded = new int[EqualizerBands.COUNT];
-                for (int i = 0; i < EqualizerBands.COUNT; i++) rounded[i] = Math.round(eqRenderedBands[i]);
+                float headroom = EqualizerBands.headroom(eqRenderedBands, false);
                 short numBands = nativeEqualizer.getNumberOfBands();
                 short[] range = nativeEqualizer.getBandLevelRange();
                 short minLevel = range[0];
                 short maxLevel = range[1];
                 for (short i = 0; i < numBands; i++) {
                     float centerHz = nativeEqualizer.getCenterFreq(i) / 1000.0f;
-                    float interpDb = EqualizerBands.interpolate(centerHz, rounded) - headroom;
-                    float scaledMb = (interpDb >= 0f)
-                        ? (interpDb / 12.0f) * maxLevel
-                        : (interpDb / 12.0f) * Math.abs(minLevel);
-                    short clamped = (short) Math.max(minLevel, Math.min(maxLevel, Math.round(scaledMb)));
-                    nativeEqualizer.setBandLevel(i, clamped);
+                    float db = EqualizerBands.interpolate(centerHz, eqRenderedBands) - headroom;
+                    nativeEqualizer.setBandLevel(i, EqualizerBands.legacyLevel(db, minLevel, maxLevel));
                 }
             } catch (Throwable ignored) {
             }
@@ -1460,9 +1452,13 @@ public class MediaPlaybackService extends Service {
                 }
                 if (key.equals(currentArtKey)) {
                     Bitmap decoded = bmp;
+                    Integer coverColor = WidgetTheme.sample(this, decoded);
                     mainHandler.post(() -> {
                         if (key.equals(currentArtKey) && !artWorker.isShutdown()) {
                             currentArtBitmap = decoded;
+                            if (trackId != null && trackId.equals(activeTrackId) && coverColor != null) {
+                                WidgetTheme.publish(this, trackId, coverColor);
+                            }
                             updateMediaSessionState();
                             postNotification();
                         }

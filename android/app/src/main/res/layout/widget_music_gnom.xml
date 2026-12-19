@@ -1,8 +1,22 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_green">
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_base"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:importantForAccessibility="no"
+        android:src="@drawable/widget_surface" />
+    <ImageView
+        android:id="@+id/widget_glow"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:importantForAccessibility="no"
+        android:src="@drawable/widget_glow" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -83,14 +97,26 @@
                     android:layout_width="32dp"
                     android:contentDescription="@string/widget_prev"
                     android:src="@drawable/ic_widget_prev" />
-                <ImageButton
-                    android:id="@+id/widget_btn_play"
-                    style="@style/WidgetPlay"
+                <FrameLayout
                     android:layout_width="0dp"
                     android:layout_height="26dp"
                     android:layout_weight="1"
-                    android:layout_marginHorizontal="4dp"
-                    android:padding="4dp" />
+                    android:layout_marginHorizontal="4dp">
+                    <ImageView
+                        android:id="@+id/widget_play_fill"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:scaleType="fitXY"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/widget_play_fill" />
+                    <ImageButton
+                        android:id="@+id/widget_btn_play"
+                        style="@style/WidgetPlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="?android:attr/selectableItemBackground"
+                        android:padding="4dp" />
+                </FrameLayout>
                 <ImageButton
                     android:id="@+id/widget_btn_next"
                     style="@style/WidgetStep"

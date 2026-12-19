@@ -1,8 +1,10 @@
 package com.musicgnom.app
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
@@ -13,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -86,22 +89,36 @@ internal fun shelfDestination(open: Boolean, fraction: Float, velocityDp: Float)
 @Composable
 internal fun rememberShelfHeight(): ShelfHeight {
     val expanded = rememberSaveable { mutableStateOf(false) }
-    val height = remember { ShelfHeight(expanded) }
-    val dragging by remember { derivedStateOf { height.drag >= 0f } }
-    LaunchedEffect(expanded.value, dragging) {
-        if (dragging) {
-            snapshotFlow { height.drag }.collect { if (it >= 0f) height.motion.snapTo(it) }
-        } else {
-            height.motion.animateTo(if (expanded.value) 1f else 0f, tween(230, easing = FastOutSlowInEasing))
-        }
-    }
-    return height
+    val scope = rememberCoroutineScope()
+    return remember { ShelfHeight(expanded, scope) }
 }
 
-internal class ShelfHeight(private val expanded: MutableState<Boolean>) {
+internal fun shelfProgress(start: Float, delta: Float, distance: Float) =
+    (start - delta / distance.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+internal class ShelfHeight(expanded: MutableState<Boolean>, private val scope: CoroutineScope) {
     var open by expanded
-    val motion = Animatable(if (open) 1f else 0f)
-    var drag by mutableFloatStateOf(-1f)
+    var showBothRows by mutableStateOf(open)
+    var fraction by mutableFloatStateOf(if (open) 1f else 0f)
+    private var settling: Job? = null
+
+    fun interrupt() { settling?.cancel() }
+
+    fun settle(toOpen: Boolean, speed: Float = 0f) {
+        interrupt()
+        open = toOpen
+        showBothRows = toOpen
+        settling = scope.launch { animateTo(if (toOpen) 1f else 0f, speed) }
+    }
+
+    private suspend fun animateTo(goal: Float, speed: Float) {
+        animate(
+            initialValue = fraction, targetValue = goal,
+            initialVelocity = speed.coerceIn(-5f, 5f),
+            animationSpec = spring(dampingRatio = 1f, stiffness = 260f, visibilityThreshold = .001f),
+        ) { value, _ -> fraction = value.coerceIn(0f, 1f) }
+        fraction = goal
+    }
 }
 
 @Composable
@@ -116,23 +133,44 @@ internal fun ShelfHandle(height: ShelfHeight, classic: Boolean, modifier: Modifi
     val density = LocalDensity.current
     val distance = with(density) { (albumHeight(classic) + rowGap).toPx() }
     val label = if (height.open) "Свернуть плейлисты в один ряд" else "Развернуть плейлисты в два ряда"
+    // Read the fraction in layout. No coroutine or recomposition between touch and placement.
     val dragState = rememberDraggableState { delta ->
-        val start = if (height.drag < 0f) height.motion.value else height.drag
-        height.drag = (start - delta / distance).coerceIn(0f, 1f)
+        height.fraction = shelfProgress(height.fraction, delta, distance)
+        // Unfold on the first upward drag. Commit the reverse movement only on release.
+        if (height.fraction > 0f && !height.open) height.showBothRows = true
     }
     Box(modifier.height(if (classic) 34.dp else 48.dp)
         .semantics { contentDescription = label }
         .draggable(dragState, Orientation.Vertical,
-            onDragStarted = { height.drag = height.motion.value },
+            onDragStarted = { height.interrupt() },
             onDragStopped = { velocity ->
-                height.open = shelfDestination(height.open, height.drag, velocity / density.density)
-                height.drag = -1f
+                height.settle(shelfDestination(height.open, height.fraction, velocity / density.density), -velocity / distance)
             })
-        .clickable(role = Role.Button, onClickLabel = label) { height.open = !height.open },
+        .clickable(role = Role.Button, onClickLabel = label) { height.settle(!height.open) },
         contentAlignment = Alignment.Center) {
         Box(Modifier.padding(horizontal = 6.dp).widthIn(max = 76.dp).fillMaxWidth().height(4.dp)
             .background(Color.White, RoundedCornerShape(2.dp)))
     }
+}
+
+// The grid fills columns top to bottom. In one row, column k occupies slots 2k and 2k+1.
+// Work relative to the first visible column, so a scrolled shelf never flies off screen.
+internal data class ShelfMotion(val dx: Float, val dy: Float, val opacity: Float)
+
+internal fun shelfMotion(index: Int, first: Int, unfolded: Float, pitch: Float, rowPitch: Float): ShelfMotion {
+    fun ease(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
+    val column = index / 2 - first / 2
+    val closing = 1f - unfolded
+    val spread = ease(closing / .46f)
+    if (index % 2 == 0) return ShelfMotion(column * pitch * spread, 0f, 1f)
+    // Let the lower tiles dip behind the edge before they rise into the newly opened gaps.
+    val exit = ease(closing / .35f)
+    val rise = ease((closing - .46f) / .54f)
+    val dx = (column + 1) * pitch * ease((closing - .35f) / .11f)
+    return ShelfMotion(dx, rowPitch * (.16f * exit * (1f - rise) - rise), 1f - exit + rise)
 }
 
 private enum class ShelfGesture { PASS, PULL, MOVE }
@@ -142,7 +180,11 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
     val adding = m.adding
     val mixes = if (adding) m.lib.mixes else m.shelfMixes
     val list = rememberLazyGridState()
-    val rows by remember(height) { derivedStateOf { if (height.motion.value > 0f) 2 else 1 } }
+    val unfolded = animateFloatAsState(if (height.showBothRows) 1f else 0f,
+        animationSpec = tween(360, easing = LinearEasing), label = "shelfUnfold")
+    val rows by remember(height, unfolded) {
+        derivedStateOf { if (height.showBothRows || unfolded.value > 0f) 2 else 1 }
+    }
     val tileHeight = albumHeight(classic)
     val rowPitch = with(LocalDensity.current) { (tileHeight + rowGap).toPx() }
     val bottom = if (classic) 0.dp else 4.dp
@@ -160,6 +202,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
     val gestures = if (adding) Modifier else Modifier.pointerInput(list, classic, rows, mixes.map { it.id }) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (unfolded.value > 0f && unfolded.value < 1f) return@awaitEachGesture
             val layout = list.layoutInfo
             val x = down.position.x - layout.beforeContentPadding
             val item = layout.visibleItemsInfo.firstOrNull {
@@ -251,7 +294,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                     // Measure full tiles and reveal the second row without squeezing the artwork.
                     val full = (tileHeight * rows + rowGap * (rows - 1) + bottom).roundToPx()
                     val grid = measurable.measure(constraints.copy(minHeight = full, maxHeight = full))
-                    val visible = (tileHeight + bottom).roundToPx() + (rowPitch * height.motion.value).roundToInt()
+                    val visible = (tileHeight + bottom).roundToPx() + (rowPitch * height.fraction).roundToInt()
                     layout(grid.width, visible.coerceIn(constraints.minHeight, constraints.maxHeight)) {
                         grid.placeRelative(0, 0)
                     }
@@ -266,14 +309,15 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                 val duration = if (drag == null) 0 else 130
                 val dx by animateFloatAsState(shiftBy.x, tween(duration), label = "shelfColumn")
                 val dy by animateFloatAsState(shiftBy.y, tween(duration), label = "shelfRow")
-                // A drag already previews the new positions. Don't replay it after the drop.
-                val placement = if (drag == null) Modifier.animateItem(
-                    fadeInSpec = null, placementSpec = tween(200), fadeOutSpec = null
-                ) else Modifier
-                Box(placement.graphicsLayer {
-                    alpha = if (drag?.id == mix.id) 0f else 1f
-                    translationX = dx
-                    translationY = dy + if (pulling == mix.id) pull.coerceAtMost(threshold) * .55f else 0f
+                // Layer offsets own the row change. Lazy placement animation would replay it on collapse.
+                Box(Modifier.graphicsLayer {
+                    val motion = if (rows == 2 && unfolded.value < 1f) {
+                        shelfMotion(index, list.firstVisibleItemIndex, unfolded.value, pitch, rowPitch)
+                    } else null
+                    alpha = if (drag?.id == mix.id) 0f else motion?.opacity ?: 1f
+                    translationX = dx + (motion?.dx ?: 0f)
+                    translationY = dy + (motion?.dy ?: 0f) +
+                        if (pulling == mix.id) pull.coerceAtMost(threshold) * .55f else 0f
                 }) {
                     ShelfTile(m, mix, classic, Modifier
                         .semantics {
@@ -337,6 +381,16 @@ private fun ListEdgeButton(first: Boolean, enabled: Boolean, jump: () -> Unit) {
     }
 }
 
+internal fun listenCountLabel(count: Int): String {
+    val noun = when {
+        count % 100 in 11..14 -> "прослушиваний"
+        count % 10 == 1 -> "прослушивание"
+        count % 10 in 2..4 -> "прослушивания"
+        else -> "прослушиваний"
+    }
+    return "$count $noun"
+}
+
 @Composable
 internal fun PlaylistTracks(m: PlayerModel, mix: Mix) {
     val p = LocalPalette.current
@@ -391,9 +445,17 @@ internal fun PlaylistTracks(m: PlayerModel, mix: Mix) {
                             else Text((index + 1).toString(), color = if (active) p.accent else p.textMuted,
                                 style = MaterialTheme.typography.labelLarge)
                         }
-                        Text(song.title, Modifier.weight(1f), color = if (active) p.accent else p.textLight,
-                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f)) {
+                            Text(song.title, color = if (active) p.accent else p.textLight,
+                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (mix.id == FREQUENT) {
+                                m.listens[song.id]?.let { count ->
+                                    Text(listenCountLabel(count), color = p.textMuted,
+                                        style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                         if (song.seconds > 0) Text(formatDuration(song.seconds), color = p.textMuted,
                             style = MaterialTheme.typography.labelMedium)
                     }

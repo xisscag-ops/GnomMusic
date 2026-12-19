@@ -28,6 +28,35 @@ class PlaylistShelfTest {
         }
     }
 
+    @Test fun handleFollowsFingerAndReversesWithoutDeadDistance() {
+        val first = shelfProgress(0f, -23f, 100f)
+        assertEquals(.23f, first, .0001f)
+        assertEquals(.12f, shelfProgress(first, 11f, 100f), .0001f)
+        assertEquals(1f, shelfProgress(.5f, -200f, 100f), 0f)
+        assertEquals(0f, shelfProgress(.5f, 200f, 100f), 0f)
+    }
+
+    @Test fun topRowSpreadsBeforeLowerTilesRiseEvenAfterScrolling() {
+        for (first in listOf(0, 8, 24)) for (i in first until first + 8) {
+            val start = shelfMotion(i, first, 1f, 90f, 110f)
+            assertEquals(ShelfMotion(0f, 0f, 1f), start)
+            val midway = shelfMotion(i, first, .54f, 90f, 110f)
+            val end = shelfMotion(i, first, 0f, 90f, 110f)
+            val offset = (i - first + 1) / 2 * 90f
+            assertEquals(offset, midway.dx, .01f)
+            assertEquals(offset, end.dx, .01f)
+            if (i % 2 == 0) {
+                assertEquals(0f, midway.dy, .001f)
+                assertEquals(0f, end.dy, .001f)
+            } else {
+                assertEquals(0f, midway.opacity, .001f)
+                assertTrue(midway.dy >= 0f)
+                assertEquals(-110f, end.dy, .001f)
+            }
+            assertEquals(1f, end.opacity, .001f)
+        }
+    }
+
     @Test fun handleSettlesByDistanceAndDirection() {
         assertFalse(shelfDestination(false, .15f, -50f))
         assertTrue(shelfDestination(false, .4f, 0f))
