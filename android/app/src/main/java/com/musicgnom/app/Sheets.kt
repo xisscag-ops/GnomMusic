@@ -1096,7 +1096,7 @@ private fun EqualizerSheet(m: PlayerModel) {
     }
 
     val labels = listOf("30", "60", "230", "910", "3,6к", "14к", "18к")
-    Text("Частота в Гц · настройка в дБ", color = p.textMuted, fontSize = 12.sp)
+    Text("Частота в Гц · усиление в дБ", color = p.textMuted, fontSize = 12.sp)
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),

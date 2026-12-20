@@ -25,10 +25,9 @@ internal fun shouldShowNews(firstLaunch: Boolean, seen: Int, installed: Int) =
     !firstLaunch && installed > seen
 
 // Ship the copy with the APK so it always describes the installed build, even offline.
-private const val overview = "Кнопка «Показать все треки» теперь меняет только очередь. Трек продолжает звучать с того же места и с прежней громкостью. Если он был на паузе, пауза сохраняется."
+private const val overview = "Вернули звучание эквалайзера из версии 2.0.52. Ваши настройки частот сохранены."
 private val releaseHighlights = listOf(
-    "Эквалайзер" to "Пресеты плавно сменяют друг друга без паузы. Усиление высоких частот стало мягче.",
-    "Громкость" to "После перемотки и буферизации плеер снова плавно восстанавливает уровень звука.",
+    "Громкость" to "При усилении отдельных частот музыка может звучать тише. Так остаётся запас для громких пиков.",
 )
 
 @Composable

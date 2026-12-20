@@ -24,9 +24,9 @@ class Update211Test {
         assertArrayEquals(intArrayOf(9,9,5,-1,-2,2,2), EqualizerBands.read(JSONArray("[9,5,-1,-2,2]")))
         val gains = EqualizerBands.read(JSONArray("[-14,2,4,0,1,7,18]"))
         assertArrayEquals(intArrayOf(-12, 2, 4, 0, 1, 7, 12), gains)
-        assertEquals(30f, EqualizerBands.center(0), .001f)
-        assertEquals(14000f, EqualizerBands.center(5), .001f)
-        assertEquals(18000f, EqualizerBands.center(6), .001f)
+        assertEquals(-12f, EqualizerBands.interpolate(30f, gains), .001f)
+        assertEquals(7f, EqualizerBands.interpolate(14000f, gains), .001f)
+        assertEquals(12f, EqualizerBands.interpolate(18000f, gains), .001f)
     }
 
     @Test fun emailProviderAndRegistrationErrorsAreDistinct() {

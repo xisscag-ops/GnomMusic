@@ -18,7 +18,21 @@ final class EqualizerBands {
         return gains;
     }
 
-    static float center(int band) {
-        return CENTERS[band];
+    // Same headroom as 2.0.52, including the threshold during preset transitions.
+    static float headroom(float[] gains) {
+        float peak = 0f;
+        for (float db : gains) peak = Math.max(peak, db);
+        return peak > 0.05f ? peak + 1f : 0f;
+    }
+
+    static float interpolate(float hz, int[] gains) {
+        if (hz <= CENTERS[0]) return gains[0];
+        for (int i = 1; i < COUNT; i++) {
+            if (hz <= CENTERS[i]) {
+                double t = Math.log(hz / CENTERS[i - 1]) / Math.log(CENTERS[i] / CENTERS[i - 1]);
+                return (float) (gains[i - 1] + t * (gains[i] - gains[i - 1]));
+            }
+        }
+        return gains[COUNT - 1];
     }
 }

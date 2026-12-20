@@ -22,6 +22,8 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.exoplayer.ExoPlayer;
 import android.media.VolumeProvider;
+import android.media.audiofx.DynamicsProcessing;
+import android.media.audiofx.Equalizer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
@@ -82,7 +84,7 @@ public class MediaPlaybackService extends Service {
     public static volatile long activeDurationMs = 0L;
     public static volatile String activeQueueIdsJson = "[]";
     public static volatile float activePlaybackSpeed = 1.0f;
-    private volatile int[] activeEqBands = new int[EqualizerBands.COUNT];
+    public static volatile int[] activeEqBands = new int[EqualizerBands.COUNT];
     public static volatile boolean isForegroundActive = false;
     private static volatile MediaPlaybackService runningInstance = null;
 
@@ -102,6 +104,12 @@ public class MediaPlaybackService extends Service {
             activeQueueIdsJson = buildQueueIdsJson();
         }
     }
+    private DynamicsProcessing nativeDynamics;
+    private Equalizer nativeEqualizer;
+    private int attachedEqSessionId = 0;
+    private int lastAppliedEqSessionId = 0;
+    private final int[] lastAppliedEqBands = new int[EqualizerBands.COUNT];
+    private boolean hasLastAppliedEq = false;
     private PendingIntent cachedContentPi;
     private Notification.Action cachedPrevAction;
     private Notification.Action cachedPlayAction;
@@ -132,6 +140,7 @@ public class MediaPlaybackService extends Service {
     private final java.util.concurrent.ExecutorService artWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private long currentDurationMs = 0L;
     private long currentPositionMs = 0L;
+    private int[] currentEqBands = new int[EqualizerBands.COUNT];
     private float currentPlaybackSpeed = 1.0f;
     private float targetPlaybackSpeed = 1.0f;
     private long lastSpeedRampUptime = 0L;
@@ -260,13 +269,153 @@ public class MediaPlaybackService extends Service {
 
     private void applyEffectiveNativeVolume(float fadeGain) {
         currentFadeGain = Math.max(0.0f, Math.min(1.0f, fadeGain));
-        float finalVol = currentFadeGain * (isDucked ? DUCK_FACTOR : 1.0f);
+        float finalVol = currentFadeGain * eqGain * (isDucked ? DUCK_FACTOR : 1.0f);
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.setVolume(finalVol);
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    // Independent of the track envelope and audio focus. All callbacks run on mainHandler.
+    private float eqGain = 1f;
+    private float eqStartGain = 1f;
+    private long eqRampStart;
+    private boolean eqAttaching;
+    private boolean eqHoldingSilence;
+    private boolean eqMorphing;
+    private final float[] eqRenderedBands = new float[EqualizerBands.COUNT];
+    private final float[] eqStartBands = new float[EqualizerBands.COUNT];
+    private final float[] eqTargetBands = new float[EqualizerBands.COUNT];
+    private static final long EQ_ATTACH_DOWN_MS = 85L, EQ_ATTACH_HOLD_MS = 28L, EQ_MORPH_MS = 220L;
+
+    private boolean isEqAttachedToCurrentSession() {
+        if (mediaPlayer == null) return false;
+        try {
+            int sid = mediaPlayer.getAudioSessionId();
+            return sid > 0 && attachedEqSessionId == sid && (nativeDynamics != null || nativeEqualizer != null);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void changeEqualizer(int[] bands) {
+        if (java.util.Arrays.equals(currentEqBands, bands)) return;
+        currentEqBands = bands;
+        activeEqBands = bands.clone();
+        for (int i = 0; i < EqualizerBands.COUNT; i++) eqTargetBands[i] = bands[i];
+
+        if (!isUsingNativePlayer || !isPlayingNow || mediaPlayer == null) {
+            cancelEqFade();
+            for (int i = 0; i < EqualizerBands.COUNT; i++) eqRenderedBands[i] = bands[i];
+            // The latest settings are applied before start() on prepare/resume.
+            return;
+        }
+
+        boolean targetHasNonZero = false;
+        for (int db : bands) {
+            if (db != 0) {
+                targetHasNonZero = true;
+                break;
+            }
+        }
+        boolean attached = isEqAttachedToCurrentSession();
+        if (!attached && !targetHasNonZero) {
+            cancelEqFade();
+            for (int i = 0; i < EqualizerBands.COUNT; i++) eqRenderedBands[i] = 0f;
+            return;
+        }
+
+        // If already fading to silence to attach DSP, keep fading with the updated target bands.
+        if (eqAttaching) return;
+
+        mainHandler.removeCallbacks(eqFadeStep);
+        hasLastAppliedEq = false;
+        for (int i = 0; i < EqualizerBands.COUNT; i++) eqStartBands[i] = eqRenderedBands[i];
+        eqRampStart = SystemClock.uptimeMillis();
+        if (!attached) {
+            // Attach DSP once during brief silence so Android AudioFlinger never clicks/pops
+            eqAttaching = true;
+            eqHoldingSilence = false;
+            eqMorphing = false;
+            eqStartGain = eqGain;
+        } else {
+            // DSP already attached: smoothly interpolate the gains with zero click/crackle
+            eqAttaching = false;
+            eqHoldingSilence = false;
+            eqMorphing = true;
+        }
+        mainHandler.post(eqFadeStep);
+    }
+
+    private final Runnable eqFadeStep = new Runnable() {
+        @Override public void run() {
+            if (!isUsingNativePlayer || !isPlayingNow || mediaPlayer == null) {
+                cancelEqFade();
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            long elapsed = now - eqRampStart;
+
+            if (eqAttaching) {
+                if (!eqHoldingSilence) {
+                    float t = smoothstep(elapsed / (float) EQ_ATTACH_DOWN_MS);
+                    eqGain = eqStartGain * (1f - t);
+                    applyEffectiveNativeVolume(currentFadeGain);
+                    if (elapsed >= EQ_ATTACH_DOWN_MS) {
+                        eqGain = 0f;
+                        applyEffectiveNativeVolume(currentFadeGain);
+                        for (int i = 0; i < EqualizerBands.COUNT; i++) {
+                            eqRenderedBands[i] = 0f;
+                            eqStartBands[i] = 0f;
+                        }
+                        ensureNativeEqualizerAttached();
+                        applyRenderedEqualizerGains();
+                        eqHoldingSilence = true;
+                        eqRampStart = now;
+                    }
+                } else if (elapsed >= EQ_ATTACH_HOLD_MS) {
+                    eqAttaching = false;
+                    eqHoldingSilence = false;
+                    eqMorphing = true;
+                    eqStartGain = 0f;
+                    eqRampStart = now;
+                }
+                mainHandler.postDelayed(this, 14L);
+                return;
+            }
+
+            if (eqMorphing) {
+                float t = smoothstep(elapsed / (float) EQ_MORPH_MS);
+                for (int i = 0; i < EqualizerBands.COUNT; i++) {
+                    eqRenderedBands[i] = eqStartBands[i] + (eqTargetBands[i] - eqStartBands[i]) * t;
+                }
+                applyRenderedEqualizerGains();
+                if (eqGain < 1f) {
+                    eqGain = eqStartGain + (1f - eqStartGain) * t;
+                    applyEffectiveNativeVolume(currentFadeGain);
+                }
+                if (elapsed >= EQ_MORPH_MS) {
+                    for (int i = 0; i < EqualizerBands.COUNT; i++) eqRenderedBands[i] = eqTargetBands[i];
+                    applyRenderedEqualizerGains();
+                    eqGain = 1f;
+                    applyEffectiveNativeVolume(currentFadeGain);
+                    eqMorphing = false;
+                    return;
+                }
+                mainHandler.postDelayed(this, 16L);
+            }
+        }
+    };
+
+    private void cancelEqFade() {
+        mainHandler.removeCallbacks(eqFadeStep);
+        eqAttaching = false;
+        eqHoldingSilence = false;
+        eqMorphing = false;
+        eqGain = 1f;
+        eqStartGain = 1f;
     }
 
     private void startFadeScheduler() {
@@ -277,6 +426,7 @@ public class MediaPlaybackService extends Service {
     }
 
     private void stopFadeScheduler() {
+        cancelEqFade();
         mainHandler.removeCallbacks(fadeTicker);
         resumeMicroFadeStartUptime = 0L;
     }
@@ -505,7 +655,8 @@ public class MediaPlaybackService extends Service {
             JSONObject settings = snap.optJSONObject("settings");
             if (settings != null) {
                 shuffleMode = settings.optBoolean("shuffle", shuffleMode);
-                activeEqBands = EqualizerBands.read(settings.optJSONArray("eqBands"));
+                currentEqBands = EqualizerBands.read(settings.optJSONArray("eqBands"));
+                activeEqBands = currentEqBands.clone();
                 volumeKeyControlsEnabled = settings.optBoolean("volumeKeyControls", volumeKeyControlsEnabled);
             }
             JSONArray savedTracks = savedQueue(snap);
@@ -585,6 +736,7 @@ public class MediaPlaybackService extends Service {
                     }
                     resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
                     applyEffectiveNativeVolume(0.2f);
+                    applyNativeEqualizer();
                     mediaPlayer.play();
                     applyNativePlaybackSpeed(false);
                     isUsingNativePlayer = true;
@@ -828,6 +980,167 @@ public class MediaPlaybackService extends Service {
         }
     }
 
+    private void releaseNativeEqualizer() {
+        if (nativeDynamics != null) {
+            try {
+                nativeDynamics.setEnabled(false);
+                nativeDynamics.release();
+            } catch (Throwable ignored) {
+            }
+            nativeDynamics = null;
+        }
+        if (nativeEqualizer != null) {
+            try {
+                nativeEqualizer.setEnabled(false);
+                nativeEqualizer.release();
+            } catch (Throwable ignored) {
+            }
+            nativeEqualizer = null;
+        }
+        attachedEqSessionId = 0;
+        hasLastAppliedEq = false;
+    }
+
+    // Линейная интерполяция в логарифмической шкале частот (60, 230, 910, 3600, 14000 Гц)
+    private static final float[] EQ_UPPER_CUTOFFS = { 42f, 120f, 460f, 1800f, 7200f, 16000f, 20000f };
+
+    private void ensureNativeEqualizerAttached() {
+        if (mediaPlayer == null) return;
+        int sessionId;
+        try {
+            sessionId = mediaPlayer.getAudioSessionId();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (sessionId <= 0) return;
+
+        if (attachedEqSessionId != 0 && attachedEqSessionId != sessionId) {
+            releaseNativeEqualizer();
+        }
+        if (attachedEqSessionId == sessionId && (nativeDynamics != null || nativeEqualizer != null)) {
+            return;
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                DynamicsProcessing.Config cfg = new DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    1,
+                    true,
+                    EqualizerBands.COUNT,
+                    false,
+                    0,
+                    false,
+                    0,
+                    true
+                ).build();
+                nativeDynamics = new DynamicsProcessing(100, sessionId, cfg);
+                attachedEqSessionId = sessionId;
+
+                DynamicsProcessing.Eq preEq = new DynamicsProcessing.Eq(true, true, EqualizerBands.COUNT);
+                for (int i = 0; i < EqualizerBands.COUNT; i++) {
+                    DynamicsProcessing.EqBand band = preEq.getBand(i);
+                    band.setEnabled(true);
+                    band.setCutoffFrequency(EQ_UPPER_CUTOFFS[i]);
+                    band.setGain(0f);
+                }
+                nativeDynamics.setPreEqAllChannelsTo(preEq);
+
+                DynamicsProcessing.Limiter limiter = new DynamicsProcessing.Limiter(
+                    true,
+                    true,
+                    0,
+                    2.0f,
+                    60.0f,
+                    4.0f,
+                    -1.0f,
+                    0.0f
+                );
+                nativeDynamics.setLimiterAllChannelsTo(limiter);
+                nativeDynamics.setEnabled(true);
+
+                if (nativeEqualizer != null) {
+                    try { nativeEqualizer.setEnabled(false); } catch (Throwable ignored) {}
+                }
+                return;
+            } catch (Throwable ignored) {
+                if (nativeDynamics != null) {
+                    try { nativeDynamics.release(); } catch (Throwable ignored2) {}
+                    nativeDynamics = null;
+                }
+            }
+        }
+
+        try {
+            nativeEqualizer = new Equalizer(100, sessionId);
+            attachedEqSessionId = sessionId;
+            nativeEqualizer.setEnabled(true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void applyRenderedEqualizerGains() {
+        float headroom = EqualizerBands.headroom(eqRenderedBands);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && nativeDynamics != null) {
+            try {
+                for (int i = 0; i < EqualizerBands.COUNT; i++) {
+                    DynamicsProcessing.EqBand band = new DynamicsProcessing.EqBand(true, EQ_UPPER_CUTOFFS[i], eqRenderedBands[i] - headroom);
+                    nativeDynamics.setPreEqBandAllChannelsTo(i, band);
+                }
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (nativeEqualizer != null) {
+            try {
+                int[] rounded = new int[EqualizerBands.COUNT];
+                for (int i = 0; i < EqualizerBands.COUNT; i++) rounded[i] = Math.round(eqRenderedBands[i]);
+                short numBands = nativeEqualizer.getNumberOfBands();
+                short[] range = nativeEqualizer.getBandLevelRange();
+                short minLevel = range[0];
+                short maxLevel = range[1];
+                for (short i = 0; i < numBands; i++) {
+                    float centerHz = nativeEqualizer.getCenterFreq(i) / 1000.0f;
+                    float interpDb = EqualizerBands.interpolate(centerHz, rounded) - headroom;
+                    float scaledMb = (interpDb >= 0f)
+                        ? (interpDb / 12.0f) * maxLevel
+                        : (interpDb / 12.0f) * Math.abs(minLevel);
+                    short clamped = (short) Math.max(minLevel, Math.min(maxLevel, Math.round(scaledMb)));
+                    nativeEqualizer.setBandLevel(i, clamped);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void applyNativeEqualizer() {
+        if (mediaPlayer == null) return;
+        boolean hasNonZero = false;
+        for (int i = 0; i < EqualizerBands.COUNT; i++) {
+            eqRenderedBands[i] = currentEqBands[i];
+            eqTargetBands[i] = currentEqBands[i];
+            if (currentEqBands[i] != 0) hasNonZero = true;
+        }
+        if (!hasNonZero && !isEqAttachedToCurrentSession()) {
+            return;
+        }
+        ensureNativeEqualizerAttached();
+        if (isEqAttachedToCurrentSession()
+            && hasLastAppliedEq
+            && lastAppliedEqSessionId == attachedEqSessionId
+            && java.util.Arrays.equals(lastAppliedEqBands, currentEqBands)) {
+            return;
+        }
+        applyRenderedEqualizerGains();
+        if (isEqAttachedToCurrentSession()) {
+            lastAppliedEqSessionId = attachedEqSessionId;
+            System.arraycopy(currentEqBands, 0, lastAppliedEqBands, 0, EqualizerBands.COUNT);
+            hasLastAppliedEq = true;
+        }
+    }
+
     static final String LISTENS = "track_listens";
     private static final String TIME_PREFS = "listening_time";
     private static final String TOTAL_MS = "total_ms";
@@ -878,6 +1191,7 @@ public class MediaPlaybackService extends Service {
         stopProgressTicker();
         stopFadeScheduler();
         stopSpeedRamp();
+        releaseNativeEqualizer();
         if (mediaPlayer != null) {
             if (trackListener != null) mediaPlayer.removeListener(trackListener);
             trackListener = null;
@@ -934,6 +1248,7 @@ public class MediaPlaybackService extends Service {
         try {
             playWhenPrepared = true;
             if (mediaPlayer != null && sourceKey.equals(currentSourceKey) && mediaPlayer.getPlaybackState() == Player.STATE_READY) {
+                cancelEqFade();
                 long targetSeek = Math.max(0L, seekMs);
                 mediaPlayer.seekTo((int) targetSeek);
                 if (targetSeek < FADE_IN_MS) {
@@ -942,6 +1257,7 @@ public class MediaPlaybackService extends Service {
                     resumeMicroFadeStartUptime = SystemClock.uptimeMillis();
                     applyEffectiveNativeVolume(0.2f);
                 }
+                applyNativeEqualizer();
                 mediaPlayer.play();
                 updateListen(mediaPlayer.isPlaying());
                 applyNativePlaybackSpeed(false);
@@ -994,6 +1310,9 @@ public class MediaPlaybackService extends Service {
                     // audio actually flows again, otherwise the player can stay at the start gain.
                     if (playing) startFadeScheduler();
                 }
+                @Override public void onAudioSessionIdChanged(int session) {
+                    if (this == trackListener && ready) applyNativeEqualizer();
+                }
                 @Override public void onPlaybackStateChanged(int state) {
                     if (this != trackListener) return;
                     if (state == Player.STATE_ENDED) {
@@ -1018,6 +1337,7 @@ public class MediaPlaybackService extends Service {
                         : 1.0f;
                     applyEffectiveNativeVolume(initGain);
 
+                    applyNativeEqualizer();
                     if (!playWhenPrepared) {
                         releaseTransitionWakeLock();
                         return;
@@ -1061,10 +1381,9 @@ public class MediaPlaybackService extends Service {
                     boolean enableAudioTrackPlaybackParams
                 ) {
                     return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                        // Keep local decoding on the processor chain even for high-resolution sources.
-                        .setEnableFloatOutput(false)
+                        .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                        .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SpectrumAudioProcessor(() -> activeEqBands) })
+                        .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SpectrumAudioProcessor() })
                         .build();
                 }
             };
@@ -1709,6 +2028,7 @@ public class MediaPlaybackService extends Service {
                 }
                 int[] playBands = intent.getIntArrayExtra("eqBands");
                 if (playBands != null && playBands.length == EqualizerBands.COUNT) {
+                    currentEqBands = playBands;
                     activeEqBands = playBands.clone();
                 }
                 playNativeTrack(trackId, path, contentUri, seekMs);
@@ -1736,7 +2056,7 @@ public class MediaPlaybackService extends Service {
             } else if (ACTION_SET_EQ.equals(action)) {
                 int[] bands = intent.getIntArrayExtra("bands");
                 if (bands != null && bands.length == EqualizerBands.COUNT) {
-                    activeEqBands = bands.clone();
+                    changeEqualizer(bands);
                 }
                 return;
             } else if (ACTION_SET_SPEED.equals(action)) {
