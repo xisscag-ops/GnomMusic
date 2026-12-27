@@ -822,7 +822,8 @@ public class LibraryStoragePlugin extends NativeFeature {
             double playbackRate = call.getData().optDouble("playbackRate", 1.0);
             ioExecutor.execute(() -> {
                 try {
-                    File sharedAudio = AudioShareExporter.export(ctx, path, contentUriStr, playbackRate);
+                    File sharedAudio = AudioShareExporter.export(ctx, path, contentUriStr, playbackRate,
+                        call.getString("trackId", ""), call.getString("title", ""));
                     Uri shareUri = FileProvider.getUriForFile(
                         ctx, ctx.getPackageName() + ".fileprovider", sharedAudio);
                     launchShareIntent(

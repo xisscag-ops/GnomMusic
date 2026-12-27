@@ -2,7 +2,6 @@ package com.musicgnom.app
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.widget.Toast
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
@@ -29,10 +28,11 @@ internal suspend fun call(args: JSONObject = JSONObject(), action: (NativeCall) 
     }
 
 private val writes = Executors.newSingleThreadExecutor()
+internal val libraryDispatcher = writes.asCoroutineDispatcher()
 @Stable
 internal class PlayerModel(val host: MainActivity) {
     val scope = host.lifecycleScope
-    val musicVolume = MusicVolume(host.getSystemService(AudioManager::class.java), host.getSystemService(android.media.MediaRouter::class.java))
+    val musicVolume = MusicVolume.get(host)
     val db = LibraryDb.get(host)
     private val lock = Mutex()
     var lib by mutableStateOf(Library(emptyList(),emptyList(),"{}",""))
@@ -48,12 +48,17 @@ internal class PlayerModel(val host: MainActivity) {
     var sheet by mutableStateOf("")
     var mixId by mutableStateOf("")
     var browsingId by mutableStateOf("")
+    val autoAlbums get() = options.optBoolean("albumsByPlays", true)
+    private var albumPlays by mutableStateOf<Map<String, Int>>(emptyMap())
+    private var priorPlays by mutableStateOf<Map<String, Long>>(emptyMap())
     val shelfMixes by derivedStateOf {
-        shelfOrder(lib.mixes, frequent, options.optInt("frequentSlot", 0))
+        val manual = shelfOrder(lib.mixes, frequent, options.optInt("frequentSlot", 0))
+        if (autoAlbums) albumsByPlays(manual, albumPlays, priorPlays) else manual
     }
     var adding by mutableStateOf(false)
     var progress by mutableStateOf("")
     var sharingRate by mutableStateOf<Float?>(null)
+    var lyricsRevision by mutableIntStateOf(0)
     var update by mutableStateOf(JSONObject())
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)
@@ -72,6 +77,7 @@ internal class PlayerModel(val host: MainActivity) {
     var bakeCachedBytes by mutableLongStateOf(0L)
     private var bakeJob: Job? = null
     val prefs = host.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME,Context.MODE_PRIVATE)
+    val mp3 = Mp3Search(this)
     private var cachedBandsKey: JSONArray? = null
     private var cachedBandsValue: IntArray = EqualizerBands.read(null)
     val bands: IntArray get() {
@@ -94,8 +100,18 @@ internal class PlayerModel(val host: MainActivity) {
     var listens by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
     private var listensRefresh: Job? = null
-    private fun readListens() = host.getSharedPreferences(Service.LISTENS, Context.MODE_PRIVATE)
+    private fun readListens(name: String = Service.LISTENS) = host.getSharedPreferences(name, Context.MODE_PRIVATE)
         .all.mapValues { it.value as? Int ?: 0 }
+    private fun initialAlbumPlays(library: Library, tracks: Map<String, Int>): Map<String, Long> {
+        val saved = prefs.getString("albumHistoryAtUpgrade", null)
+        if (saved != null) {
+            val totals = JSONObject(saved)
+            return totals.keys().asSequence().associateWith { totals.optLong(it) }
+        }
+        return library.priorAlbumPlays(tracks).also {
+            prefs.edit().putString("albumHistoryAtUpgrade", JSONObject(it).toString()).apply()
+        }
+    }
     private var frequentArt by mutableStateOf(prefs.getString("frequentCover", "").orEmpty())
     val frequent by derivedStateOf { frequentMix(lib.songs, listens).copy(art = frequentArt) }
     val currentMix get() = if (mixId == FREQUENT) frequent else lib.mixes.find { it.id == mixId }
@@ -119,14 +135,20 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     fun load() = job {
-        val saved = withContext(Dispatchers.IO) {
+        val saved = withContext(libraryDispatcher) {
             val old = db.load()
             old.withDownloadDates(host.contentResolver).also {
                 if (old !== it) db.save(it)
                 Engine.index(it.songs)
             }
         }
-        listens = withContext(Dispatchers.IO) { readListens() }
+        val history = withContext(Dispatchers.IO) {
+            val tracks = readListens()
+            Triple(tracks, readListens(Service.ALBUM_LISTENS), initialAlbumPlays(saved, tracks))
+        }
+        listens = history.first
+        albumPlays = history.second
+        priorPlays = history.third
         lib = saved
         options = JSONObject(saved.options)
         liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
@@ -152,7 +174,7 @@ internal class PlayerModel(val host: MainActivity) {
         refreshCoverCacheStats()
         if (bakeEnabled && !options.optBoolean("noCovers")) startBackgroundCoverBaking()
         syncWidgetTheme()
-        if (options.optBoolean("autoImportMp3")) watch(true)
+        if (options.optBoolean("autoImportMp3")) mp3.watch(true)
         cloud.account()
         supabase.onStartup()
     }
@@ -341,8 +363,10 @@ internal class PlayerModel(val host: MainActivity) {
         val context = host.applicationContext
         writes.execute {
             try {
-                if (db.load().songs !== value.songs) Engine.index(value.songs)
+                val old = db.load()
+                if (old.songs !== value.songs) Engine.index(value.songs)
                 db.save(value)
+                if (old.likes?.keys != value.likes?.keys) MusicWidgetProvider.refreshProgress(context)
                 if (added.isNotEmpty()) AutoCloudJob.enqueue(context, JSONArray(added))
             } catch (e: Exception) { scope.launch { toast("Не удалось сохранить медиатеку") } }
         }
@@ -410,7 +434,7 @@ internal class PlayerModel(val host: MainActivity) {
                 rebuild(order = emptyList(), previous = previous)
             }
             "repeat", "volumeKeyControls" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SYNC_QUEUE)
-            "autoImportMp3" -> watch(value == true)
+            "autoImportMp3" -> mp3.watch(value == true)
             "eqBands" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SET_EQ)
             "playbackRate" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SET_SPEED)
         }
@@ -429,6 +453,7 @@ internal class PlayerModel(val host: MainActivity) {
             .putExtra("repeat",options.optBoolean("repeat")).putExtra("shuffle",options.optBoolean("shuffle"))
             .putExtra("volumeKeyControls",options.optBoolean("volumeKeyControls",true))
             .putExtra("trackId",track.id).putExtra("selectedId",track.id).putExtra("path",track.path)
+            .putExtra("albumId", lib.selected)
             .putExtra("contentUri",track.uri).putExtra("title",track.title).putExtra("durationMs",(track.seconds*1000).toLong())
         if ((!queueSent || !Service.isUsingNativePlayer) && (action == Service.ACTION_SYNC_QUEUE || action == Service.ACTION_PLAY_NATIVE)) {
             Service.uiQueue = queue
@@ -450,7 +475,11 @@ internal class PlayerModel(val host: MainActivity) {
         duration = (song!!.seconds*1000).toLong()
         adding = false
         if (auto || playing) command(Service.ACTION_PLAY_NATIVE)
-        else prefs.edit().putString("widget_track_id",song!!.id).apply()
+        else {
+            prefs.edit().putString("widget_track_id", song!!.id)
+                .putString(LibraryStoragePlugin.KEY_LAST_TITLE, song!!.title).apply()
+            MusicWidgetProvider.refreshProgress(host)
+        }
     }
     fun toggle() {
         if (song == null) { sheet = "add"; return }
@@ -466,7 +495,10 @@ internal class PlayerModel(val host: MainActivity) {
         if (event == "listens") {
             listensRefresh?.cancel()
             listensRefresh = scope.launch {
-                listens = withContext(Dispatchers.IO) { readListens() }
+                val (tracks, albums) = withContext(Dispatchers.IO) { readListens() to readListens(Service.ALBUM_LISTENS) }
+                listens = tracks
+                // Never move a target under the user's finger while picking a playlist.
+                if (!adding) albumPlays = albums
             }
             return
         }
@@ -498,18 +530,6 @@ internal class PlayerModel(val host: MainActivity) {
             position = Service.activePositionMs
             if (Service.activeDurationMs > 0) duration = Service.activeDurationMs
         }
-    }
-
-    fun watch(enabled: Boolean) = job {
-        if (enabled) {
-            scan(automatic = true)
-            if (options.optBoolean("autoImportMp3")) call(action=host.scanner::startWatching)
-        } else call(action=host.scanner::stopWatching)
-    }
-    suspend fun scan(automatic: Boolean = false) {
-        val result = call(action=host.scanner::requestPermissionsAndScan)
-        if (!result.optBoolean("granted")) toast("Разрешите доступ к аудио")
-        else importTracks(result, scanning = true, automatic = automatic)
     }
 
     fun pickForPlaylist(id: String) = job {
@@ -668,7 +688,7 @@ internal class PlayerModel(val host: MainActivity) {
         save()
     }
     fun include(mix: Mix, track: Song, onlyAdd: Boolean = false) {
-        if (track.key in mix.keys && onlyAdd) return
+        if (mix.id == FREQUENT || (track.key in mix.keys && onlyAdd)) return
         editMix(mix.copy(keys=if (track.key in mix.keys) mix.keys-track.key else mix.keys+track.key))
         adding = false
     }
@@ -725,7 +745,10 @@ internal class PlayerModel(val host: MainActivity) {
         if (playing) command(Service.ACTION_PAUSE_NATIVE)
         val resume = playing
         val filesDir = host.filesDir
-        writes.execute { CoverArtPlugin.deleteTrackCovers(filesDir, track.id) }
+        writes.execute {
+            CoverArtPlugin.deleteTrackCovers(filesDir, track.id)
+            lyricsFile(filesDir, track.id).delete()
+        }
         lib = lib.copy(songs=lib.songs-track, removed=lib.removed+track.key,
             mixes=lib.mixes.map { it.copy(keys=it.keys-track.key) })
         rebuild()

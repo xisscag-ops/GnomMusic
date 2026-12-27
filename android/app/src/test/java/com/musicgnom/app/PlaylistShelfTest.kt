@@ -10,6 +10,20 @@ class PlaylistShelfTest {
         Mix(it, it, listOf("song-$it"))
     }
 
+    @Test fun realAlbumStartsOutrankTrackEstimatesAndTiesKeepManualOrder() {
+        val a = Mix("a", "A", listOf("common", "common", "missing"))
+        val b = Mix("b", "B", listOf("common", "other"))
+        val c = Mix("c", "C", listOf("other"))
+        val songs = listOf(Song("1", "common", "One", "", "", 60.0), Song("2", "other", "Two", "", "", 90.0))
+        val library = Library(songs, listOf(a, c, b), "{}", "")
+        val prior = library.priorAlbumPlays(mapOf("1" to 10, "2" to 3))
+        assertEquals(10L, prior["a"])
+        assertEquals(listOf(b, a, c), albumsByPlays(library.mixes, emptyMap(), prior))
+        val counts = mapOf("a" to 2, "c" to 3, "b" to 2)
+        assertEquals(listOf(c, a, b), albumsByPlays(library.mixes, counts, prior))
+        assertEquals(listOf(a, c, b), library.mixes)
+    }
+
     @Test fun allDestinationsMatchPreviewAndSurviveLibraryReload() {
         for (position in 0..mixes.size) {
             val initial = shelfOrder(mixes, frequent, position)

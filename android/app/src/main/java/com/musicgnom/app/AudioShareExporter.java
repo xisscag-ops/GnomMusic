@@ -1,6 +1,9 @@
 package com.musicgnom.app;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import java.io.ByteArrayOutputStream;
 import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
@@ -19,7 +22,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.UUID;
 
-/** Creates an immutable, neutral-named audio attachment for sharing. */
+/** Exports a separate attachment. Its media tags are independent of the share caption. */
 final class AudioShareExporter {
     private static final float MIN_RATE = 0.5f;
     private static final float MAX_RATE = 1.5f;
@@ -28,7 +31,8 @@ final class AudioShareExporter {
 
     private AudioShareExporter() {}
 
-    static File export(Context context, String path, String contentUri, double requestedRate) throws Exception {
+    static File export(Context context, String path, String contentUri, double requestedRate,
+                       String trackId, String displayTitle) throws Exception {
         float rate = (float) Math.max(MIN_RATE, Math.min(MAX_RATE,
             Double.isFinite(requestedRate) ? requestedRate : 1.0));
         File root = new File(context.getCacheDir(), SHARE_DIR_NAME);
@@ -37,24 +41,24 @@ final class AudioShareExporter {
 
         File shareDir = new File(root, "share_" + UUID.randomUUID().toString().replace("-", ""));
         if (!shareDir.mkdirs()) throw new IOException("Cannot create audio share folder");
-        File target = new File(shareDir, "audio.m4a");
-        File partial = new File(shareDir, "audio.partial.m4a");
-
-        if (Math.abs(rate - 1.0f) < 0.0001f) {
-            try {
-                remuxToM4a(context, path, contentUri, partial);
-                publish(partial, target);
-                return target;
-            } catch (Exception unsupportedRemux) {
-                // Some platform muxers cannot put every source codec into MP4.
-                // Decode and encode through the platform AAC codec in that case.
-                if (partial.exists() && !partial.delete()) throw new IOException("Cannot remove partial audio export", unsupportedRemux);
-            }
-        }
-
+        String[] tags = LocalArtwork.readTrackTags(context, path, contentUri);
+        String title = displayTitle.trim().isEmpty() ? tags[1] : displayTitle.trim();
+        File target = new File(shareDir, M4aTags.filename(title));
+        File partial = new File(shareDir, "audio.partial");
         File pcm = new File(shareDir, "decoded.pcm");
         try {
-            encodeAtRate(context, path, contentUri, pcm, partial, rate);
+            boolean remuxed = false;
+            if (Math.abs(rate - 1.0f) < 0.0001f) {
+                try {
+                    remuxToM4a(context, path, contentUri, partial);
+                    remuxed = true;
+                } catch (Exception unsupportedRemux) {
+                    // Some source codecs require AAC transcoding even at normal speed.
+                    if (partial.exists() && !partial.delete()) throw new IOException("Cannot remove partial audio export", unsupportedRemux);
+                }
+            }
+            if (!remuxed) encodeAtRate(context, path, contentUri, pcm, partial, rate);
+            M4aTags.write(partial, title, tags[0], tags[2], cover(context, trackId, title, path, contentUri));
             publish(partial, target);
             return target;
         } catch (Exception failure) {
@@ -62,6 +66,22 @@ final class AudioShareExporter {
             throw failure;
         } finally {
             if (pcm.exists()) pcm.delete();
+        }
+    }
+
+    private static byte[] cover(Context context, String id, String title, String path, String uri) {
+        Bitmap image = null;
+        try {
+            File chosen = CoverArtPlugin.existingCoverFile(context.getFilesDir(), id, title, true);
+            if (chosen != null) image = BitmapFactory.decodeFile(chosen.getAbsolutePath());
+            if (image == null) image = CoverArtPlugin.loadLocalArtworkBitmap(context, path, uri, 800);
+            if (image == null) return null;
+            ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+            return image.compress(Bitmap.CompressFormat.JPEG, 90, jpeg) ? jpeg.toByteArray() : null;
+        } catch (RuntimeException unavailable) {
+            return null;
+        } finally {
+            if (image != null) image.recycle();
         }
     }
 

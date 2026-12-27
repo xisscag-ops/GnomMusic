@@ -47,6 +47,20 @@ import kotlin.math.abs
 internal fun shelfOrder(mixes: List<Mix>, frequent: Mix, slot: Int): List<Mix> =
     mixes.toMutableList().apply { add(slot.coerceIn(0, size), frequent) }
 
+// Older installations only recorded track IDs. Use those totals for albums with
+// no direct plays yet, once on upgrade, so edits never reorder the current shelf.
+internal fun Library.priorAlbumPlays(listens: Map<String, Int>): Map<String, Long> {
+    if (listens.isEmpty()) return emptyMap()
+    val byKey = songs.associate { it.key to (listens[it.id] ?: 0) }
+    return mixes.associate { album ->
+        album.id to album.keys.distinct().sumOf { (byKey[it] ?: 0).toLong() }
+    }
+}
+
+internal fun albumsByPlays(manual: List<Mix>, plays: Map<String, Int>, prior: Map<String, Long>) =
+    manual.sortedWith(compareByDescending<Mix> { plays[it.id] ?: 0 }
+        .thenByDescending { if ((plays[it.id] ?: 0) == 0) prior[it.id] ?: 0L else 0L })
+
 internal fun reorderShelf(mixes: List<Mix>, id: String, to: Int): List<Mix> {
     val from = mixes.indexOfFirst { it.id == id }
     if (from == -1 || to !in mixes.indices || from == to) return mixes
@@ -197,7 +211,8 @@ internal fun FullscreenShelfHandle(modifier: Modifier = Modifier, onShowPlaylist
                     if (fullscreenHandleReturnsToShelf(dragDistance.floatValue / density.density,
                             velocity / density.density)) onShowPlaylists()
                 })
-            .clickable(role = Role.Button, onClickLabel = "Показать плейлисты", onClick = onShowPlaylists),
+            .clickable(interactionSource = null, indication = null, role = Role.Button,
+                onClickLabel = "Показать плейлисты", onClick = onShowPlaylists),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.padding(horizontal = 6.dp).width(56.dp).height(4.dp)
@@ -230,8 +245,17 @@ private enum class ShelfGesture { PASS, PULL, MOVE }
 @Composable
 internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) {
     val adding = m.adding
-    val mixes = if (adding) m.lib.mixes else m.shelfMixes
+    // Keep every grid slot, including the read-only history, when switching modes.
+    val mixes = m.shelfMixes
+    val auto = m.autoAlbums
     val list = rememberLazyGridState()
+    val order = mixes.map { it.id }
+    // At the left edge, show the new leader instead of following the old leader's key.
+    LaunchedEffect(order) {
+        if (auto && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 && !list.isScrollInProgress) {
+            list.requestScrollToItem(0)
+        }
+    }
     val unfolded = animateFloatAsState(if (height.showBothRows) 1f else 0f,
         animationSpec = tween(360, easing = LinearEasing), label = "shelfUnfold")
     val rows by remember(height, unfolded) {
@@ -251,7 +275,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
     val pitch = with(density) { (width + spacing).toPx() }
 
     // Keep the recognizer outside the lazy items. The original tile can scroll off-screen.
-    val gestures = if (adding) Modifier else Modifier.pointerInput(list, classic, rows, mixes.map { it.id }) {
+    val gestures = if (adding) Modifier else Modifier.pointerInput(list, classic, rows, order, auto) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (unfolded.value > 0f && unfolded.value < 1f) return@awaitEachGesture
@@ -273,7 +297,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                     break
                 }
                 result
-            } ?: ShelfGesture.MOVE
+            } ?: if (auto) ShelfGesture.PASS else ShelfGesture.MOVE
             if (mode == ShelfGesture.PASS) return@awaitEachGesture
             val drag = if (mode == ShelfGesture.MOVE) AlbumDrag(id, item.index, down.position,
                 Offset(x - item.offset.x - item.size.width / 2f,
@@ -356,6 +380,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
             horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
             itemsIndexed(mixes, key = { _, mix -> mix.id }) { index, mix ->
+                val readOnly = adding && mix.id == FREQUENT
                 val shift = if (drag == null) 0 else albumShift(index, drag.from, drag.target)
                 val shiftBy = albumOffset(index, shift, rows, pitch, rowPitch)
                 val duration = if (drag == null) 0 else 130
@@ -366,7 +391,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                     val motion = if (rows == 2 && unfolded.value < 1f) {
                         shelfMotion(index, list.firstVisibleItemIndex, unfolded.value, pitch, rowPitch)
                     } else null
-                    alpha = if (drag?.id == mix.id) 0f else motion?.opacity ?: 1f
+                    alpha = if (drag?.id == mix.id) 0f else (motion?.opacity ?: 1f) * if (readOnly) .45f else 1f
                     translationX = dx + (motion?.dx ?: 0f)
                     translationY = dy + (motion?.dy ?: 0f) +
                         if (pulling == mix.id) pull.coerceAtMost(threshold) * .55f else 0f
@@ -376,12 +401,12 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                             if (!adding) {
                                 customActions = buildList {
                                     add(CustomAccessibilityAction("Настройки плейлиста") { m.openMixSettings(mix.id); true })
-                                    if (index > 0) add(CustomAccessibilityAction("Переместить на позицию назад") { m.moveMix(mix.id, -1); true })
-                                    if (index < mixes.lastIndex) add(CustomAccessibilityAction("Переместить на позицию вперёд") { m.moveMix(mix.id, 1); true })
+                                    if (!auto && index > 0) add(CustomAccessibilityAction("Переместить на позицию назад") { m.moveMix(mix.id, -1); true })
+                                    if (!auto && index < mixes.lastIndex) add(CustomAccessibilityAction("Переместить на позицию вперёд") { m.moveMix(mix.id, 1); true })
                                 }
                             }
                         }
-                        .clickable {
+                        .clickable(enabled = !readOnly) {
                             if (adding) m.song?.let { m.include(mix, it) }
                             else m.browsingId = mix.id
                         })
@@ -478,10 +503,6 @@ internal fun PlaylistTracks(m: PlayerModel, mix: Mix) {
             IconButton({ m.browsingId = "" }, Modifier.semantics { contentDescription = "Вернуться к плееру" }) {
                 Text("✕", style = MaterialTheme.typography.titleMedium, color = p.textSoft)
             }
-        }
-        if (mix.id != FREQUENT) {
-            GnomGhostButton("Добавить с телефона", { m.pickForPlaylist(mix.id) },
-                modifier = Modifier.fillMaxWidth(), minHeight = 44.dp)
         }
         if (songs.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

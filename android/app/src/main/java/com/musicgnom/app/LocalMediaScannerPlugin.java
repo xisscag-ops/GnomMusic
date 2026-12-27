@@ -12,6 +12,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.DocumentsContract;
 import java.io.File;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -78,8 +79,9 @@ public class LocalMediaScannerPlugin extends NativeFeature {
 
     public void startWatching(NativeCall call) {
         try {
+            unregisterMediaObserver();
             watching = true;
-            registerMediaObserver();
+            registerMediaObserver(call.getArray("folders"));
         } catch (Throwable ignored) {
         }
         ResultData result = new ResultData();
@@ -95,20 +97,12 @@ public class LocalMediaScannerPlugin extends NativeFeature {
         call.resolve(result);
     }
 
-    private void emitFastMediaStoreUpdateAsync() {
-        if (!watching || !hasAudioPermission()) return;
-        scanExecutor.execute(() -> {
-            try {
-                org.json.JSONArray tracks = queryAllMp3Tracks(false);
-                ResultData payload = new ResultData();
-                payload.put("tracks", tracks);
-                notifyListeners("newMp3Found", payload);
-            } catch (Throwable ignored) {
-            }
-        });
+    private void notifyMediaChanged() {
+        // The player chooses between granted document trees and the device-wide index.
+        if (watching) notifyListeners("mp3Changed", new ResultData());
     }
 
-    private void registerMediaObserver() {
+    private void registerMediaObserver(org.json.JSONArray folders) {
         if (mediaObserver != null) return;
         Context ctx = getContext();
         if (ctx == null) return;
@@ -121,11 +115,11 @@ public class LocalMediaScannerPlugin extends NativeFeature {
 
             @Override
             public void onChange(boolean selfChange, Uri uri) {
-                if (!watching || !hasAudioPermission()) return;
+                if (!watching) return;
                 if (pendingNotifyTask != null) {
                     mainHandler.removeCallbacks(pendingNotifyTask);
                 }
-                pendingNotifyTask = () -> emitFastMediaStoreUpdateAsync();
+                pendingNotifyTask = LocalMediaScannerPlugin.this::notifyMediaChanged;
                 mainHandler.postDelayed(pendingNotifyTask, 2000);
             }
         };
@@ -137,7 +131,19 @@ public class LocalMediaScannerPlugin extends NativeFeature {
                 mediaObserver
             );
         } catch (Throwable ignored) {
-            mediaObserver = null;
+            // Folder grants work without device-wide audio access.
+        }
+        if (folders != null) {
+            for (int i = 0; i < folders.length(); i++) {
+                try {
+                    Uri tree = Uri.parse(folders.optString(i));
+                    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+                        DocumentsContract.getTreeDocumentId(tree));
+                    ctx.getContentResolver().registerContentObserver(children, true, mediaObserver);
+                } catch (RuntimeException ignored) {
+                    // Some providers only report changes when the app returns to the foreground.
+                }
+            }
         }
     }
 
@@ -344,14 +350,15 @@ public class LocalMediaScannerPlugin extends NativeFeature {
     protected void handleOnResume() {
         super.handleOnResume();
         long now = System.currentTimeMillis();
-        if (watching && hasAudioPermission() && (now - lastResumeScanTime > 15000L)) {
+        if (watching && (now - lastResumeScanTime > 15000L)) {
             lastResumeScanTime = now;
-            emitFastMediaStoreUpdateAsync();
+            notifyMediaChanged();
         }
     }
 
     @Override
     protected void handleOnDestroy() {
+        watching = false;
         unregisterMediaObserver();
         try {
             scanExecutor.shutdownNow();

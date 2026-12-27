@@ -7,9 +7,9 @@
         <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
     </style>
     <style name="WidgetStep.Compact">
-        <item name="android:layout_width">32dp</item>
+        <item name="android:layout_width">28dp</item>
         <item name="android:layout_height">30dp</item>
-        <item name="android:padding">6dp</item>
+        <item name="android:padding">5dp</item>
         <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
     </style>
     <style name="WidgetPlay" parent="WidgetStep">

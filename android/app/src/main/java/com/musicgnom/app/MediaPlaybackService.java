@@ -269,9 +269,19 @@ public class MediaPlaybackService extends Service {
         return Math.max(0.0f, Math.min(1.0f, gain));
     }
 
+    private static float sliderGain = 1f;
+
+    // Both the activity and the service use the main thread's shared volume observer.
+    static void setSliderGain(float gain) {
+        if (sliderGain == gain) return;
+        sliderGain = gain;
+        MediaPlaybackService service = runningInstance;
+        if (service != null) service.applyEffectiveNativeVolume(service.currentFadeGain);
+    }
+
     private void applyEffectiveNativeVolume(float fadeGain) {
         currentFadeGain = Math.max(0.0f, Math.min(1.0f, fadeGain));
-        float finalVol = currentFadeGain * eqGain * (isDucked ? DUCK_FACTOR : 1.0f);
+        float finalVol = sliderGain * currentFadeGain * eqGain * (isDucked ? DUCK_FACTOR : 1.0f);
         if (mediaPlayer != null) {
             try {
                 mediaPlayer.setVolume(finalVol);
@@ -510,6 +520,7 @@ public class MediaPlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         runningInstance = this;
+        MusicVolume.get(this).start();
         RoomReverb.level = getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, MODE_PRIVATE)
             .getInt(RoomReverb.PREF, 0);
         MusicWidgetProvider.refreshHasWidgets(this);
@@ -628,6 +639,7 @@ public class MediaPlaybackService extends Service {
         if (!queue.isEmpty()) return;
         try {
             Library saved = LibraryDb.Companion.get(this).load();
+            queueAlbumId = saved.getSelected();
             JSONObject settings = new JSONObject(saved.getOptions());
             shuffleMode = settings.optBoolean("shuffle", false);
             repeatMode = settings.optBoolean("repeat", false);
@@ -809,6 +821,13 @@ public class MediaPlaybackService extends Service {
 
         PlaybackEvents.dispatchTrackChanged(item.id, index, true, activeQueueIdsJson);
         playNativeTrack(item.id, item.path, item.contentUri, seekMs);
+    }
+
+    // Called on the player thread, at lyric boundaries rather than on every frame.
+    static long lyricPosition(String id, long fallback) {
+        MediaPlaybackService service = runningInstance;
+        if (service == null || !id.equals(activeTrackId) || service.mediaPlayer == null) return fallback;
+        return service.mediaPlayer.getCurrentPosition();
     }
 
     static void resumeProgress() {
@@ -1101,6 +1120,9 @@ public class MediaPlaybackService extends Service {
     }
 
     static final String LISTENS = "track_listens";
+    static final String ALBUM_LISTENS = "album_listens";
+    private String queueAlbumId = "";
+    private String listenAlbumId = "";
     private static final String TIME_PREFS = "listening_time";
     private static final String TOTAL_MS = "total_ms";
     private String listenTrackId = "";
@@ -1141,6 +1163,10 @@ public class MediaPlaybackService extends Service {
         if (remaining == 0) {
             android.content.SharedPreferences counts = getSharedPreferences(LISTENS, MODE_PRIVATE);
             counts.edit().putInt(listenTrackId, counts.getInt(listenTrackId, 0) + 1).apply();
+            if (listenAlbumId != null && !listenAlbumId.isEmpty()) {
+                android.content.SharedPreferences albums = getSharedPreferences(ALBUM_LISTENS, MODE_PRIVATE);
+                albums.edit().putInt(listenAlbumId, albums.getInt(listenAlbumId, 0) + 1).apply();
+            }
             PlaybackEvents.dispatchRemoteCommand("listens");
         }
     }
@@ -1182,6 +1208,8 @@ public class MediaPlaybackService extends Service {
     private void playNativeTrack(String trackId, String path, String contentUri, long seekMs) {
         finishListen();
         listenTrackId = trackId;
+        // The queue can change while this track is already playing.
+        listenAlbumId = queueAlbumId;
         String sourceKey = (contentUri != null && !contentUri.isEmpty()) ? contentUri : path;
         if (sourceKey == null || sourceKey.isEmpty()) {
             handleNativeError();
@@ -1888,6 +1916,9 @@ public class MediaPlaybackService extends Service {
         if (intent != null && intent.getAction() != null) {
             readUiQueue(intent);
             String action = intent.getAction();
+            if ((ACTION_SYNC_QUEUE.equals(action) || ACTION_PLAY_NATIVE.equals(action)) && intent.hasExtra("albumId")) {
+                queueAlbumId = intent.getStringExtra("albumId");
+            }
             if (ACTION_PLAY_PAUSE.equals(action)) {
                 handleNativeTogglePlayPause();
                 return;
@@ -2040,6 +2071,7 @@ public class MediaPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        MusicVolume.get(this).stop();
         isForegroundActive = false;
         foregroundStarted = false;
         if (runningInstance == this) {

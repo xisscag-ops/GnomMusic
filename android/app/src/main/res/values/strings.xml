@@ -14,4 +14,6 @@
     <string name="widget_pause">Пауза</string>
     <string name="widget_prev">Предыдущий трек</string>
     <string name="widget_next">Следующий трек</string>
+    <string name="widget_like">Добавить в избранное</string>
+    <string name="widget_unlike">Убрать из избранного</string>
 </resources>

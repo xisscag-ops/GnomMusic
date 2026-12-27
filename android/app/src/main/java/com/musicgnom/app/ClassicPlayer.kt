@@ -19,7 +19,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
 import kotlin.math.*
 
 @Composable
@@ -67,28 +66,7 @@ internal fun ClassicSidebar(m: PlayerModel) {
 private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
     val volume = m.musicVolume.state
-    val draggingVol by remember(volume) { derivedStateOf { volume.dragging } }
-    val targetVol by remember(volume) { derivedStateOf { volume.fraction } }
-    var visualVol by remember(volume) { mutableFloatStateOf(volume.fraction) }
-    val displayPercent by remember { derivedStateOf { (visualVol * 100f).roundToInt().coerceIn(0, 100) } }
-
-    // Silky v1.5 exponential inertia glide: starts moving immediately on frame 1, lags slightly on fast drags, glides softly to a stop
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            snapshotFlow { abs(targetVol - visualVol) > 0.0004f }.first { it }
-            var lastNanos = 0L
-            while (abs(targetVol - visualVol) > 0.0004f) {
-                withFrameNanos { now ->
-                    val dtMs = if (lastNanos == 0L) 16f else ((now - lastNanos) / 1_000_000f).coerceIn(1f, 34f)
-                    lastNanos = now
-                    val tauMs = if (draggingVol) 45f else 95f
-                    val alpha = 1f - exp(-dtMs / tauMs)
-                    visualVol += (targetVol - visualVol) * alpha
-                }
-            }
-            visualVol = targetVol
-        }
-    }
+    val displayPercent by remember(volume) { derivedStateOf { (volume.fraction * 100f).roundToInt() } }
 
     Column(
         modifier
@@ -105,7 +83,7 @@ private fun VolumePanel(m: PlayerModel, modifier: Modifier) {
             maxLines = 1,
         )
         VolumeRail15(
-            valueProvider = { visualVol },
+            valueProvider = { volume.fraction },
             volume = volume,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
@@ -221,14 +199,12 @@ internal fun ClassicTransport(m: PlayerModel, modifier: Modifier) {
                 Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .then(if (repeat && p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 6.dp) else Modifier)
-                    .clickable { m.set("repeat", !repeat) },
+                    .transportToggle("Повтор", repeat) { m.set("repeat", it) },
                 contentAlignment = Alignment.Center,
             ) {
                 IconRepeat15(if (repeat) p.accent else p.iconMuted)
             }
 
-            // Center Transport Pill with overlapping glowing Play/Pause orb (exact v1.5)
             Box(
                 Modifier.width(156.dp).height(64.dp),
                 contentAlignment = Alignment.Center,
@@ -237,7 +213,6 @@ internal fun ClassicTransport(m: PlayerModel, modifier: Modifier) {
                     Modifier
                         .fillMaxWidth()
                         .height(50.dp)
-                        .glassLens(p, CircleShape)
                         .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +222,7 @@ internal fun ClassicTransport(m: PlayerModel, modifier: Modifier) {
                             .width(48.dp)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .clickable { m.play(m.index - 1) },
+                            .transportButton("Предыдущий трек") { m.play(m.index - 1) },
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         IconChevron15(left = true, color = p.iconDark, modifier = Modifier.padding(start = 10.dp).size(20.dp))
@@ -257,14 +232,13 @@ internal fun ClassicTransport(m: PlayerModel, modifier: Modifier) {
                             .width(48.dp)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .clickable { m.play(m.index + 1) },
+                            .transportButton("Следующий трек") { m.play(m.index + 1) },
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         IconChevron15(left = false, color = p.iconDark, modifier = Modifier.padding(end = 10.dp).size(20.dp))
                     }
                 }
 
-                // Glowing Play / Pause Gem Orb
                 val isPlaying = m.playing
                 val iconScale by animateFloatAsState(
                     targetValue = if (isPlaying) 1f else 0.96f,
@@ -274,9 +248,8 @@ internal fun ClassicTransport(m: PlayerModel, modifier: Modifier) {
                 Box(
                     Modifier
                         .size(64.dp)
-                        .then(if (p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 10.dp) else Modifier)
-                        .gemSurface(p, CircleShape)
-                        .clickable { m.toggle() },
+                        .background(p.accent, CircleShape)
+                        .transportButton(if (isPlaying) "Пауза" else "Воспроизвести") { m.toggle() },
                     contentAlignment = Alignment.Center,
                 ) {
                     PlaybackGlyph(isPlaying, p.pillDark,
@@ -288,8 +261,7 @@ internal fun ClassicTransport(m: PlayerModel, modifier: Modifier) {
                 Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .then(if (shuffle && p.glass) Modifier.glowCircle(p.accent.copy(alpha = 0.28f), 6.dp) else Modifier)
-                    .clickable { m.toggleShuffle() },
+                    .transportToggle("Случайный порядок", shuffle) { m.toggleShuffle() },
                 contentAlignment = Alignment.Center,
             ) {
                 IconShuffle15(if (shuffle) p.accent else p.iconMuted)

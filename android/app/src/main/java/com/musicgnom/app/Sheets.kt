@@ -1,6 +1,15 @@
 package com.musicgnom.app
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -24,11 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -38,6 +45,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
@@ -270,36 +279,49 @@ private fun GnomTextInput(
 internal fun Sheets(m: PlayerModel) {
     val p = LocalPalette.current
     val page = m.sheet
+    val settingsPage = page == "settings" || page == "folders"
+    // Keep the section only while navigating inside this settings dialog.
+    var section by remember(settingsPage) { mutableStateOf<SettingsSection?>(null) }
+    val close = {
+        section = null
+        m.sheet = ""
+    }
+    val active = section.takeIf { page == "settings" }
+    val back = {
+        when {
+            active != null -> section = null
+            page == "folders" -> m.sheet = m.mp3.returnTo
+            page == "covers" -> m.sheet = "track"
+            else -> close()
+        }
+    }
     var coverTarget by remember { mutableStateOf<Song?>(null) }
     val isTopAligned = page == "search" || page == "net" || page == "covers"
-    val isMusicDialog = page == "settings" || page == "add" || page == "stats"
+    val isMusicDialog = settingsPage || page == "add" || page == "stats"
 
     Dialog(
-        onDismissRequest = { m.sheet = if (page == "covers") "track" else "" },
+        onDismissRequest = back,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .background(if (p.glass) Color(0x7802050C) else Color(0x99080B0F))
-                .clickable(onClick = { m.sheet = "" })
+                .clickable(onClick = close)
                 .safeDrawingPadding()
                 .imePadding()
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             contentAlignment = if (isTopAligned) Alignment.TopCenter else Alignment.Center,
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 760.dp)
-                    .modalSheetSurface(p, 28.dp)
-                    .clickable(enabled = false) {},
-            ) {
+            SheetPages(page, active, settingsPage, back) { visible, scroll ->
+                val page = visible.page
+                val active = visible.section
                 // Header
                 val customHeader = page == "mix"
                 if (!customHeader) {
                     val title = when (page) {
-                        "settings" -> "Настройки"
+                        "settings" -> active?.title ?: "Настройки"
+                        "folders" -> "Папки для MP3"
                         "stats" -> "Статистика"
                         "eq" -> "Эквалайзер"
                         "add" -> "Новый плейлист"
@@ -310,17 +332,27 @@ internal fun Sheets(m: PlayerModel) {
                         "covers" -> "Выбор обложки"
                         else -> "GnomMusic"
                     }
+                    if (settingsPage) {
+                        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp)
+                            .size(44.dp, 4.dp).background(p.textMuted.copy(alpha = .65f), CircleShape))
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .onSizeChanged { visible.headerHeight.intValue = it.height }
                             .padding(
-                                start = if (isMusicDialog) 20.dp else 16.dp,
+                                start = if (active != null || page == "folders") 4.dp else if (isMusicDialog) 20.dp else 16.dp,
                                 end = 14.dp,
                                 top = if (isMusicDialog) 14.dp else 14.dp,
                                 bottom = if (isMusicDialog) 12.dp else 8.dp,
                             ),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (active != null || page == "folders") {
+                            IconButton(onClick = back) {
+                                Icon(Icons.Default.KeyboardArrowLeft, "Назад", tint = p.accent)
+                            }
+                        }
                         Text(
                             title,
                             Modifier.weight(1f),
@@ -330,7 +362,7 @@ internal fun Sheets(m: PlayerModel) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        GnomCloseButton({ m.sheet = "" }, size = if (isMusicDialog) 38.dp else 32.dp)
+                        GnomCloseButton(close, size = if (isMusicDialog) 38.dp else 32.dp)
                     }
                     if (isMusicDialog) SheetDivider()
                 }
@@ -357,13 +389,14 @@ internal fun Sheets(m: PlayerModel) {
                         "net" -> InternetSheet(m)
                         else -> Column(
                             Modifier
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(scroll)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             when (page) {
                                 "terms" -> CompositionLocalProvider(LocalContentColor provides p.textLight) { FullTerms() }
-                                "settings" -> SettingsSheet(m)
+                                "settings" -> SettingsSheet(m, active) { section = it }
+                                "folders" -> Mp3FolderSettings(m)
                                 "stats" -> ListeningStatsSheet(m)
                                 "eq" -> EqualizerSheet(m)
                                 "add" -> AddSheet(m)
@@ -587,7 +620,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                     ) {
                         if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         else if (ranked) FrequentGraph(p.accent, Modifier.size(22.dp))
-                        else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
+                        else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = LikePink, modifier = Modifier.size(22.dp))
                         else VinylDiscBadge(Modifier.size(34.dp))
                     }
                     Column(Modifier.weight(1f)) {
@@ -882,8 +915,8 @@ private fun AddSheet(m: PlayerModel) {
             }
         }
         SheetDivider()
-        LibraryActionRow("Найти все MP3", "Собрать треки в «downloads»", Icons.Default.Search) {
-            m.job { m.scan(); m.sheet = "" }
+        LibraryActionRow("Папки и поиск MP3", "Выбрать папки или искать на всём телефоне", Icons.Default.Search) {
+            m.mp3.open()
         }
         SheetDivider()
         LibraryActionRow("Поиск музыки в сети", "Треки, ремиксы и прослушивание", Icons.Default.Search) {
@@ -891,7 +924,7 @@ private fun AddSheet(m: PlayerModel) {
         }
         if (m.song != null) {
             SheetDivider()
-            LibraryActionRow("Отправить в Telegram", "Текущий трек · ${m.speed}× · без названия", Icons.Default.Share) {
+            LibraryActionRow("Отправить в Telegram", "Текущий трек · ${m.speed}× · без текстовой подписи", Icons.Default.Share) {
                 share(m, "telegram")
             }
         }
@@ -913,7 +946,8 @@ private fun share(m: PlayerModel, target: String = "share") {
     m.job {
         m.sharingRate = rate
         try {
-            call(json("path" to s.path, "contentUri" to s.uri, "playbackRate" to rate, "target" to target),
+            call(json("path" to s.path, "contentUri" to s.uri, "playbackRate" to rate, "target" to target,
+                "trackId" to s.id, "title" to s.title),
                 m.host.files::shareTrack)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -1033,6 +1067,36 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
     var confirm by remember(song.id) { mutableStateOf(false) }
     var pickTarget by remember { mutableStateOf<Song?>(null) }
     val currentArt by cover(m, song)
+    val lyrics = lyricsFor(m, song)
+    var lyricsTarget by remember { mutableStateOf<Song?>(null) }
+    val lyricsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = lyricsTarget
+        lyricsTarget = null
+        if (uri != null && target != null) m.job {
+            withContext(Dispatchers.IO) {
+                val text = m.host.contentResolver.openInputStream(uri)?.use { it.readLyricsText() }
+                    ?: error("Не удалось открыть файл LRC")
+                require(parseLyrics(text).isNotEmpty()) { "Выберите LRC с временными метками вида [00:12.50]" }
+                val file = lyricsFile(m.host.filesDir, target.id)
+                val encoded = text.toByteArray()
+                require(encoded.size <= MAX_LRC_BYTES) { "Размер текста в UTF-8 превышает 256 КБ" }
+                file.parentFile?.mkdirs()
+                val atomic = android.util.AtomicFile(file)
+                val out = atomic.startWrite()
+                try {
+                    out.write(encoded)
+                    atomic.finishWrite(out)
+                } catch (e: Exception) {
+                    atomic.failWrite(out)
+                    throw e
+                }
+            }
+            m.lyricsRevision++
+            m.set("karaoke", true)
+            m.sheet = ""
+            m.toast("Текст добавлен · ${target.title}")
+        }
+    }
 
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val target = pickTarget ?: latestSong
@@ -1132,6 +1196,22 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
     SheetDivider()
 
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        if (lyrics.isNotEmpty()) {
+            val enabled = m.options.optBoolean("karaoke")
+            LibraryActionRow(if (enabled) "Вернуть обложку" else "Включить караоке",
+                if (enabled) "Скрыть текст" else "Подсветка строк во время воспроизведения",
+                Icons.Default.PlayArrow, compact = true) {
+                m.set("karaoke", !enabled)
+                m.sheet = ""
+            }
+            SheetDivider()
+        }
+        LibraryActionRow(if (lyrics.isEmpty()) "Караоке" else "Заменить текст караоке",
+            "Выбрать файл LRC с временными метками", Icons.Default.Add, compact = true) {
+            lyricsTarget = song
+            lyricsPicker.launch(arrayOf("*/*"))
+        }
+        SheetDivider()
         LibraryActionRow("Выбрать свою обложку", "Установить фото из галереи", Icons.Default.Edit, compact = true) {
             openGalleryCover()
         }
@@ -1156,7 +1236,7 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
             m.adding = true
         }
         SheetDivider()
-        LibraryActionRow("Поделиться треком · ${m.speed}×", "Отправить копию без названия на текущей скорости. Оригинал сохранится.", Icons.Default.Share, compact = true) {
+        LibraryActionRow("Поделиться треком · ${m.speed}×", "Отправить копию с названием и обложкой на текущей скорости. Оригинал сохранится.", Icons.Default.Share, compact = true) {
             share(m)
         }
     }
@@ -1457,43 +1537,118 @@ private fun ListeningStatsSheet(m: PlayerModel) {
     GnomGhostButton("Часто слушаю", { m.mixId = FREQUENT; m.sheet = "mix" }, modifier = Modifier.fillMaxWidth())
 }
 
-@Composable
-private fun SettingsGroup(title: String, summary: String, icon: ImageVector, content: @Composable () -> Unit) {
-    val p = LocalPalette.current
-    var open by rememberSaveable { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp, highlighted = open)
-            .semantics { stateDescription = if (open) "Развёрнуто" else "Свёрнуто" }
-            .clickable(role = Role.Button, onClickLabel = if (open) "Свернуть" else "Развернуть") { open = !open }
-            .heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(icon, null, tint = p.accent, modifier = Modifier.size(22.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = p.textLight, style = MaterialTheme.typography.titleSmall)
-            Text(summary, color = p.textMuted, fontSize = 12.sp, lineHeight = 16.sp)
-        }
-        Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-            null, tint = p.accent, modifier = Modifier.size(22.dp))
-    }
-    if (open) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            content()
-        }
-    }
+private data class SheetPage(val page: String, val section: SettingsSection?) {
+    val headerHeight = mutableIntStateOf(0)
+    val depth get() = if (page == "folders") 2 else if (section != null) 1 else 0
 }
 
 @Composable
-private fun SettingsSheet(m: PlayerModel) {
+private fun SheetPages(
+    page: String, section: SettingsSection?, settings: Boolean, back: () -> Unit,
+    content: @Composable ColumnScope.(SheetPage, ScrollState) -> Unit,
+) {
+    val current = remember(page, section) { SheetPage(page, section) }
+    val surface = Modifier.fillMaxWidth().heightIn(max = 760.dp)
+        .modalSheetSurface(LocalPalette.current, 28.dp).clickable(enabled = false) {}
+    if (!settings) {
+        val scroll = key(page) { rememberScrollState() }
+        Column(surface) { content(current, scroll) }
+        return
+    }
+
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(220)) }
+    val onBack by rememberUpdatedState(back)
+    AnimatedContent(
+        targetState = current,
+        modifier = Modifier.graphicsLayer {
+            alpha = enter.value
+            scaleX = .96f + .04f * enter.value
+            scaleY = scaleX
+            translationY = 14.dp.toPx() * (1f - enter.value)
+        }.then(surface),
+        transitionSpec = {
+            val direction = if (targetState.depth > initialState.depth) 1 else -1
+            val incoming = fadeIn(tween(190, 55)) + slideInHorizontally(tween(260)) { direction * it / 7 }
+            val outgoing = fadeOut(tween(105)) + slideOutHorizontally(tween(180)) { -direction * it / 10 }
+            (incoming togetherWith outgoing).using(SizeTransform { _, _ -> tween(250) })
+        },
+        label = "settingsNavigation",
+    ) { visible ->
+        // Keep the outgoing section's scroll position during its exit.
+        val scroll = rememberScrollState()
+        Column(Modifier.fillMaxWidth().settingsSwipeUp(scroll, visible.headerHeight) {
+            if (visible == current) onBack()
+        }) { content(visible, scroll) }
+    }
+}
+
+// Scrolling to the last row cannot dismiss a page in the same gesture.
+private fun Modifier.settingsSwipeUp(scroll: ScrollState, headerHeight: IntState, back: () -> Unit) =
+    pointerInput(scroll) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val onHeader = down.position.y <= headerHeight.intValue + 13.dp.toPx()
+            if (!onHeader && scroll.canScrollForward) return@awaitEachGesture
+            val threshold = if (onHeader) 32.dp.toPx() else 64.dp.toPx()
+            var vertical = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.singleOrNull { it.id == down.id } ?: break
+                if (event.changes.size > 1) break
+                val delta = change.position - down.position
+                if (!vertical && delta.getDistance() > viewConfiguration.touchSlop) {
+                    if (-delta.y <= kotlin.math.abs(delta.x)) break
+                    vertical = true
+                }
+                if (vertical) change.consume()
+                if (!change.pressed) {
+                    if (vertical && -delta.y >= threshold && -delta.y > kotlin.math.abs(delta.x)) back()
+                    break
+                }
+            }
+        }
+    }
+
+private enum class SettingsSection(val title: String, val summary: String, val icon: ImageVector) {
+    APPEARANCE("Плеер и оформление", "Интерфейс, цвета и фон", Icons.Default.Settings),
+    PLAYBACK("Воспроизведение", "Скорость, автозапуск и кнопки", Icons.Default.PlayArrow),
+    LIBRARY("Медиатека", "Папки для MP3, обложки и статистика", Icons.Default.Favorite),
+    SYNC("Синхронизация", "Аккаунт по почте и Nextcloud", Icons.Default.Email),
+    BACKUP("Обмен и копии", "Отправка и восстановление ZIP", Icons.Default.Share),
+    ABOUT("О приложении", "Инструкция и обновления · ${BuildConfig.VERSION_NAME}", Icons.Default.Info),
+}
+
+@Composable
+private fun SettingsSheet(m: PlayerModel, section: SettingsSection?, open: (SettingsSection) -> Unit) {
+    val p = LocalPalette.current
     var exporting by remember { mutableStateOf(false) }
-    SettingsGroup("Плеер и оформление", "Интерфейс, цвета и фон", Icons.Default.Settings) { AppearanceSettings(m) }
-    SettingsGroup("Воспроизведение", "Скорость, автозапуск и кнопки", Icons.Default.PlayArrow) { PlaybackSettings(m) }
-    SettingsGroup("Медиатека", "Треки, статистика и обложки", Icons.Default.Favorite) { LibrarySettings(m) }
-    SettingsGroup("Синхронизация", "Аккаунт по почте и Nextcloud", Icons.Default.Email) { AccountSettings(m) }
-    SettingsGroup("Обмен и копии", if (exporting) "Подготовка архива…" else "Отправка и восстановление ZIP",
-        Icons.Default.Share) { BackupSettings(m, exporting) { exporting = it } }
-    SettingsGroup("О приложении", "Инструкция и обновления · ${BuildConfig.VERSION_NAME}", Icons.Default.Info) {
-        AboutSettings(m)
+    when (section) {
+        SettingsSection.APPEARANCE -> AppearanceSettings(m)
+        SettingsSection.PLAYBACK -> PlaybackSettings(m)
+        SettingsSection.LIBRARY -> LibrarySettings(m)
+        SettingsSection.SYNC -> AccountSettings(m)
+        SettingsSection.BACKUP -> BackupSettings(m, exporting) { exporting = it }
+        SettingsSection.ABOUT -> AboutSettings(m)
+        null -> for (item in SettingsSection.entries) {
+            Row(
+                Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp)
+                    .clickable(role = Role.Button, onClickLabel = "Открыть") { open(item) }
+                    .heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val icon = Modifier.size(22.dp)
+                Icon(item.icon, null, tint = p.accent,
+                    modifier = if (item == SettingsSection.APPEARANCE) icon.turnGear() else icon)
+                Column(Modifier.weight(1f)) {
+                    Text(item.title, color = p.textLight, style = MaterialTheme.typography.titleSmall)
+                    val busy = item == SettingsSection.BACKUP && exporting
+                    Text(if (busy) "Подготовка архива…" else item.summary, color = p.textMuted,
+                        fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                Icon(Icons.Default.KeyboardArrowRight, null, tint = p.accent, modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }
 
@@ -1512,13 +1667,6 @@ private fun AppearanceSettings(m: PlayerModel) {
         }
     }
     val classic = options.classicPlayer
-    val pod = options.optBoolean("podPanel") &&
-        !(BuildConfig.TAIGA && options.optBoolean("taigaPanel", true))
-    LibraryActionRow("iPod Classic", if (pod) "Вернуться к обычному плееру" else "Включить плеер с колесом", Icons.Default.PlayArrow) {
-        if (BuildConfig.TAIGA) m.set("taigaPanel", false)
-        m.set("podPanel", !pod)
-        m.sheet = ""
-    }
     GnomSegmentedTabs(
         leftLabel = "Альтернативный",
         rightLabel = "Классический",
@@ -1529,6 +1677,8 @@ private fun AppearanceSettings(m: PlayerModel) {
         style = MaterialTheme.typography.bodySmall, color = p.textMuted)
 
     SectionHeader("Оформление")
+    SettingRow15("Частые альбомы слева", m.autoAlbums, { m.set("albumsByPlays", it) },
+        help = "Сортировать по прослушиваниям. Выключите для ручной перестановки альбомов.")
     GnomSegmentedTabs(
         leftLabel = "Жидкое стекло",
         rightLabel = "Обычный",
@@ -1623,14 +1773,68 @@ private fun PlaybackSettings(m: PlayerModel) {
 }
 
 @Composable
+private fun Mp3FolderSettings(m: PlayerModel) {
+    val p = LocalPalette.current
+    val scan = m.mp3
+    val selection = scan.selection
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) scan.addFolder(uri)
+    }
+    GnomSegmentedTabs(
+        leftLabel = "Весь телефон",
+        rightLabel = "Только папки",
+        selectedRight = selection.foldersOnly,
+        onSelect = { if (it != selection.foldersOnly) scan.foldersOnly(it) },
+    )
+    Text(if (selection.foldersOnly) "Поиск и автодобавление проверяют только выбранные папки и их подпапки."
+        else "Поиск и автодобавление проверяют весь телефон. Добавьте папку, чтобы ограничить поиск.",
+        color = p.textMuted, fontSize = 14.sp, lineHeight = 19.sp)
+    GnomGhostButton("Добавить папку", { picker.launch(null) }, Modifier.fillMaxWidth(), minHeight = 48.dp)
+    if (selection.trees.isNotEmpty()) {
+        if (!selection.foldersOnly) Text("Сохранённые папки · фильтр выключен", color = p.textMuted, fontSize = 13.sp)
+        Column(Modifier.fillMaxWidth().sheetGroupSurface(p).padding(horizontal = 12.dp)) {
+            for ((i, tree) in selection.trees.withIndex()) {
+                if (i > 0) SheetDivider()
+                val label = remember(tree) { folderLabel(tree) }
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text(label, color = p.textLight, fontSize = 14.sp, lineHeight = 19.sp)
+                        if (tree in scan.failures) {
+                            Text("Нет доступа. Выберите папку заново.", color = p.accent, fontSize = 13.sp)
+                        }
+                    }
+                    IconButton(onClick = { scan.removeFolder(tree) }) {
+                        Icon(Icons.Default.Clear, "Убрать папку из поиска · $label", tint = p.textMuted)
+                    }
+                }
+            }
+        }
+        Text("Если убрать папку, уже добавленные треки останутся в медиатеке.",
+            color = p.textMuted, fontSize = 12.sp, lineHeight = 17.sp)
+    } else if (selection.foldersOnly) {
+        Text("Пока не выбрана папка, поиск приостановлен.", color = p.textMuted, fontSize = 13.sp)
+    }
+    if (scan.busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = p.accent)
+    GnomPrimaryButton(if (scan.busy) "Ищем MP3…" else "Найти MP3", { scan.scan() },
+        Modifier.fillMaxWidth(), enabled = !scan.busy && (!selection.foldersOnly || selection.trees.isNotEmpty()),
+        minHeight = 48.dp)
+    if (scan.result.isNotBlank()) Text(scan.result, color = p.textLight, fontSize = 14.sp)
+}
+
+@Composable
 private fun LibrarySettings(m: PlayerModel) {
     val p = LocalPalette.current
     val options = m.options
     GnomGhostButton("Статистика прослушивания", { m.sheet = "stats" }, modifier = Modifier.fillMaxWidth())
     val auto = options.optBoolean("autoImportMp3")
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
+        LibraryActionRow("Папки для MP3", "Выбрать папки для поиска и автодобавления", Icons.Default.Search) {
+            m.mp3.open()
+        }
+        Text(m.mp3.scopeLabel(), color = p.textMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+        SheetDivider()
         SettingRow15("Автодобавление MP3", auto, { m.set("autoImportMp3", it) },
-            help = "Искать новые MP3 на устройстве при запуске и при изменениях в медиатеке Android.",
+            help = "Искать новые MP3 в выбранных папках или на всём телефоне при запуске и изменениях в медиатеке Android.",
             icon = Icons.Default.Add)
         if (auto) {
             SheetDivider()
@@ -1651,26 +1855,37 @@ private fun LibrarySettings(m: PlayerModel) {
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f),
             )
-            GnomGhostButton("Найти MP3", { m.job { m.scan() } }, minHeight = 36.dp)
+            GnomGhostButton(if (m.mp3.busy) "Поиск…" else "Найти MP3", {
+                if (m.mp3.selection.foldersOnly && m.mp3.selection.trees.isEmpty()) m.mp3.open() else m.mp3.scan()
+            }, enabled = !m.mp3.busy, minHeight = 44.dp)
         }
     }
     GnomGhostButton("Показать все треки", { m.showAllTracks() }, modifier = Modifier.fillMaxWidth())
-
     SectionHeader("Обложки")
+    CoverSettings(m)
+}
+
+@Composable
+private fun CoverSettings(m: PlayerModel) {
+    val p = LocalPalette.current
+    val options = m.options
     val bakeCovers = options.optBoolean("bakeCovers", true)
     val noCovers = options.optBoolean("noCovers")
     LaunchedEffect(Unit) { m.refreshCoverCacheStats() }
     Column(Modifier.fillMaxWidth().sheetGroupSurface(p, 18.dp).padding(horizontal = 13.dp)) {
-        SettingRow15("Винил вместо обложек", noCovers, { m.set("noCovers", it) }, icon = Icons.Default.Star)
+        SettingRow15(
+            "Автопоиск обложек",
+            options.optBoolean("onlineCovers"),
+            { m.set("onlineCovers", it) },
+            help = "Искать недостающие обложки в Deezer и iTunes по исполнителю и названию трека.",
+            icon = Icons.Default.Search,
+        )
         SheetDivider()
         SettingRow15(
-            "Сохранять обложки",
+            "Запекание обложек",
             bakeCovers,
             { m.set("bakeCovers", it) },
-            help = if (bakeCovers)
-                "Обложки сохраняются на телефон один раз и открываются мгновенно при каждом запуске."
-            else
-                "Отключено — обложки не сохраняются в кэш и загружаются заново при каждом входе.",
+            help = "Сохранять найденные обложки на телефоне для быстрого открытия без интернета.",
             icon = Icons.Default.Check,
         )
         Row(
@@ -1707,13 +1922,8 @@ private fun LibrarySettings(m: PlayerModel) {
             }
         }
         SheetDivider()
-        SettingRow15(
-            "Обложки из интернета",
-            options.optBoolean("onlineCovers"),
-            { m.set("onlineCovers", it) },
-            help = "Если на телефоне нет обложки, искать её в Deezer и iTunes по исполнителю и названию трека.",
-            icon = Icons.Default.Search,
-        )
+        SettingRow15("Винил вместо обложек", noCovers, { m.set("noCovers", it) },
+            help = "Пока включён винил, автопоиск и запекание приостановлены.", icon = Icons.Default.Star)
     }
 }
 

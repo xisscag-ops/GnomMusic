@@ -62,6 +62,7 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <!-- Виджет на главный экран для переключения треков -->
+        <receiver android:name=".WidgetLikeReceiver" android:exported="false" />
         <receiver
             android:name=".MusicWidgetProvider"
             android:label="${widgetLabel}"

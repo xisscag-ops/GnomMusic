@@ -9,7 +9,7 @@ import android.os.Bundle;
 public class CompactMusicWidgetProvider extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-        MusicWidgetProvider.updateCompact(context, manager, ids);
+        MusicWidgetProvider.updateAllWidgets(context);
     }
 
     @Override
@@ -19,6 +19,6 @@ public class CompactMusicWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
-        MusicWidgetProvider.updateCompact(context, manager, new int[] { id });
+        MusicWidgetProvider.updateAllWidgets(context);
     }
 }

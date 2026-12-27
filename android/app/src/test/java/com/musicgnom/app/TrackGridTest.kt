@@ -7,17 +7,18 @@ import org.junit.Test
 
 class TrackGridTest {
     @Test fun resizingKeepsTheTopRow() {
-        assertEquals(24, densityStart(26, true))
-        assertEquals(28, densityStart(28, false))
-        assertEquals(24, densityStart(24, false))
-        assertEquals(0, densityStart(0, true))
+        assertEquals(24, densityStart(26, 4))
+        assertEquals(28, densityStart(28, 2))
+        assertEquals(24, densityStart(24, 8))
+        assertEquals(0, densityStart(0, 4))
+        assertEquals(32, densityStart(47, 16))
     }
 
     @Test fun spreadingOnACoverInFourColumnsCannotSelectATrack() {
-        val spread = zoomPath(grid = true, expanded = false, spread = true, dense = true)
+        val spread = zoomPath(grid = true, expanded = false, spread = true, columns = 4)
         assertEquals(ZoomPath.DENSITY, spread)
         assertNull(spread!!.trackOnRelease("another-song"))
-        val open = zoomPath(grid = true, expanded = false, spread = true, dense = false)
+        val open = zoomPath(grid = true, expanded = false, spread = true, columns = 2)
         assertEquals("another-song", open!!.trackOnRelease("another-song"))
     }
 
@@ -143,8 +144,14 @@ class TrackGridTest {
         assertEquals(ZoomPath.GRID, zoomPath(false, false, false))
         assertNull(zoomPath(false, true, true))
         assertEquals(ZoomPath.DENSITY, zoomPath(true, false, false))
-        assertEquals(ZoomPath.DENSITY, zoomPath(true, false, true, dense = true))
-        assertNull(zoomPath(true, false, false, dense = true))
+        for (columns in listOf(2, 4, 8)) {
+            assertEquals(columns * 2, resizedColumns(columns, false))
+            assertEquals(columns, resizedColumns(columns * 2, true))
+            assertEquals(ZoomPath.DENSITY, zoomPath(true, false, false, columns))
+            assertEquals(ZoomPath.DENSITY, zoomPath(true, false, true, columns * 2))
+        }
+        assertNull(zoomPath(true, false, false, 16))
+        assertEquals(16, resizedColumns(16, false))
         assertTrue(gridPinch(18f, 0f, 65f, 0f, 26f, true))
     }
 

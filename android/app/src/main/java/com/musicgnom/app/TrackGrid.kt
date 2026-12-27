@@ -64,9 +64,13 @@ internal enum class ZoomPath {
     fun trackOnRelease(hit: String?): String? = if (this == GRID) hit else null
 }
 
-internal fun zoomPath(grid: Boolean, expanded: Boolean, spread: Boolean, dense: Boolean = false): ZoomPath? = when {
-    grid && dense -> if (spread) ZoomPath.DENSITY else null
-    grid -> if (spread) ZoomPath.GRID else ZoomPath.DENSITY
+internal const val MAX_COLUMNS = 16
+internal fun resizedColumns(columns: Int, spread: Boolean) =
+    (if (spread) columns / 2 else columns * 2).coerceIn(2, MAX_COLUMNS)
+
+internal fun zoomPath(grid: Boolean, expanded: Boolean, spread: Boolean, columns: Int = 2): ZoomPath? = when {
+    grid && spread && columns == 2 -> ZoomPath.GRID
+    grid -> if (columns == resizedColumns(columns, spread)) null else ZoomPath.DENSITY
     expanded -> if (spread) null else ZoomPath.FULL
     spread -> ZoomPath.FULL
     else -> ZoomPath.GRID
@@ -78,6 +82,7 @@ internal fun insideCell(x: Float, y: Float, left: Int, top: Int, width: Int, hei
 internal class GridTarget {
     val drag = mutableFloatStateOf(-1f)
     val densityDrag = mutableFloatStateOf(-1f)
+    var pinchColumns by mutableIntStateOf(2)
     var root: LayoutCoordinates? = null
     var cells: LayoutCoordinates? = null
     var list: LazyGridState? = null
@@ -95,9 +100,9 @@ internal class GridTarget {
 }
 
 // Lock the destination before either surface moves. Only commit playback on release.
-internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, dense: Boolean, target: GridTarget,
+internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, columns: Int, target: GridTarget,
     fullDrag: MutableFloatState, commit: (ZoomPath, String?) -> Unit) =
-    onGloballyPositioned { target.root = it }.pointerInput(grid, expanded, dense, target) {
+    onGloballyPositioned { target.root = it }.pointerInput(grid, expanded, columns, target) {
         val drag = target.drag
         try {
             awaitEachGesture {
@@ -127,19 +132,20 @@ internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, dense: Boolean
                             val span = fingers[0].position - fingers[1].position
                             if (!tracking) {
                                 initial = span
-                                if (grid && !dense) {
+                                if (grid && columns == 2) {
                                     songId = target.hit((fingers[0].position + fingers[1].position) / 2f)
                                 }
                             }
                             val delta = span.getDistance() - initial.getDistance()
                             if (!done && path == null && kotlin.math.abs(delta) >= 3.dp.toPx()) {
-                                path = zoomPath(grid, expanded, delta > 0f, dense)
+                                path = zoomPath(grid, expanded, delta > 0f, columns)
+                                if (path == ZoomPath.DENSITY) target.pinchColumns = resizedColumns(columns, delta > 0f)
                             }
                             path?.let { route ->
                                 val spread = when (route) {
                                     ZoomPath.GRID -> grid
                                     ZoomPath.FULL -> !expanded
-                                    ZoomPath.DENSITY -> dense
+                                    ZoomPath.DENSITY -> target.pinchColumns < columns
                                 }
                                 val progress = pinchFraction(initial.getDistance(), span.getDistance(), threshold, spread)
                                 if (route == ZoomPath.GRID) {
@@ -189,7 +195,7 @@ internal fun surfaceFade(entering: Boolean) = keyframes<Float> {
 
 // Keep the original transition and its shared bounds alive on re-grab. The
 // original timeline lets a reversed gesture retrace the same frames.
-internal class GridScrub(val fromGrid: Boolean, private val anchor: Float, private val grid: Boolean) {
+internal class GridScrub<T>(val fromGrid: T, private val anchor: Float, private val grid: T) {
     fun position(drag: Float): Float {
         val end = if (grid != fromGrid) 0f else 1f
         return anchor + (end - anchor) * drag.coerceIn(0f, 1f)
@@ -198,7 +204,7 @@ internal class GridScrub(val fromGrid: Boolean, private val anchor: Float, priva
 
 // Rewind to the original surface before disposing the other one. A new
 // gesture can interrupt this loop and read the actual displayed fraction.
-private suspend fun SeekableTransitionState<Boolean>.rewindGrid() {
+private suspend fun <T> SeekableTransitionState<T>.rewindGrid() {
     val destination = currentState
     val target = targetState
     val start = fraction
@@ -215,17 +221,20 @@ private suspend fun SeekableTransitionState<Boolean>.rewindGrid() {
 }
 
 @Composable
-private fun zoomTransition(grid: Boolean, drag: MutableFloatState, label: String): Transition<Boolean> {
+private fun <T> zoomTransition(grid: T, drag: MutableFloatState, label: String, destination: T): Transition<T> {
     val touching by remember(drag) { derivedStateOf { drag.floatValue >= 0f } }
     val state = remember(drag) { SeekableTransitionState(grid) }
     val transition = rememberTransition(state, label = label)
     // Read the committed mode and finger release in the same composition.
     // Motion samples only seek the transition, without restarting this effect.
-    LaunchedEffect(state, grid, touching) {
+    LaunchedEffect(state, grid, touching, destination) {
         if (touching) {
+            // A second pinch can go straight on to a third density.
+            if (state.currentState != grid && state.currentState != destination) state.snapTo(grid)
             val scrub = GridScrub(state.currentState, state.fraction, grid)
+            val to = if (scrub.fromGrid == grid) destination else grid
             snapshotFlow { drag.floatValue }.collect { fraction ->
-                if (fraction >= 0f) state.seekTo(scrub.position(fraction), !scrub.fromGrid)
+                if (fraction >= 0f) state.seekTo(scrub.position(fraction), to)
             }
         } else if (state.currentState == grid && state.targetState != grid) {
             state.rewindGrid()
@@ -246,7 +255,7 @@ internal fun CardTransition(
     returningFromGrid: MutableState<Boolean>,
     content: @Composable SharedTransitionScope.(Boolean, GridTarget, @Composable (String) -> Modifier) -> Unit,
 ) {
-    val transition = zoomTransition(grid, target.drag, "cardGrid")
+    val transition = zoomTransition(grid, target.drag, "cardGrid", !grid)
     SharedTransitionLayout(Modifier.fillMaxSize().clipToBounds()) {
         val shared = this
         val returning = !grid && (transition.currentState || transition.targetState ||
@@ -278,19 +287,19 @@ internal fun CardTransition(
 }
 
 // Resizing the grid keeps the first visible row independent of the pinch midpoint.
-internal fun densityStart(first: Int, dense: Boolean): Int =
-    first - first % (if (dense) 4 else 2)
+internal fun densityStart(first: Int, columns: Int): Int = first - first % columns
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, resize: () -> Unit, target: GridTarget, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
+internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, columns: Int, resize: (Int) -> Unit, target: GridTarget, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
     val p = LocalPalette.current
     val rows = m.feed
     val current = m.song?.id
     // Only position the grid on entry. Selecting another song must not move
     // the tapped cell before its exit transition has captured its coordinates.
     val start = remember { gridStartRow(rows, current) }
-    val transition = zoomTransition(dense, target.densityDrag, "gridColumns")
+    val transition = zoomTransition(columns, target.densityDrag, "gridColumns", target.pinchColumns)
+    val nextColumns = if (columns == MAX_COLUMNS) 2 else columns * 2
     val shared = this
     DisposableEffect(target) {
         onDispose {
@@ -304,10 +313,10 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, res
             verticalAlignment = Alignment.CenterVertically) {
             Text(if (m.shuffled) "Очередь · ${rows.size}" else "Треки · ${rows.size}", color = p.textLight, fontSize = 14.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-            Text(if (dense) "2 в ряд" else "4 в ряд", color = p.accent, fontSize = 14.sp,
+            Text("$nextColumns в ряд", color = p.accent, fontSize = 14.sp,
                 modifier = Modifier.clip(CircleShape).semantics {
-                    contentDescription = if (dense) "Два столбца" else "Четыре столбца"
-                }.clickable(role = Role.Button, onClick = resize).padding(10.dp))
+                    contentDescription = "Обложек в ряд — $nextColumns"
+                }.clickable(role = Role.Button) { resize(nextColumns) }.padding(10.dp))
             Text("К плееру", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).clickable(onClick = close).padding(10.dp))
         }
@@ -317,13 +326,16 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, res
             transitionSpec = {
                 (fadeIn(surfaceFade(true)) togetherWith fadeOut(surfaceFade(false))).using(null)
             },
-        ) { compact ->
+        ) { count ->
+            val compact = count > 2
+            val tiny = count >= 8
+            val gap = when (count) { 16 -> 1.dp; 8 -> 3.dp; else -> 8.dp }
             val visibility = this
             val first = remember {
-                densityStart(target.list?.firstVisibleItemIndex ?: start, compact)
+                densityStart(target.list?.firstVisibleItemIndex ?: start, count)
             }
             val state = rememberLazyGridState(initialFirstVisibleItemIndex = first)
-            val active = compact == transition.currentState
+            val active = count == transition.currentState
             if (active) {
                 SideEffect { target.list = state }
                 LaunchedEffect(state) {
@@ -335,18 +347,18 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, res
             }
             val changing = transition.currentState != transition.targetState || transition.isRunning
             LazyVerticalGrid(
-                columns = GridCells.Fixed(if (compact) 4 else 2), state = state,
+                columns = GridCells.Fixed(count), state = state,
                 modifier = Modifier.fillMaxSize(), userScrollEnabled = !changing,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(gap),
+                horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
                 items(rows, key = { it.id }) { song ->
                     val selected = song.id == current
-                    val art by gridCover(m, song)
-                    val radius = if (compact) 9.dp else 16.dp
+                    val art by gridCover(m, song, tiny)
+                    val radius = when (count) { 16 -> 2.dp; 8 -> 5.dp; 4 -> 9.dp; else -> 16.dp }
                     val shape = RoundedCornerShape(radius)
                     // One shared scope, separate keys for deck travel and changes of column count.
-                    val bounds = with(shared) {
+                    val bounds = if (tiny && !selected) Modifier else with(shared) {
                         Modifier.sharedBounds(
                             sharedContentState = rememberSharedContentState(key = "columns:" + song.id),
                             animatedVisibilityScope = visibility,
@@ -356,14 +368,17 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, res
                             resizeMode = SharedTransitionScope.ResizeMode.ScaleToBounds(ContentScale.Crop, Alignment.Center),
                         )
                     }
-                    Box(Modifier.fillMaxWidth().aspectRatio(.94f)
-                        .then(if (active) cardBounds(song.id) else Modifier)
+                    Box(Modifier.fillMaxWidth().aspectRatio(if (tiny) 1f else .94f)
+                        .then(if (active && (!tiny || selected)) cardBounds(song.id) else Modifier)
                         .then(bounds)
-                        .then(if (p.glass) Modifier.glassFeedCard(p, radius) else Modifier.clip(shape).background(p.well))
-                        .border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.borderSoft, shape)
-                        .semantics { this.selected = selected }
+                        .then(if (p.glass && !tiny) Modifier.glassFeedCard(p, radius) else Modifier.clip(shape).background(p.well))
+                        .then(if (tiny && !selected) Modifier else Modifier.border(if (selected) 2.dp else 1.dp, if (selected) p.accent else p.borderSoft, shape))
+                        .semantics {
+                            this.selected = selected
+                            if (tiny) contentDescription = song.title
+                        }
                         .clickable(
-                            enabled = !changing && compact == dense,
+                            enabled = !changing && count == columns,
                             onClickLabel = "Открыть и воспроизвести трек",
                         ) {
                             val index = m.feed.indexOfFirst { it.id == song.id }
@@ -374,23 +389,28 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, res
                         }) {
                         if (art != null) {
                             Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else if (tiny) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawCircle(p.textMuted, size.minDimension * .32f)
+                                drawCircle(p.well, size.minDimension * .11f)
+                            }
                         } else {
                             VinylDiscBadge(Modifier.align(Alignment.TopCenter).padding(top = 5.dp).fillMaxWidth(.65f).aspectRatio(1f))
                         }
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                        if (!tiny) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                             0f to Color.Transparent, .42f to Color.Transparent, 1f to Color(0xF0090C12))))
                         if (selected && !compact) {
                             val label = if (m.playing) "Пауза" else "Воспроизвести"
                             Box(Modifier.size(48.dp).clip(CircleShape)
                                 .semantics { contentDescription = label }
-                                .clickable(enabled = !changing && !dense, role = Role.Button) { m.toggle() },
+                                .clickable(enabled = !changing && columns == 2, role = Role.Button) { m.toggle() },
                                 contentAlignment = Alignment.Center) {
                                 Box(Modifier.size(32.dp).gemSurface(p, CircleShape), contentAlignment = Alignment.Center) {
                                     PlaybackGlyph(m.playing, p.pillDark, Modifier.size(19.dp))
                                 }
                             }
                         }
-                        Text(song.title, modifier = Modifier.align(Alignment.BottomStart).padding(if (compact) 4.dp else 9.dp),
+                        if (!tiny) Text(song.title, modifier = Modifier.align(Alignment.BottomStart).padding(if (compact) 4.dp else 9.dp),
                             color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = if (compact) 10.sp else 13.sp,
                             lineHeight = if (compact) 12.sp else 16.sp, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                     }

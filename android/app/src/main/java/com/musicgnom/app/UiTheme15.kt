@@ -727,12 +727,3 @@ internal fun MiniVinylSwatch(sample: Color, base: Color, modifier: Modifier = Mo
         drawCircle(Color.White.copy(alpha = 0.25f), r - 0.5.dp.toPx(), style = Stroke(1.dp.toPx()))
     }
 }
-
-internal fun Modifier.glowCircle(color: Color, radiusDp: Dp = 14.dp): Modifier = drawWithCache {
-    val r = size.minDimension / 2f + radiusDp.toPx()
-    val c = Offset(size.width / 2f, size.height / 2f)
-    val brush = Brush.radialGradient(listOf(color, Color.Transparent), center = c, radius = r)
-    onDrawBehind {
-        drawCircle(brush, radius = r, center = c)
-    }
-}

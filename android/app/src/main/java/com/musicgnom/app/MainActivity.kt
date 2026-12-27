@@ -48,7 +48,7 @@ internal class MainActivity : VolumeActivity() {
     fun event(source: NativeFeature, event: String, data: ResultData) {
         if (!::model.isInitialized) return
         lifecycleScope.launch {
-            if (event == "newMp3Found") model.importTracks(data, scanning = true, automatic = true)
+            if (event == "mp3Changed") model.mp3.scan(automatic = true, fast = true)
             else if (source == updates) model.updateText = "Скачивание · " + data.optInt("percent") + "%"
             else model.progress = when (source) {
                 downloads -> "Загружено " + data.optLong("bytes") / 1024 + " КБ"
@@ -74,6 +74,7 @@ internal class MainActivity : VolumeActivity() {
     private fun startPlayer() {
         if (::model.isInitialized) return
         model = PlayerModel(this)
+        WidgetLikeReceiver.attach(model)
         setContent { GnomPlayer(model) }
         if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) attachPlayer()
         model.load()
@@ -130,6 +131,7 @@ internal class MainActivity : VolumeActivity() {
         super.onStop()
     }
     override fun onDestroy() {
+        if (::model.isInitialized) WidgetLikeReceiver.detach(model)
         features.forEach { it.handleOnDestroy() }
         super.onDestroy()
     }

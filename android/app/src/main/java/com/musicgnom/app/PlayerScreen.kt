@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -140,9 +141,8 @@ internal fun GnomPlayer(m: PlayerModel) {
     val taiga = BuildConfig.TAIGA && m.options.optBoolean("taigaPanel", true) && m.guide.current == null
     val classic = m.options.classicPlayer
     val theme = m.options.playerTheme
-    val pod = !taiga && m.guide.current == null && m.options.optBoolean("podPanel")
-    val glass = !pod && !taiga && m.options.playerGlass
-    val auto = !pod && !taiga && m.options.followCover
+    val glass = !taiga && m.options.playerGlass
+    val auto = !taiga && m.options.followCover
     val base = remember(classic, theme, glass, taiga) {
         if (taiga) playerPalette(false,"sand",false).copy(
             bgApp=Color(0xff10271f), surface=Color(0xff18392e), well=Color(0xff10261f),
@@ -187,9 +187,7 @@ internal fun GnomPlayer(m: PlayerModel) {
                 }
 
                 Box(Modifier.fillMaxSize().then(if (m.guide.current != null) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    if (taiga) {
-                        TaigaPlayer(m)
-                    } else if (pod) PodPlayer(m) else PlayerStage(m)
+                    if (taiga) TaigaPlayer(m) else PlayerStage(m)
                 }
                 LaunchedEffect(m) {
                     m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -222,7 +220,7 @@ private fun PlayerStage(m: PlayerModel) {
     val hasSongs = m.feed.isNotEmpty()
     val browsing = if (m.browsingId.isEmpty()) null else m.shelfMixes.find { it.id == m.browsingId }
     var grid by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
-    var dense by rememberSaveable(m.lib.selected) { mutableStateOf(false) }
+    var columns by rememberSaveable(m.lib.selected) { mutableIntStateOf(2) }
     val target = remember(m.lib.selected) { GridTarget() }
     LaunchedEffect(hasSongs, m.guide.current != null, m.sheet) {
         if (!hasSongs || m.guide.current != null || m.sheet == "mix") grid = false
@@ -236,7 +234,7 @@ private fun PlayerStage(m: PlayerModel) {
     }
     BackHandler(enabled = (grid || expanded) && m.sheet.isEmpty()) {
         when {
-            grid && dense -> dense = false
+            grid && columns > 2 -> columns /= 2
             grid -> grid = false
             else -> expanded = false
         }
@@ -250,7 +248,7 @@ private fun PlayerStage(m: PlayerModel) {
         if (m.guide.current != null || m.adding) m.browsingId = ""
         if (m.browsingId.isNotEmpty()) {
             grid = false
-            dense = false
+            columns = 2
             returningFromGrid.value = false
         }
     }
@@ -291,10 +289,10 @@ private fun PlayerStage(m: PlayerModel) {
         if (browsing != null) reveal.snapTo(0f)
         else if (reveal.value < 1f) reveal.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
     }
-    val pinch = if (!hasSongs || browsing != null) Modifier else Modifier.cardPinch(grid, expanded, dense, target, fullDrag) { path, id ->
+    val pinch = if (!hasSongs || browsing != null) Modifier else Modifier.cardPinch(grid, expanded, columns, target, fullDrag) { path, id ->
         when (path) {
             ZoomPath.FULL -> toggle()
-            ZoomPath.DENSITY -> dense = !dense
+            ZoomPath.DENSITY -> columns = target.pinchColumns
             ZoomPath.GRID -> {
                 if (grid && id != null) {
                     val index = m.feed.indexOfFirst { it.id == id }
@@ -315,7 +313,7 @@ private fun PlayerStage(m: PlayerModel) {
                         m.touchInteraction()
                         m.browsingId = ""
                         grid = false
-                        dense = false
+                        columns = 2
                         expanded = true
                     }
                 }
@@ -338,8 +336,8 @@ private fun PlayerStage(m: PlayerModel) {
                     else CardTransition(grid, target, returningFromGrid) { compact, cells, bounds ->
                         if (compact) {
                             // Keep the tapped tile in its column until the outgoing grid is gone.
-                            DisposableEffect(cells) { onDispose { dense = false } }
-                            TrackGrid(m, dense, { dense = !dense }, cells, bounds) { grid = false }
+                            DisposableEffect(cells) { onDispose { columns = 2 } }
+                            TrackGrid(m, columns, { columns = it }, cells, bounds) { grid = false }
                         } else Deck(m, expanded, progress, toggle, fullCard, normalDeckHeight, bounds, grid,
                             if (grid) target.preview else null) { grid = true }
                     }
@@ -486,8 +484,8 @@ private fun EmptyFeedCard(m: PlayerModel) {
         )
         Spacer(Modifier.height(8.dp))
         GnomGhostButton(
-            text = "Все MP3 с телефона",
-            onClick = { m.job { m.scan() } },
+            text = "Папки и поиск MP3",
+            onClick = { m.mp3.open() },
             radius = 999.dp,
             minHeight = 42.dp,
             accentText = true,
@@ -730,6 +728,7 @@ private fun TrackCard(
     val captionHeight = if (classic) 40.dp else 52.dp
     val art by (LocalPlayingCover.current?.takeIf { it.id == s.id }?.art ?: cover(m, s))
     val showArt = art != null && !m.options.optBoolean("noCovers")
+    val lyrics = if (active && m.options.optBoolean("karaoke") && m.guide.current == null) lyricsFor(m, s) else emptyList()
     var heartTick by remember(s.id) { mutableIntStateOf(0) }
     val heartScale = remember { Animatable(0.35f) }
     val heartAlpha = remember { Animatable(0f) }
@@ -813,7 +812,9 @@ private fun TrackCard(
                 val armOnRecord = active && m.playing
                 val spinning = active && m.playing && m.sheet.isEmpty()
 
-                if (showArt) {
+                if (lyrics.isNotEmpty()) {
+                    Karaoke(m, s.id, lyrics, expanded, Modifier.fillMaxSize().padding(bottom = captionHeight))
+                } else if (showArt) {
                     PlayerArtwork(art!!, progress, fullCard)
                     // Mini spinning vinyl turntable in bottom-left above caption (interactive even with cover art!)
                     Record(
@@ -885,7 +886,7 @@ private fun TrackCard(
                 }
 
                 if (active) {
-                    if (showArt) {
+                    if (showArt || lyrics.isNotEmpty()) {
                         CoverActions(m, expanded, progress, toggle, openGrid,
                             Modifier.fillMaxSize().padding(bottom = captionHeight).padding(3.dp))
                     } else {
@@ -928,7 +929,7 @@ private fun TrackCard(
                     Icon(
                         Icons.Default.Favorite,
                         contentDescription = null,
-                        tint = p.accent,
+                        tint = LikePink,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(bottom = 30.dp)
@@ -943,7 +944,7 @@ private fun TrackCard(
             }
 
             // Live 28-band reactive audio spectrum sitting flush on top of the title caption bar
-            if (active) {
+            if (active && lyrics.isEmpty()) {
                 AudioSpectrumBar(
                     active = m.playing && m.sheet.isEmpty(),
                     isScrolling = isScrolling,
@@ -1559,26 +1560,27 @@ private val LocalGridLoads = staticCompositionLocalOf<SharedLoads<GridCoverKey, 
 }
 
 @Composable
-internal fun gridCover(m: PlayerModel, song: Song): State<ImageBitmap?> {
+internal fun gridCover(m: PlayerModel, song: Song, tiny: Boolean = false): State<ImageBitmap?> {
     val enabled = !m.options.optBoolean("noCovers")
     val baked = m.options.optBoolean("bakeCovers", true)
     val id = song.id
     val revision = coverRevisions[id]
     val global = coverGlobalRevision
     val loads = LocalGridLoads.current
-    return key(id, enabled, baked, global, revision) {
-        val cached = remember { if (enabled) artCache.get(id) ?: gridArt.get(id) else null }
+    val cacheKey = if (tiny) "$id/mini" else id
+    return key(cacheKey, enabled, baked, global, revision) {
+        val cached = remember { if (enabled) artCache.get(id) ?: gridArt.get(id) ?: gridArt.get(cacheKey) else null }
         produceState(cached, loads) {
             if (!enabled || cached != null) return@produceState
-            val result = loads.get(GridCoverKey(id, baked, global, revision)) {
+            val result = loads.get(GridCoverKey(cacheKey, baked, global, revision)) {
                 delay(65)
-                (artCache.get(id) ?: gridArt.get(id))?.let { return@get it }
+                (artCache.get(id) ?: gridArt.get(id) ?: gridArt.get(cacheKey))?.let { return@get it }
                 val decoded = withContext(gridDecoders) {
                     val file = CoverArtPlugin.existingCoverFile(m.host.filesDir, id, song.title, baked)
-                    file?.let { decodeSampledCover(it.absolutePath, 320) }
+                    file?.let { decodeSampledCover(it.absolutePath, if (tiny) 96 else 320) }
                 }
                 if (global != coverGlobalRevision || revision != coverRevisions[id]) return@get null
-                artCache.get(id) ?: decoded?.also { gridArt.put(id, it) }
+                artCache.get(id) ?: decoded?.also { gridArt.put(cacheKey, it) }
             }
             if (global == coverGlobalRevision && revision == coverRevisions[id]) value = result
         }
@@ -1604,6 +1606,7 @@ internal fun putPredecodedCover(songId: String, path: String) {
 
 internal fun notifyCoverUpdated(songId: String) {
     gridArt.remove(songId)
+    gridArt.remove("$songId/mini")
     coverRevisions[songId] = (coverRevisions[songId] ?: 0) + 1
 }
 
@@ -1687,6 +1690,14 @@ internal fun PlaybackGlyph(isPlaying: Boolean, ink: Color, modifier: Modifier) {
     }
 }
 
+internal fun Modifier.transportButton(label: String, click: () -> Unit) =
+    semantics { contentDescription = label }
+        .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = click)
+
+internal fun Modifier.transportToggle(label: String, checked: Boolean, change: (Boolean) -> Unit) =
+    semantics { contentDescription = label }
+        .toggleable(checked, interactionSource = null, indication = null, role = Role.Switch, onValueChange = change)
+
 @Composable
 private fun Transport(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
@@ -1701,22 +1712,19 @@ private fun Transport(m: PlayerModel, modifier: Modifier) {
             verticalAlignment = Alignment.CenterVertically) {
             val repeat = m.options.optBoolean("repeat")
             val shuffle = m.options.optBoolean("shuffle")
-            IconToggleButton(repeat, { m.set("repeat", it) },
-                Modifier.semantics { contentDescription = "Повтор" }) {
+            Box(Modifier.size(48.dp).transportToggle("Повтор", repeat) { m.set("repeat", it) }, Alignment.Center) {
                 IconRepeat15(if (repeat) p.accent else p.textMuted, Modifier.size(23.dp))
             }
             SkipButton(true) { m.play(m.index - 1) }
             val playing = m.playing
             val radius by animateDpAsState(if (playing) 20.dp else 32.dp, tween(220), label = "playShape")
             Box(Modifier.weight(1f, fill = false).widthIn(max = 100.dp).fillMaxWidth().height(64.dp)
-                .gemSurface(p, RoundedCornerShape(radius))
-                .semantics { contentDescription = if (playing) "Пауза" else "Воспроизвести" }
-                .clickable(role = Role.Button) { m.toggle() }, contentAlignment = Alignment.Center) {
+                .background(p.accent, RoundedCornerShape(radius))
+                .transportButton(if (playing) "Пауза" else "Воспроизвести") { m.toggle() }, contentAlignment = Alignment.Center) {
                 PlaybackGlyph(playing, p.pillDark, Modifier.size(28.dp))
             }
             SkipButton(false) { m.play(m.index + 1) }
-            IconToggleButton(shuffle, { m.toggleShuffle() },
-                Modifier.semantics { contentDescription = "Случайный порядок" }) {
+            Box(Modifier.size(48.dp).transportToggle("Случайный порядок", shuffle) { m.toggleShuffle() }, Alignment.Center) {
                 IconShuffle15(if (shuffle) p.accent else p.textMuted, Modifier.size(23.dp))
             }
         }
@@ -1728,9 +1736,7 @@ private fun Transport(m: PlayerModel, modifier: Modifier) {
 @Composable
 private fun SkipButton(previous: Boolean, onClick: () -> Unit) {
     val color = LocalPalette.current.textLight
-    IconButton(onClick, Modifier.semantics {
-        contentDescription = if (previous) "Предыдущий трек" else "Следующий трек"
-    }) {
+    Box(Modifier.size(48.dp).transportButton(if (previous) "Предыдущий трек" else "Следующий трек", onClick), Alignment.Center) {
         Canvas(Modifier.size(24.dp).graphicsLayer { scaleX = if (previous) -1f else 1f }) {
             val u = size.width / 24
             drawPath(Path().apply {
@@ -1950,7 +1956,7 @@ internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: 
             } else if (mix.id == FREQUENT) {
                 FrequentGraph(p.accent, Modifier.size(32.dp))
             } else if (mix.id == LIKES) {
-                Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp))
+                Icon(Icons.Default.Favorite, "Избранное", tint = LikePink, modifier = Modifier.size(26.dp).likePulse(mix.keys.size))
             } else {
                 VinylDiscBadge(Modifier.size(if (classic) 38.dp else 58.dp))
             }
@@ -1962,7 +1968,7 @@ internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: 
                         .padding(2.dp)
                         .size(17.dp)
                         .clip(CircleShape)
-                        .background(p.accent)
+                        .background(if (mix.id == LIKES) LikePink else p.accent)
                         .border(1.5.dp, Color(0xFF181810), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {

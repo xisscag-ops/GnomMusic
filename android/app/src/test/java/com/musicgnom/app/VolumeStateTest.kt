@@ -77,11 +77,43 @@ class VolumeStateTest {
         volume.sync(routeChanged = true)
         volume.move(.8f)
         volume.drag(false)
-        assertEquals(listOf(7), writes)
+        assertEquals(listOf(8), writes)
         assertEquals(.3f, volume.fraction, .001f)
         volume.drag(true)
         volume.move(.7f)
-        assertEquals(listOf(7, 7), writes)
+        assertEquals(listOf(8, 7), writes)
+    }
+
+    @Test fun sliderKeeps44PercentAcrossReleaseAndHardwareEchoes() {
+        var step = 6
+        var gain = 1f
+        val volume = VolumeState({ 15 }, { step }, { step = it }, { gain = it })
+        assertTrue(volume.adjust(.44f))
+        repeat(3) { volume.sync() }
+        assertEquals(7, step)
+        assertEquals(.44f, volume.fraction, .0001f)
+        assertEquals(.44f, gain * step / 15f, .0001f)
+        assertTrue(volume.adjust(.45f))
+        assertEquals(.45f, gain * step / 15f, .0001f)
+        step = 8
+        volume.sync()
+        assertEquals(8 / 15f, volume.fraction, .0001f)
+        assertEquals(1f, gain, 0f)
+    }
+
+    @Test fun routeChangeClearsFineAdjustmentEvenAtSameSystemStep() {
+        var step = 0
+        var gain = 1f
+        val volume = VolumeState({ 15 }, { step }, { step = it }, { gain = it })
+        for (i in 0..100) {
+            volume.adjust(i / 100f)
+            assertTrue(gain in 0f..1f)
+            assertEquals(i / 100f, gain * step / 15f, .0001f)
+        }
+        volume.adjust(.44f)
+        volume.sync(routeChanged = true)
+        assertEquals(7 / 15f, volume.fraction, .0001f)
+        assertEquals(1f, gain, 0f)
     }
 
     @Test fun actualSystemLevelWinsOnReleaseAndResume() {

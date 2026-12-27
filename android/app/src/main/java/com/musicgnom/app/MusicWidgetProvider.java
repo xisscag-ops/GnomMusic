@@ -23,7 +23,7 @@ public class MusicWidgetProvider extends AppWidgetProvider {
     public static final String KEY_ACTIVE_APPEARANCE = "active_appearance";
     private static final int LARGE_WIDTH = 240;
     private static final int LARGE_HEIGHT = 72;
-    private static final int COMPACT_WITH_VINYL = 230;
+    private static final int COMPACT_WITH_VINYL = 248;
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
     private static volatile boolean hasWidgets;
     private static final ExecutorService WIDGET_WORKER = Executors.newSingleThreadExecutor();
@@ -53,12 +53,12 @@ public class MusicWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-        update(context, manager, ids);
+        updateAllWidgets(context);
     }
 
     @Override
     public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
-        update(context, manager, new int[] { id });
+        updateAllWidgets(context);
     }
 
     public static void updateAllWidgets(Context context) {
@@ -67,6 +67,11 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         if (!UPDATE_QUEUED.compareAndSet(false, true)) return;
         WIDGET_WORKER.execute(() -> {
             UPDATE_QUEUED.set(false);
+            refreshNow(appCtx);
+        });
+    }
+
+    static synchronized void refreshNow(Context appCtx) {
             AppWidgetManager manager = AppWidgetManager.getInstance(appCtx);
             if (manager == null) return;
             try {
@@ -78,7 +83,6 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             } catch (RuntimeException error) {
                 Log.w("MusicWidget", "Could not refresh widgets", error);
             }
-        });
     }
 
     static void updateCompact(Context context, AppWidgetManager manager, int[] ids) {
@@ -94,8 +98,19 @@ public class MusicWidgetProvider extends AppWidgetProvider {
         hasWidgets = true;
         SharedPreferences prefs = context.getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, Context.MODE_PRIVATE);
         WidgetColors colors = WidgetTheme.colors(prefs);
-        String title = MediaPlaybackService.activeTitle;
-        if (title == null || title.isEmpty()) title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+        String title = prefs.getString(LibraryStoragePlugin.KEY_LAST_TITLE, "");
+        String trackId = prefs.getString("widget_track_id", "");
+        PendingIntent like = null;
+        boolean liked = false;
+        if (UserTerms.accepted(context) && trackId != null && !trackId.isEmpty()) {
+            Boolean state = WidgetLikeReceiver.liked(context, trackId);
+            if (state != null) {
+                liked = state;
+                Intent command = new Intent(context, WidgetLikeReceiver.class)
+                    .setData(android.net.Uri.fromParts("gnom-like", trackId, null));
+                like = PendingIntent.getBroadcast(context, 204, command, FLAGS);
+            }
+        }
         if (title == null) title = "";
 
         Intent intent = new Intent(context, MainActivity.class)
@@ -119,6 +134,12 @@ public class MusicWidgetProvider extends AppWidgetProvider {
             narrow.setViewVisibility(R.id.widget_vinyl_icon, View.GONE);
             for (RemoteViews view : new RemoteViews[]{large, small, narrow}) {
                 if (view == null) continue;
+                view.setViewVisibility(R.id.widget_btn_like, like != null ? View.VISIBLE : View.GONE);
+                view.setImageViewResource(R.id.widget_btn_like,
+                    liked ? R.drawable.ic_widget_heart_filled : R.drawable.ic_widget_heart);
+                view.setContentDescription(R.id.widget_btn_like,
+                    context.getString(liked ? R.string.widget_unlike : R.string.widget_like));
+                view.setOnClickPendingIntent(R.id.widget_btn_like, like);
                 // The inner row owns the permanent margins even if a lock screen resets root padding.
                 int side = Math.round(extra * density);
                 view.setViewPadding(R.id.widget_root, side, 0, side, 0);

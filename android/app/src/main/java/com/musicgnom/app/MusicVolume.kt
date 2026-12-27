@@ -1,5 +1,6 @@
 package com.musicgnom.app
 
+import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -23,6 +24,7 @@ internal class VolumeState(
     private val maximum: () -> Int,
     private val read: () -> Int,
     private val write: (Int) -> Unit,
+    private val setGain: (Float) -> Unit = {},
 ) {
     private var limit = 0
     private var lastStep = -1
@@ -36,9 +38,14 @@ internal class VolumeState(
     fun sync(routeChanged: Boolean = false) {
         if (routeChanged) dragging = false
         if (dragging) return
-        limit = maximum().coerceAtLeast(0)
-        lastStep = read().coerceIn(0, limit)
+        val max = maximum().coerceAtLeast(0)
+        val actual = read().coerceIn(0, max)
+        // A notification for our own write must not round the thumb to the nearest hardware step.
+        if (!routeChanged && max == limit && actual == lastStep) return
+        limit = max
+        lastStep = actual
         fraction = lastStep.toFloat() / limit.coerceAtLeast(1)
+        setGain(1f)
     }
 
     fun drag(active: Boolean) {
@@ -50,25 +57,30 @@ internal class VolumeState(
     fun adjust(value: Float): Boolean {
         if (dragging || !value.isFinite()) return false
         drag(true)
-        val original = lastStep
+        val original = fraction
         try {
             move(value)
         } finally {
             drag(false)
         }
-        return lastStep != original
+        return fraction != original
     }
 
     val stepSize: Float get() = 1f / limit.coerceAtLeast(1)
 
     fun move(value: Float) {
-        if (!dragging || limit == 0) return
+        if (!dragging || limit == 0 || !value.isFinite()) return
         fraction = value.coerceIn(0f, 1f)
-        val step = Math.round(fraction * limit)
-        if (step != lastStep) {
-            write(step)
-            lastStep = step
-        }
+        // Media3 only attenuates. Choose the upper system step and apply the remainder
+        // in the player, including the range between mute and the first audible step.
+        val exact = fraction * limit
+        val step = kotlin.math.ceil(exact - .0001f).toInt().coerceIn(0, limit)
+        val gain = if (step == 0) 1f else (exact / step).coerceIn(0f, 1f)
+        val previous = lastStep
+        if (step > previous) setGain(gain)
+        if (step != previous) write(step)
+        lastStep = step
+        if (step <= previous) setGain(gain)
     }
 }
 
@@ -130,13 +142,24 @@ internal fun Modifier.volumeDrag(volume: VolumeState, vertical: Boolean, inset: 
         }
     }
 
-internal class MusicVolume(private val audio: AudioManager, private val router: MediaRouter) {
+internal class MusicVolume private constructor(private val audio: AudioManager, private val router: MediaRouter) {
+    companion object {
+        private var shared: MusicVolume? = null
+        @JvmStatic fun get(context: Context): MusicVolume {
+            val app = context.applicationContext
+            return shared ?: MusicVolume(app.getSystemService(AudioManager::class.java),
+                app.getSystemService(MediaRouter::class.java)).also { shared = it }
+        }
+    }
+
     private val handler = Handler(Looper.getMainLooper())
-    private var started = false
+    private var clients = 0
+    private val started get() = clients > 0
     val state = VolumeState(
         { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) },
         { audio.getStreamVolume(AudioManager.STREAM_MUSIC) },
         { audio.setStreamVolume(AudioManager.STREAM_MUSIC, it, 0) },
+        MediaPlaybackService::setSliderGain,
     )
     private val reread = Runnable { if (started) state.sync() }
 
@@ -165,8 +188,7 @@ internal class MusicVolume(private val audio: AudioManager, private val router: 
     }
 
     fun start() {
-        if (started) return
-        started = true
+        if (++clients > 1) return
         audio.registerAudioDeviceCallback(devices, handler)
         router.addCallback(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, routes)
         routeChanged()
@@ -174,7 +196,7 @@ internal class MusicVolume(private val audio: AudioManager, private val router: 
 
     fun stop() {
         if (!started) return
-        started = false
+        if (--clients > 0) return
         handler.removeCallbacks(reread)
         audio.unregisterAudioDeviceCallback(devices)
         router.removeCallback(routes)
