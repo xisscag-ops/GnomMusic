@@ -86,6 +86,12 @@ internal fun shelfDestination(open: Boolean, fraction: Float, velocityDp: Float)
     else -> fraction >= .32f
 }
 
+internal fun shelfPullRequestsFullscreen(open: Boolean, dragDp: Float, velocityDp: Float): Boolean =
+    !open && (dragDp >= 32f || velocityDp >= 420f)
+
+internal fun fullscreenHandleReturnsToShelf(dragDp: Float, velocityDp: Float): Boolean =
+    dragDp <= -32f || velocityDp <= -420f
+
 @Composable
 internal fun rememberShelfHeight(): ShelfHeight {
     val expanded = rememberSaveable { mutableStateOf(false) }
@@ -129,26 +135,72 @@ private fun albumHeight(classic: Boolean): Dp = with(LocalDensity.current) {
 private val rowGap = 8.dp
 
 @Composable
-internal fun ShelfHandle(height: ShelfHeight, classic: Boolean, modifier: Modifier) {
+internal fun ShelfHandle(
+    height: ShelfHeight,
+    classic: Boolean,
+    modifier: Modifier,
+    canEnterFullscreen: Boolean = true,
+    onEnterFullscreen: () -> Unit = {},
+) {
     val density = LocalDensity.current
     val distance = with(density) { (albumHeight(classic) + rowGap).toPx() }
     val label = if (height.open) "Свернуть плейлисты в один ряд" else "Развернуть плейлисты в два ряда"
+    val dragDistance = remember { mutableFloatStateOf(0f) }
     // Read the fraction in layout. No coroutine or recomposition between touch and placement.
     val dragState = rememberDraggableState { delta ->
+        dragDistance.floatValue += delta
         height.fraction = shelfProgress(height.fraction, delta, distance)
         // Unfold on the first upward drag. Commit the reverse movement only on release.
         if (height.fraction > 0f && !height.open) height.showBothRows = true
     }
-    Box(modifier.height(if (classic) 34.dp else 48.dp)
-        .semantics { contentDescription = label }
+    Box(modifier.height(48.dp)
+        .semantics {
+            contentDescription = label
+            if (canEnterFullscreen) customActions = listOf(CustomAccessibilityAction("Развернуть плеер на весь экран") {
+                onEnterFullscreen()
+                true
+            })
+        }
         .draggable(dragState, Orientation.Vertical,
-            onDragStarted = { height.interrupt() },
+            onDragStarted = { height.interrupt(); dragDistance.floatValue = 0f },
             onDragStopped = { velocity ->
-                height.settle(shelfDestination(height.open, height.fraction, velocity / density.density), -velocity / distance)
+                val velocityDp = velocity / density.density
+                if (canEnterFullscreen && shelfPullRequestsFullscreen(height.open,
+                        dragDistance.floatValue / density.density, velocityDp)) {
+                    height.settle(false)
+                    onEnterFullscreen()
+                } else {
+                    height.settle(shelfDestination(height.open, height.fraction, velocityDp), -velocity / distance)
+                }
             })
         .clickable(role = Role.Button, onClickLabel = label) { height.settle(!height.open) },
         contentAlignment = Alignment.Center) {
         Box(Modifier.padding(horizontal = 6.dp).widthIn(max = 76.dp).fillMaxWidth().height(4.dp)
+            .background(Color.White, RoundedCornerShape(2.dp)))
+    }
+}
+
+@Composable
+internal fun FullscreenShelfHandle(modifier: Modifier = Modifier, onShowPlaylists: () -> Unit) {
+    val density = LocalDensity.current
+    val dragDistance = remember { mutableFloatStateOf(0f) }
+    val dragState = rememberDraggableState { dragDistance.floatValue += it }
+    Box(
+        modifier.size(width = 72.dp, height = 48.dp)
+            .semantics {
+                contentDescription = "Показать плейлисты"
+                stateDescription = "Проведите вверх или нажмите"
+            }
+            .draggable(dragState, Orientation.Vertical,
+                onDragStarted = { dragDistance.floatValue = 0f },
+                onDragStopped = { velocity ->
+                    if (fullscreenHandleReturnsToShelf(dragDistance.floatValue / density.density,
+                            velocity / density.density)) onShowPlaylists()
+                })
+            .clickable(role = Role.Button, onClickLabel = "Показать плейлисты", onClick = onShowPlaylists),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.padding(horizontal = 6.dp).width(56.dp).height(4.dp)
             .background(Color.White, RoundedCornerShape(2.dp)))
     }
 }
@@ -392,11 +444,19 @@ internal fun listenCountLabel(count: Int): String {
 }
 
 @Composable
+internal fun playlistRows(m: PlayerModel, mix: Mix?): List<Song> {
+    val library = m.lib
+    // Browsing another playlist must not reshuffle the queue that is playing.
+    if (m.shuffled && library.selected == mix?.id.orEmpty() && (mix == null || mix.keys.isNotEmpty())) {
+        return m.feed
+    }
+    return remember(library.songs, mix?.keys) { library.tracksFor(mix) }
+}
+
+@Composable
 internal fun PlaylistTracks(m: PlayerModel, mix: Mix) {
     val p = LocalPalette.current
-    val library = m.lib.songs
-    val byKey = remember(library) { library.associateBy { it.key } }
-    val songs = remember(byKey, mix.keys) { mix.keys.mapNotNull { byKey[it] }.distinctBy { it.id } }
+    val songs = playlistRows(m, mix)
     val current = m.song?.id
     val state = rememberLazyListState(initialFirstVisibleItemIndex = remember {
         songs.indexOfFirst { it.id == current }.coerceAtLeast(0)
@@ -418,6 +478,10 @@ internal fun PlaylistTracks(m: PlayerModel, mix: Mix) {
             IconButton({ m.browsingId = "" }, Modifier.semantics { contentDescription = "Вернуться к плееру" }) {
                 Text("✕", style = MaterialTheme.typography.titleMedium, color = p.textSoft)
             }
+        }
+        if (mix.id != FREQUENT) {
+            GnomGhostButton("Добавить с телефона", { m.pickForPlaylist(mix.id) },
+                modifier = Modifier.fillMaxWidth(), minHeight = 44.dp)
         }
         if (songs.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

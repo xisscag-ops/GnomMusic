@@ -103,12 +103,13 @@ class HistoryTest {
     }
 
     @Test fun siteNamesDetectedAndStripped() {
-        for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net", "audmix.net", "AUD MIX NET", "AudM1x\nNet", "Аudmiх NЕТ")) {
+        for (text in listOf("muzfo.net", "MUZFO NET", "www.muzmo.ru", "music · su", "mp3party.net", "lightaudio.ru", "lightaudio ru", "LIGHT AUDIO RU", "audmix.net", "AUD MIX NET", "AudM1x\nNet", "Аudmiх NЕТ")) {
             assertTrue(text, CoverPlaceholder.hasSite(text))
         }
         assertFalse(CoverPlaceholder.hasSite("Lisa Ono — Sway It, Hula Girl"))
         assertFalse(cleanCoverTitle("Artist_Song_(muzfo.net).mp3").contains("muzfo"))
         assertEquals("Artist Song", cleanCoverTitle("Artist_Song.mp3"))
+        assertEquals("Artist Song", cleanCoverTitle("Artist Song LIGHT AUDIO RU.mp3"))
         assertEquals("Artist Song", cleanCoverTitle("Artist Song AUD MIX NET.mp3"))
         assertFalse(CoverPlaceholder.hasSite("Audio Mix — Network"))
     }

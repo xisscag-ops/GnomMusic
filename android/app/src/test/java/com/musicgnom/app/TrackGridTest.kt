@@ -178,7 +178,7 @@ class TrackGridTest {
 
     @Test fun transitionOpensOnThePlayingRowInGridOrder() {
         val songs = (0..8).map { Song("$it", "k$it", "track", "", "", 10.0) }
-        val rows = gridOrder(songs, Mix(DOWNLOADS, "downloads", songs.reversed().map { it.key }))
+        val rows = songs.reversed()
         assertEquals(0, gridStartRow(rows, "8"))
         assertEquals(4, gridStartRow(rows, "3"))
         assertEquals(4, gridStartRow(rows, "4"))
@@ -187,7 +187,7 @@ class TrackGridTest {
         assertEquals(0, gridStartRow(emptyList(), null))
     }
 
-    @Test fun gridIsChronologicalEvenWithShuffledQueue() {
+    @Test fun downloadsKeepTheirDatesWhilePlayingInQueueOrder() {
         val songs = listOf(1L, 3L, 2L).map { Song("$it", "k$it", "track", "", "", 10.0, it) }
         val download = Mix(DOWNLOADS, "downloads", listOf("k1", "k2", "k3", "missing"))
         val manual = download.copy(id = "manual")
@@ -195,8 +195,10 @@ class TrackGridTest {
         assertEquals(listOf("k3", "k2", "k1", "missing"), lib.mixes.first().keys)
         assertEquals(manual, lib.mixes.last())
         assertSame(lib, lib.newestDownloads())
-        assertEquals(listOf("3", "2", "1"), gridOrder(songs, lib.mixes.first()).map { it.id })
-        assertSame(songs, gridOrder(songs, manual))
+        val base = lib.tracksFor(lib.mixes.first())
+        assertEquals(listOf("3", "2", "1"), base.map { it.id })
+        assertEquals(songs, base.inQueueOrder(songs.map { it.id }))
+        assertEquals(listOf("1", "2", "3"), lib.tracksFor(manual).map { it.id })
         assertEquals(lib, Library.decode(org.json.JSONObject(lib.export())).let { it.copy(mixes = it.mixes.filter { m -> m.id != LIKES }) })
     }
 }

@@ -101,12 +101,54 @@ private val TonearmSheenPath = Path().apply {
 }
 
 @Composable
+private fun PlayerBackdrop(textureRes: Int, tinted: Boolean, tint: Color) {
+    Image(
+        painterResource(textureRes),
+        contentDescription = null,
+        modifier = Modifier.fillMaxSize(),
+        alpha = if (tinted) .68f else .88f,
+        colorFilter = if (tinted) remember(tint) {
+            val c = tint
+            val matrix = ColorMatrix().apply {
+                setToSaturation(0f)
+                for (column in 0..2) {
+                    this[0,column] *= c.red
+                    this[1,column] *= c.green
+                    this[2,column] *= c.blue
+                }
+            }
+            ColorFilter.colorMatrix(matrix)
+        } else null,
+        contentScale = ContentScale.Crop,
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val glow = Brush.radialGradient(
+                    colors = listOf(tint.copy(alpha = 0.22f), Color.Transparent),
+                    center = Offset(size.width * 0.86f, size.height * 0.60f),
+                    radius = size.maxDimension * 0.58f,
+                )
+                onDrawBehind { drawRect(glow) }
+            }
+    )
+}
+
+@Composable
 internal fun GnomPlayer(m: PlayerModel) {
+    val taiga = BuildConfig.TAIGA && m.options.optBoolean("taigaPanel", true) && m.guide.current == null
     val classic = m.options.classicPlayer
     val theme = m.options.playerTheme
-    val glass = m.options.playerGlass
-    val auto = m.options.followCover
-    val base = remember(classic, theme, glass) { playerPalette(classic, theme, glass) }
+    val pod = !taiga && m.guide.current == null && m.options.optBoolean("podPanel")
+    val glass = !pod && !taiga && m.options.playerGlass
+    val auto = !pod && !taiga && m.options.followCover
+    val base = remember(classic, theme, glass, taiga) {
+        if (taiga) playerPalette(false,"sand",false).copy(
+            bgApp=Color(0xff10271f), surface=Color(0xff18392e), well=Color(0xff10261f),
+            raised=Color(0xff294c3e), accent=Color(0xffffd477), textLight=Color(0xfffff1cc)
+        ) else playerPalette(classic, theme, glass)
+    }
     val playing = if (auto && m.ready) m.song?.let { song ->
         key(song.id) {
             val art = cover(m, song, forPalette = true)
@@ -115,7 +157,8 @@ internal fun GnomPlayer(m: PlayerModel) {
     } else null
     val palette = animatedPalette(m, base, playing)
 
-    val colors = remember(palette) {
+    val gridLoads = remember(m) { SharedLoads<GridCoverKey, ImageBitmap?>(m.scope) }
+    val colors = remember(palette.accent, palette.pillDark, palette.surface, palette.bgApp, palette.textLight) {
         darkColorScheme(
             primary = palette.accent,
             onPrimary = palette.pillDark,
@@ -132,42 +175,11 @@ internal fun GnomPlayer(m: PlayerModel) {
             LocalContentColor provides palette.textLight,
             LocalPalette provides palette,
             LocalPlayingCover provides playing,
+            LocalGridLoads provides gridLoads,
             glassMode provides glass,
         ) {
             Box(Modifier.fillMaxSize().background(palette.bgApp)) {
-                if (glass) {
-                    Image(
-                        painterResource(palette.textureRes),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        alpha = if (auto || !classic) .68f else .88f,
-                        colorFilter = if (auto || !classic) remember(palette.backdropTint) {
-                            val c = palette.backdropTint
-                            val matrix = ColorMatrix().apply {
-                                setToSaturation(0f)
-                                for (column in 0..2) {
-                                    this[0,column] *= c.red
-                                    this[1,column] *= c.green
-                                    this[2,column] *= c.blue
-                                }
-                            }
-                            ColorFilter.colorMatrix(matrix)
-                        } else null,
-                        contentScale = ContentScale.Crop,
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .drawWithCache {
-                                val glow = Brush.radialGradient(
-                                    colors = listOf(palette.backdropTint.copy(alpha = 0.22f), Color.Transparent),
-                                    center = Offset(size.width * 0.86f, size.height * 0.60f),
-                                    radius = size.maxDimension * 0.58f,
-                                )
-                                onDrawBehind { drawRect(glow) }
-                            }
-                    )
-                }
+                if (glass) PlayerBackdrop(palette.textureRes, auto || !classic, palette.backdropTint)
 
                 if (!m.ready) {
                     CircularProgressIndicator(Modifier.align(Alignment.Center), color = palette.accent)
@@ -175,7 +187,9 @@ internal fun GnomPlayer(m: PlayerModel) {
                 }
 
                 Box(Modifier.fillMaxSize().then(if (m.guide.current != null) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    PlayerStage(m)
+                    if (taiga) {
+                        TaigaPlayer(m)
+                    } else if (pod) PodPlayer(m) else PlayerStage(m)
                 }
                 LaunchedEffect(m) {
                     m.host.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -291,10 +305,21 @@ private fun PlayerStage(m: PlayerModel) {
         }
     }
     val behind = if (expanded) Modifier.clearAndSetSemantics {} else Modifier
-    Layout(
+    Box(Modifier.fillMaxSize()) {
+      Layout(
         modifier = Modifier.fillMaxSize().then(pinch).safeDrawingPadding().padding(10.dp).onSizeChanged { stageSize.value = it },
         content = {
-            Box(behind.guideTarget(m, Hint.SHELF)) { Shelf(m) }
+            Box(behind.guideTarget(m, Hint.SHELF)) {
+                Shelf(m) {
+                    if (hasSongs && !m.adding) {
+                        m.touchInteraction()
+                        m.browsingId = ""
+                        grid = false
+                        dense = false
+                        expanded = true
+                    }
+                }
+            }
             Box(behind) { if (classic) ClassicSidebar(m) }
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth().guideTarget(m, Hint.FEED)
@@ -323,7 +348,7 @@ private fun PlayerStage(m: PlayerModel) {
                 if (classic) ClassicTransport(m, controls) else Transport(m, controls)
             }
         },
-    ) { children, constraints ->
+      ) { children, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val gap = 9.dp.roundToPx()
@@ -364,6 +389,13 @@ private fun PlayerStage(m: PlayerModel) {
             }
             player.placeRelative(0, 0)
         }
+      }
+      if (expanded) FullscreenShelfHandle(
+          Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 2.dp),
+      ) {
+          m.touchInteraction()
+          expanded = false
+      }
     }
 }
 
@@ -531,7 +563,7 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
         if (preview == null) -1 else feed.indexOfFirst { it.id == preview }
     }
     // A page number from a different playlist can refer to a different song.
-    val pager = key(m.lib.selected) {
+    val pager = key(m.lib.selected, m.shuffled) {
         rememberPagerState(initialPage = base + (if (previewIndex >= 0) previewIndex else m.index)) {
             if (count == 1) 1 else max(1000000, count * 3)
         }
@@ -580,7 +612,9 @@ private fun Deck(m: PlayerModel, expanded: Boolean, progress: State<Float>, togg
             }
             if (feed === m.feed && !moving && !pager.isScrollInProgress && page == pager.currentPage &&
                 abs(pager.currentPageOffsetFraction) <= .001f && page % count != m.index) {
-                m.play(page % count, m.options.optBoolean("autoPlayOnScroll", true))
+                val destination = page % count
+                val forwardWrap = m.index == count - 1 && destination == 0
+                m.play(if (forwardWrap) count else destination, m.options.optBoolean("autoPlayOnScroll", true))
             }
         }
     }
@@ -1519,6 +1553,11 @@ private val gridArt = object : android.util.LruCache<String, ImageBitmap>(
     override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().allocationByteCount
 }
 
+private data class GridCoverKey(val id: String, val baked: Boolean, val global: Int, val revision: Int?)
+private val LocalGridLoads = staticCompositionLocalOf<SharedLoads<GridCoverKey, ImageBitmap?>> {
+    error("Grid covers require GnomPlayer")
+}
+
 @Composable
 internal fun gridCover(m: PlayerModel, song: Song): State<ImageBitmap?> {
     val enabled = !m.options.optBoolean("noCovers")
@@ -1526,18 +1565,22 @@ internal fun gridCover(m: PlayerModel, song: Song): State<ImageBitmap?> {
     val id = song.id
     val revision = coverRevisions[id]
     val global = coverGlobalRevision
-    val cached = if (enabled) artCache.get(id) ?: gridArt.get(id) else null
-    return produceState(cached, id, enabled, baked, global, revision) {
-        value = cached
-        if (!enabled || cached != null) return@produceState
-        delay(65)
-        val decoded = withContext(gridDecoders) {
-            val file = CoverArtPlugin.existingCoverFile(m.host.filesDir, id, song.title, baked)
-            file?.let { decodeSampledCover(it.absolutePath, 320) }
-        }
-        if (decoded != null && global == coverGlobalRevision && revision == coverRevisions[id]) {
-            gridArt.put(id, decoded)
-            value = decoded
+    val loads = LocalGridLoads.current
+    return key(id, enabled, baked, global, revision) {
+        val cached = remember { if (enabled) artCache.get(id) ?: gridArt.get(id) else null }
+        produceState(cached, loads) {
+            if (!enabled || cached != null) return@produceState
+            val result = loads.get(GridCoverKey(id, baked, global, revision)) {
+                delay(65)
+                (artCache.get(id) ?: gridArt.get(id))?.let { return@get it }
+                val decoded = withContext(gridDecoders) {
+                    val file = CoverArtPlugin.existingCoverFile(m.host.filesDir, id, song.title, baked)
+                    file?.let { decodeSampledCover(it.absolutePath, 320) }
+                }
+                if (global != coverGlobalRevision || revision != coverRevisions[id]) return@get null
+                artCache.get(id) ?: decoded?.also { gridArt.put(id, it) }
+            }
+            if (global == coverGlobalRevision && revision == coverRevisions[id]) value = result
         }
     }
 }
@@ -1585,91 +1628,32 @@ internal fun cover(m: PlayerModel, s: Song, forPalette: Boolean = false): State<
     val key = s.id
     val revision = coverRevisions[key]
     val globalRev = coverGlobalRevision
-    return produceState<ImageBitmap?>(if (enabled) artCache.get(key) else null, key, enabled, online, bake, revision, globalRev) {
+    return produceState<ImageBitmap?>(if (enabled) artCache.get(key) else null, key, s.title, enabled, online, bake, revision, globalRev) {
         value = if (enabled) artCache.get(key) else null
         if (!enabled || value != null) return@produceState
         try {
             val filesDir = m.host.filesDir
-            if (bake) {
-                // Fast path: already baked on disk (or custom cover) -> decode directly without worker queue
-                val existing = withContext(Dispatchers.IO) {
-                    CoverArtPlugin.existingCoverFile(filesDir, key, s.title, true)
-                }
-                if (existing != null) {
-                    val decoded = withContext(Dispatchers.IO) { decodeSampledCover(existing.absolutePath) }
-                    if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
-                        artCache.put(key, decoded)
-                        value = decoded
-                    }
-                    return@produceState
-                }
-                // Fast negative hit: already checked and has no cover -> zero I/O & zero network
-                val knownMiss = withContext(Dispatchers.IO) {
-                    CoverArtPlugin.isKnownMiss(filesDir, key, online)
-                }
-                if (knownMiss) return@produceState
-
-                var bakedPath = withContext(Dispatchers.IO) {
-                    m.host.covers.bakeFromLocal(key, s.title, s.path, s.uri)
-                }
-                var onlineNetworkOk = false
-                if (bakedPath.isBlank() && online) {
-                    delay(260)
-                    val lookup = m.catalog.findImage(s.title)
-                    onlineNetworkOk = lookup.networkOk && lookup.url.isBlank()
-                    if (lookup.url.isNotBlank()) {
-                        bakedPath = withContext(Dispatchers.IO) {
-                            m.host.covers.bakeFromUrl(key, lookup.url, false)
-                        }
-                        if (bakedPath.isNotBlank()) MediaPlaybackService.refreshArtwork(s.id)
-                    }
-                }
-                if (bakedPath.isNotBlank()) {
-                    val decoded = withContext(Dispatchers.IO) { decodeSampledCover(bakedPath) }
-                    if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
-                        artCache.put(key, decoded)
-                        value = decoded
-                    }
-                    m.refreshCoverCacheStats()
-                } else {
+            val result = if (bake) m.covers.bake(s, online) else null
+            val path = result?.path ?: withContext(Dispatchers.IO) {
+                CoverArtPlugin.existingCoverFile(filesDir, key, s.title, false)?.absolutePath
+            }
+            val decoded = when {
+                !path.isNullOrBlank() -> withContext(Dispatchers.IO) { decodeSampledCover(path) }
+                !bake -> m.covers.ephemeral(s, online)?.let { bitmap ->
                     withContext(Dispatchers.IO) {
-                        CoverArtPlugin.markMiss(filesDir, key, online && onlineNetworkOk)
+                        bitmap.prepareToDraw()
+                        bitmap.asImageBitmap()
                     }
                 }
-            } else {
-                // Baking disabled: still honor user-picked custom cover, otherwise load ephemerally into RAM only
-                val custom = withContext(Dispatchers.IO) {
-                    CoverArtPlugin.existingCoverFile(filesDir, key, s.title, false)
-                }
-                if (custom != null) {
-                    val decoded = withContext(Dispatchers.IO) { decodeSampledCover(custom.absolutePath) }
-                    if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
-                        artCache.put(key, decoded)
-                        value = decoded
-                    }
-                    return@produceState
-                }
-                var bmp = withContext(Dispatchers.IO) {
-                    m.host.covers.loadEphemeralBitmap(s.path, s.uri, null, 720)
-                }
-                if (bmp == null && online) {
-                    delay(320)
-                    val url = m.catalog.image(s.title)
-                    if (url.isNotBlank()) {
-                        bmp = withContext(Dispatchers.IO) {
-                            m.host.covers.loadEphemeralBitmap(null, null, url, 720)
-                        }
-                    }
-                }
-                if (bmp != null) {
-                    val img = withContext(Dispatchers.IO) {
-                        bmp.prepareToDraw()
-                        bmp.asImageBitmap()
-                    }
-                    if (revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
-                        artCache.put(key, img)
-                        value = img
-                    }
+                else -> null
+            }
+            if (decoded != null && revision == coverRevisions[key] && globalRev == coverGlobalRevision) {
+                artCache.put(key, decoded)
+                value = decoded
+                if (result?.created == true) {
+                    notifyCoverUpdated(key)
+                    if (m.song?.id == key) MediaPlaybackService.refreshArtwork(key)
+                    m.refreshCoverCacheStats()
                 }
             }
         } catch (e: CancellationException) {
@@ -1853,7 +1837,7 @@ internal fun PlayerTimeline(m: PlayerModel, classic: Boolean) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Shelf(m: PlayerModel) {
+private fun Shelf(m: PlayerModel, onEnterFullscreen: () -> Unit) {
     val shelfHeight = rememberShelfHeight()
     val p = LocalPalette.current
     val classic = m.options.classicPlayer
@@ -1866,23 +1850,46 @@ private fun Shelf(m: PlayerModel) {
                     .drawBehind { drawLine(p.borderSoft, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }),
         verticalArrangement = Arrangement.spacedBy(if (classic) 7.dp else 0.dp),
     ) {
-        if (classic) ClassicShelfHeader(m, shelfHeight)
-        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (classic) ClassicShelfHeader(m, shelfHeight, onEnterFullscreen)
+        else {
+            val adding = m.adding
             val handleGap = 10.dp
-            Text(if (m.adding) "Куда добавить?" else "Плейлисты", color = p.textLight,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                textAlign = if (m.adding) TextAlign.Start else TextAlign.End,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = if (m.adding) 0.dp else handleGap))
-            ShelfHandle(shelfHeight, classic = false, modifier = Modifier.weight(.82f))
-            if (!m.adding) TextButton(onClick = { m.sheet = "add" },
-                contentPadding = PaddingValues(horizontal = handleGap, vertical = 8.dp)) { Text("Создать") }
-            val rot by animateFloatAsState(if (m.adding) 45f else 0f, tween(180), label = "addRot")
-            IconButton(onClick = {
-                if (m.song != null) m.adding = !m.adding else m.sheet = "add"
-            }, modifier = Modifier.guideTarget(m, Hint.ADD)) {
-                Icon(Icons.Default.Add, if (m.adding) "Отмена" else "Добавить в плейлист",
-                    tint = p.accent, modifier = Modifier.size(26.dp).graphicsLayer { rotationZ = rot })
+            Layout(modifier = Modifier.fillMaxWidth(), content = {
+                Text(if (adding) "Куда добавить?" else "Плейлисты", color = p.textLight,
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                ShelfHandle(shelfHeight, classic = false, modifier = Modifier,
+                    canEnterFullscreen = !adding && m.feed.isNotEmpty(), onEnterFullscreen = onEnterFullscreen)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!adding) TextButton(onClick = { m.sheet = "add" },
+                        contentPadding = PaddingValues(horizontal = handleGap, vertical = 8.dp)) { Text("Создать") }
+                    val rot by animateFloatAsState(if (adding) 45f else 0f, tween(180), label = "addRot")
+                    IconButton(onClick = {
+                        if (m.song != null) m.adding = !m.adding else m.sheet = "add"
+                    }, modifier = Modifier.guideTarget(m, Hint.ADD)) {
+                        Icon(Icons.Default.Add, if (adding) "Отмена" else "Добавить в плейлист",
+                            tint = p.accent, modifier = Modifier.size(26.dp).graphicsLayer { rotationZ = rot })
+                    }
+                }
+            }) { items, constraints ->
+                val width = constraints.maxWidth
+                val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                val title = items[0].measure(loose)
+                val actions = items[2].measure(loose)
+                val available = width - actions.width
+                val gap = if (adding) 0 else handleGap.roundToPx()
+                // Preserve the usual 1 : .82 split until the title needs more space.
+                val minTitle = title.width + gap
+                val stacked = available < minTitle + 48.dp.roundToPx()
+                val handleX = if (stacked) 0 else maxOf(minTitle, (available / 1.82f).roundToInt())
+                val handle = items[1].measure(Constraints.fixedWidth(available - handleX))
+                val top = if (stacked) title.height else 0
+                val rowHeight = maxOf(handle.height, actions.height, if (stacked) 0 else title.height)
+                layout(width, top + rowHeight) {
+                    title.placeRelative(if (stacked || adding) 0 else handleX - minTitle,
+                        if (stacked) 0 else (rowHeight - title.height) / 2)
+                    handle.placeRelative(handleX, top + (rowHeight - handle.height) / 2)
+                    actions.placeRelative(available, top + (rowHeight - actions.height) / 2)
+                }
             }
         }
 

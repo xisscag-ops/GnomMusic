@@ -66,6 +66,17 @@ class PlaylistShelfTest {
         assertFalse(shelfDestination(true, .9f, 550f))
     }
 
+    @Test fun aDownwardPullOnClosedShelfEntersFullscreenAndUpwardPullReturns() {
+        assertTrue(shelfPullRequestsFullscreen(open = false, dragDp = 32f, velocityDp = 0f))
+        assertTrue(shelfPullRequestsFullscreen(open = false, dragDp = 0f, velocityDp = 420f))
+        assertFalse(shelfPullRequestsFullscreen(open = true, dragDp = 80f, velocityDp = 600f))
+        assertFalse(shelfPullRequestsFullscreen(open = false, dragDp = -32f, velocityDp = -500f))
+
+        assertTrue(fullscreenHandleReturnsToShelf(dragDp = -32f, velocityDp = 0f))
+        assertTrue(fullscreenHandleReturnsToShelf(dragDp = 0f, velocityDp = -420f))
+        assertFalse(fullscreenHandleReturnsToShelf(dragDp = 32f, velocityDp = 500f))
+    }
+
     @Test fun draggingAcrossRowsAndColumnsPreviewsEveryDestination() {
         for (rows in 1..2) for (from in mixes.indices) for (to in mixes.indices) {
             val result = reorderShelf(mixes, mixes[from].id, to)

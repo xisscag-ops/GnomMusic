@@ -139,7 +139,7 @@ public class LibraryStoragePlugin extends NativeFeature {
         if (subject != null && !subject.isEmpty()) {
             sendIntent.putExtra(Intent.EXTRA_SUBJECT, subject);
         }
-        sendIntent.setClipData(ClipData.newRawUri(subject != null ? subject : "Music Gnom", uri));
+        sendIntent.setClipData(ClipData.newRawUri(subject != null ? subject : "", uri));
         sendIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
 
         if ("telegram".equals(target)) {
@@ -748,20 +748,22 @@ public class LibraryStoragePlugin extends NativeFeature {
             }
 
             ContentResolver cr = ctx.getContentResolver();
-            for (Uri u : uris) {
+            List<File> existing = new ArrayList<>();
+            try {
+                for (Song song : LibraryDb.Companion.get(ctx).load().getSongs()) {
+                    if (!song.getPath().isEmpty()) existing.add(new File(song.getPath()));
+                }
+            } catch (Exception ignored) {
+                // A failed lookup must not prevent picking a new file.
+            }
+            for (Uri u : new java.util.LinkedHashSet<>(uris)) {
                 try {
                     String displayName = queryDisplayName(ctx, u);
                     String safeName = sanitizeFileName(displayName);
-                    File destFile = new File(importDir, System.currentTimeMillis() + "_" + safeName);
-
-                    try (InputStream is = cr.openInputStream(u);
-                         FileOutputStream fos = new FileOutputStream(destFile)) {
+                    File destFile;
+                    try (InputStream is = cr.openInputStream(u)) {
                         if (is == null) continue;
-                        byte[] buf = new byte[16384];
-                        int n;
-                        while ((n = is.read(buf)) != -1) {
-                            fos.write(buf, 0, n);
-                        }
+                        destFile = PickedAudioKt.storePickedAudio(importDir, safeName, is, existing);
                     }
 
                     if (!destFile.exists() || destFile.length() <= 0L) continue;
@@ -816,47 +818,26 @@ public class LibraryStoragePlugin extends NativeFeature {
             }
             String path = call.getString("path", "");
             String contentUriStr = call.getString("contentUri", "");
-            String title = call.getString("title", "Music Gnom");
             String target = call.getString("target", "telegram");
-
-            Uri shareUri = null;
-            if (contentUriStr != null && !contentUriStr.isEmpty()) {
-                shareUri = Uri.parse(contentUriStr);
-            } else if (path != null && !path.isEmpty()) {
-                File srcFile = new File(path);
-                if (srcFile.exists()) {
-                    try {
-                        shareUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", srcFile);
-                    } catch (Throwable ignored) {
-                        String safeName = sanitizeFileName((title != null && !title.isEmpty() ? title : "track") + ".mp3");
-                        File tmpCopy = new File(ctx.getCacheDir(), safeName);
-                        try (FileInputStream fis = new FileInputStream(srcFile);
-                             FileOutputStream fos = new FileOutputStream(tmpCopy)) {
-                            byte[] buf = new byte[16384];
-                            int n;
-                            while ((n = fis.read(buf)) != -1) {
-                                fos.write(buf, 0, n);
-                            }
-                        }
-                        shareUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", tmpCopy);
-                    }
+            double playbackRate = call.getData().optDouble("playbackRate", 1.0);
+            ioExecutor.execute(() -> {
+                try {
+                    File sharedAudio = AudioShareExporter.export(ctx, path, contentUriStr, playbackRate);
+                    Uri shareUri = FileProvider.getUriForFile(
+                        ctx, ctx.getPackageName() + ".fileprovider", sharedAudio);
+                    launchShareIntent(
+                        ctx,
+                        shareUri,
+                        "audio/mp4",
+                        null,
+                        "telegram".equals(target) ? "Отправить трек в Telegram" : "Поделиться треком",
+                        target
+                    );
+                    call.resolve();
+                } catch (Throwable t) {
+                    call.reject("Failed to share track: " + t.getMessage());
                 }
-            }
-
-            if (shareUri == null) {
-                call.reject("Track file unavailable for sharing");
-                return;
-            }
-
-            launchShareIntent(
-                ctx,
-                shareUri,
-                "audio/*",
-                title,
-                "telegram".equals(target) ? "Отправить трек в Telegram" : "Поделиться треком",
-                target
-            );
-            call.resolve();
+            });
         } catch (Throwable t) {
             call.reject("Failed to share track: " + t.getMessage());
         }

@@ -11,17 +11,20 @@ final class CoverPlaceholder {
     // OCR often splits the logo, drops the dot or reads I as 1 and X as Cyrillic Х.
     private static final java.util.regex.Pattern AUDMIX = java.util.regex.Pattern.compile(
         "(?iu)(?<![\\p{L}0-9])(?:www[\\s.]+)?[aа]ud[\\s_-]*[mм][iіl1|!][xх][\\s.·•_-]*n[eе][tт](?![\\p{L}0-9])");
+    private static final java.util.regex.Pattern LIGHTAUDIO = java.util.regex.Pattern.compile(
+        "(?iu)(?<![\\p{L}0-9])(?:www[\\s.]+)?light[\\s._-]*audio[\\s.·_-]*ru(?![\\p{L}0-9])");
 
     static String stripDomains(String title) {
-        return DOMAIN.matcher(AUDMIX.matcher(title).replaceAll(" ")).replaceAll(" ");
+        String withoutBrands = LIGHTAUDIO.matcher(AUDMIX.matcher(title).replaceAll(" ")).replaceAll(" ");
+        return DOMAIN.matcher(withoutBrands).replaceAll(" ");
     }
 
     static boolean hasSite(String text) {
         String folded = text.toLowerCase(java.util.Locale.ROOT).replace('о','o').replace('е','e')
             .replace('т','t').replace('м','m').replace('у','y');
-        if (AUDMIX.matcher(text).find() || DOMAIN.matcher(folded).find()) return true;
+        if (AUDMIX.matcher(text).find() || LIGHTAUDIO.matcher(text).find() || DOMAIN.matcher(folded).find()) return true;
         String compact = folded.replaceAll("[^a-z0-9]", "").replace('0','o');
-        return compact.contains("audmixnet") || compact.contains("muzfonet") || compact.contains("muzmoru") ||
+        return compact.contains("lightaudioru") || compact.contains("audmixnet") || compact.contains("muzfonet") || compact.contains("muzmoru") ||
             compact.contains("muzmonet") || compact.contains("mp3partynet");
     }
 

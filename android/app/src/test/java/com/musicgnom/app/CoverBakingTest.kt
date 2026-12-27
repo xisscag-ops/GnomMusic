@@ -29,14 +29,16 @@ class CoverBakingTest {
     @Test fun bakedCoverHonorsAllowBakedToggleAndClearCachePreservesCustom() {
         val dir = folder.root
         val baked = CoverArtPlugin.coverFile(dir, "track-baked", ".v2.jpg")
+        val current = CoverArtPlugin.coverFile(dir, "track-baked", ".v5.jpg")
         baked.parentFile!!.mkdirs()
         baked.writeBytes(ByteArray(2048) { 7 })
+        current.writeBytes(ByteArray(1024) { 8 })
 
         val custom = CoverArtPlugin.customFile(dir, "track-custom")
         custom.writeBytes(ByteArray(1024) { 9 })
 
         // Baked cover visible only when baking is enabled
-        assertEquals(baked.absolutePath, CoverArtPlugin.existingCoverFile(dir, "track-baked", "Song A", true)?.absolutePath)
+        assertEquals(current.absolutePath, CoverArtPlugin.existingCoverFile(dir, "track-baked", "Song A", true)?.absolutePath)
         assertNull(CoverArtPlugin.existingCoverFile(dir, "track-baked", "Song A", false))
 
         // Custom cover visible even when baking is disabled
@@ -44,14 +46,15 @@ class CoverBakingTest {
         assertEquals(custom.absolutePath, CoverArtPlugin.existingCoverFile(dir, "track-custom", "Song B", false)?.absolutePath)
 
         val stats = CoverArtPlugin.cacheStats(dir)
-        assertEquals(1L, stats[0])
-        assertEquals(2048L, stats[1])
+        assertEquals(2L, stats[0])
+        assertEquals(3072L, stats[1])
         assertEquals(1L, stats[2])
 
-        // Clearing baked cache removes .v2.jpg but keeps .custom.jpg intact
+        // Clearing automatic cache versions keeps .custom.jpg intact
         val deleted = CoverArtPlugin.clearBakedCache(dir)
-        assertEquals(1, deleted)
+        assertEquals(2, deleted)
         assertFalse(baked.exists())
+        assertFalse(current.exists())
         assertTrue(custom.exists())
         assertEquals(0L, CoverArtPlugin.cacheStats(dir)[0])
         assertEquals(1L, CoverArtPlugin.cacheStats(dir)[2])
@@ -77,6 +80,27 @@ class CoverBakingTest {
         CoverArtPlugin.clearAllMisses(dir)
         assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", false))
         assertFalse(CoverArtPlugin.isKnownMiss(dir, "t1", true))
+    }
+
+    @Test fun legacyMissMarkersDoNotBlockTheVersionedLookup() {
+        val dir = folder.root
+        val marker = CoverArtPlugin.missFile(dir, "legacy")
+        marker.parentFile!!.mkdirs()
+        marker.writeText("Y")
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "legacy", false))
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "legacy", true))
+
+        CoverArtPlugin.markMiss(dir, "legacy", false)
+        assertEquals("2:N", marker.readText())
+        assertTrue(CoverArtPlugin.isKnownMiss(dir, "legacy", false))
+        assertFalse(CoverArtPlugin.isKnownMiss(dir, "legacy", true))
+
+        CoverArtPlugin.markMiss(dir, "legacy", true)
+        assertEquals("2:Y", marker.readText())
+        assertTrue(CoverArtPlugin.isKnownMiss(dir, "legacy", false))
+        assertTrue(CoverArtPlugin.isKnownMiss(dir, "legacy", true))
+        CoverArtPlugin.markMiss(dir, "legacy", false)
+        assertEquals("2:Y", marker.readText())
     }
 
     @Test fun deleteTrackCoversRemovesAllVariants() {

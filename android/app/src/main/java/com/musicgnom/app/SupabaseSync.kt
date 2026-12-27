@@ -15,6 +15,30 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
+// A malformed snapshot must never become an empty library through the permissive JSON helpers.
+internal fun validatedCloudPayload(row: JSONObject): JSONObject {
+    fun invalid(): Nothing = throw IllegalArgumentException("Облачная копия повреждена или несовместима. Медиатека не изменена.")
+    val payload = row.optJSONObject("payload") ?: invalid()
+    if (payload.opt("version") != 2 || payload.optJSONObject("settings") == null) invalid()
+    val tracks = payload.optJSONArray("tracks") ?: invalid()
+    val mixes = payload.optJSONArray("playlists") ?: invalid()
+    if (row.opt("track_count") != tracks.length() || row.opt("playlist_count") != mixes.length()) invalid()
+    for (i in 0 until tracks.length()) {
+        val track = tracks.optJSONObject(i) ?: invalid()
+        if ((track.opt("importKey") as? String).isNullOrBlank() || track.opt("title") !is String) invalid()
+    }
+    val ids = HashSet<String>()
+    for (i in 0 until mixes.length()) {
+        val mix = mixes.optJSONObject(i) ?: invalid()
+        val id = mix.opt("id") as? String ?: invalid()
+        if (id.isBlank() || !ids.add(id) || mix.opt("name") !is String) invalid()
+        val keys = mix.optJSONArray("trackKeys") ?: invalid()
+        // Keys for files not yet present on this phone remain valid.
+        for (j in 0 until keys.length()) if ((keys.opt(j) as? String).isNullOrBlank()) invalid()
+    }
+    return payload
+}
+
 internal class SupabaseSync(private val m: PlayerModel) {
     companion object {
         private const val PROJECT = "keelarqbmegvgtpixjib"
@@ -374,8 +398,8 @@ internal class SupabaseSync(private val m: PlayerModel) {
         val body = json(
             "user_id" to userId,
             "payload" to payload,
-            "track_count" to m.lib.songs.size,
-            "playlist_count" to m.lib.mixes.size,
+            "track_count" to payload.getJSONArray("tracks").length(),
+            "playlist_count" to payload.getJSONArray("playlists").length(),
             "updated_at" to iso,
         )
         val (code, raw) = executeJson(
@@ -424,13 +448,12 @@ internal class SupabaseSync(private val m: PlayerModel) {
                     error(parseAuthError(code, raw))
                 }
                 val row = JSONArray(raw).rows().firstOrNull() ?: error("В облаке ещё нет сохранённой копии")
-                val payload = row.optJSONObject("payload") ?: error("Повреждённые данные в облаке")
+                val payload = withContext(Dispatchers.Default) { validatedCloudPayload(row) }
 
                 // Persist cloud track index locally so even future MP3 scans auto-link into restored playlists & renames!
-                val cloudTracks = payload.list("tracks")
-                prefs.edit().putString("cloud_tracks", cloudTracks.toString()).apply()
-
+                val cloudTracks = payload.getJSONArray("tracks")
                 val linkedCount = m.applyCloudMetadata(payload, cloudTracks)
+                prefs.edit().putString("cloud_tracks", cloudTracks.toString()).apply()
                 val pls = payload.list("playlists").length()
                 status = "Восстановлено плейлистов: $pls · связано треков: $linkedCount"
                 remoteSummary = "В облаке · $pls плейлистов · ${cloudTracks.length()} треков"

@@ -8,14 +8,16 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def taigaTest = providers.gradleProperty('taigaTest').isPresent()
 android {
     namespace = "com.musicgnom.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.musicgnom.app"
+        applicationId taigaTest ? "com.musicgnom.taiga" : "com.musicgnom.app"
+        buildConfigField 'boolean', 'TAIGA', taigaTest.toString()
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 68
-        versionName "2.0.55"
+        versionCode taigaTest ? 70 : 72
+        versionName taigaTest ? "2.0.57-taiga" : "2.0.59"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -31,7 +33,12 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
-    sourceSets.main.assets.setSrcDirs([])
+    sourceSets.main.assets.setSrcDirs(taigaTest ? ['src/taiga/assets'] : [])
+    if (taigaTest) {
+        defaultConfig.manifestPlaceholders = [playerLabel: 'Тайга · GnomMusic', widgetLabel:'Тайга', miniLabel:'Тайга · Мини']
+    } else {
+        defaultConfig.manifestPlaceholders = [playerLabel: '@string/app_name', widgetLabel:'Music Gnom', miniLabel:'Music Gnom · Мини']
+    }
     buildTypes {
         release {
             minifyEnabled true

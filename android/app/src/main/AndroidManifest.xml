@@ -31,7 +31,7 @@
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${playerLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
@@ -39,7 +39,7 @@
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
-            android:label="@string/title_activity_main"
+            android:label="${playerLabel}"
             android:theme="@style/AppTheme.NoActionBar"
             android:launchMode="singleTask"
             android:exported="true">
@@ -64,7 +64,7 @@
         <!-- Виджет на главный экран для переключения треков -->
         <receiver
             android:name=".MusicWidgetProvider"
-            android:label="Music Gnom"
+            android:label="${widgetLabel}"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -77,7 +77,7 @@
         <!-- Компактный мини-виджет (4×1) -->
         <receiver
             android:name=".CompactMusicWidgetProvider"
-            android:label="Music Gnom · Мини"
+            android:label="${miniLabel}"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

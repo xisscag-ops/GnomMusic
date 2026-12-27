@@ -109,7 +109,7 @@ internal class MainActivity : VolumeActivity() {
         if (model.ready) model.receive("listens")
         PlaybackEvents.listener = playbackListener
         MediaPlaybackService.resumeProgress()
-        model.receive("state")
+        model.receive("resume")
         scanner.handleOnResume()
     }
     override fun onResume() {

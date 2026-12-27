@@ -53,6 +53,7 @@ internal class PlayerModel(val host: MainActivity) {
     }
     var adding by mutableStateOf(false)
     var progress by mutableStateOf("")
+    var sharingRate by mutableStateOf<Float?>(null)
     var update by mutableStateOf(JSONObject())
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)
@@ -102,8 +103,10 @@ internal class PlayerModel(val host: MainActivity) {
     val cloud = CloudControls(this)
     val supabase = SupabaseSync(this)
     val catalog = Catalog(this)
+    val covers = CoverLoader(this)
     private var queue: List<Service.QueueItem> = emptyList()
     private var queueSent = false
+    private var observedOrder = ""
     private var lastToast: Toast? = null
 
     fun toast(text: String) {
@@ -128,8 +131,10 @@ internal class PlayerModel(val host: MainActivity) {
         options = JSONObject(saved.options)
         liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
         val active = Service.activeTrackId.ifBlank { prefs.getString("widget_track_id","").orEmpty() }
-        val order = if (Service.isUsingNativePlayer) JSONArray(Service.activeQueueIdsJson).strings() else emptyList()
-        rebuild(active,order)
+        val order = if (Service.isUsingNativePlayer && Service.getActiveShuffle()) {
+            JSONArray(Service.activeQueueIdsJson).strings()
+        } else emptyList()
+        rebuild(active, order)
         receive("state")
         Service.volumeKeyControlsEnabled = options.optBoolean("volumeKeyControls",true)
         val bakeEnabled = options.optBoolean("bakeCovers", true)
@@ -140,7 +145,7 @@ internal class PlayerModel(val host: MainActivity) {
         newsVisible = shouldShowNews(firstLaunch, prefs.getInt(NEWS_VERSION, 0), BuildConfig.VERSION_CODE)
         if (firstLaunch) {
             markNewsShown()
-            guide.start(feed.isNotEmpty(), firstLaunch = true)
+            if (!BuildConfig.TAIGA) guide.start(feed.isNotEmpty(), firstLaunch = true)
             prefs.edit().putBoolean("guide_started", true).apply()
         }
         ready = true
@@ -173,8 +178,8 @@ internal class PlayerModel(val host: MainActivity) {
 
     fun startBackgroundCoverBaking(forceRetryMissing: Boolean = false) {
         bakeJob?.cancel()
+        bakeRunning = false
         if (!ready || options.optBoolean("noCovers") || !options.optBoolean("bakeCovers", true)) {
-            bakeRunning = false
             return
         }
         val online = options.optBoolean("onlineCovers")
@@ -182,7 +187,6 @@ internal class PlayerModel(val host: MainActivity) {
         val curIdx = index
         val allSongs = lib.songs
         if (allSongs.isEmpty()) {
-            bakeRunning = false
             refreshCoverCacheStats()
             return
         }
@@ -216,7 +220,8 @@ internal class PlayerModel(val host: MainActivity) {
                                 missing++
                                 !CoverArtPlugin.isKnownMiss(filesDir, s.id, online)
                             }
-                            file.name.endsWith(".v2.jpg") || file.name.endsWith(".v3.jpg") -> audit.add(s.id)
+                            file.name.endsWith(".v2.jpg") || file.name.endsWith(".v3.jpg") ||
+                                file.name.endsWith(".v4.jpg") -> audit.add(s.id)
                             else -> false
                         }
                     }
@@ -251,39 +256,22 @@ internal class PlayerModel(val host: MainActivity) {
                                 bakeMissing++
                                 coverChanged(s)
                             }
-                            var bakedPath = withContext(Dispatchers.IO) {
-                                CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true)?.absolutePath
-                                    ?: host.covers.bakeFromLocal(s.id, s.title, s.path, s.uri)
-                            }
-                            var onlineNetworkOk = false
-                            if (bakedPath.isBlank() && online) {
-                                usedNetwork = true
-                                val lookup = catalog.findImage(s.title)
-                                onlineNetworkOk = lookup.networkOk && lookup.url.isBlank()
-                                if (lookup.url.isNotBlank()) {
-                                    bakedPath = withContext(Dispatchers.IO) {
-                                        host.covers.bakeFromUrl(s.id, lookup.url, false)
-                                    }
-                                }
-                            }
-                            if (bakedPath.isNotBlank()) {
+                            val result = covers.bake(s, online, background = true)
+                            usedNetwork = result.searched
+                            if (result.path.isNotBlank()) {
                                 bakeMissing--
                                 val nearCurrent = feed.isNotEmpty() && (-2..2).any {
                                     feed[Math.floorMod(index + it, feed.size)].id == s.id
                                 }
                                 if (nearCurrent) {
-                                    withContext(Dispatchers.IO) { putPredecodedCover(s.id, bakedPath) }
+                                    withContext(Dispatchers.IO) {
+                                        val file = CoverArtPlugin.existingCoverFile(filesDir, s.id, s.title, true)
+                                        if (file != null) putPredecodedCover(s.id, file.absolutePath)
+                                    }
                                 }
-                                if (nearCurrent || sheet.isNotEmpty()) {
-                                    notifyCoverUpdated(s.id)
-                                }
+                                notifyCoverUpdated(s.id)
                                 if (song?.id == s.id) Service.refreshArtwork(s.id)
-                            } else {
-                                withContext(Dispatchers.IO) {
-                                    CoverArtPlugin.markMiss(filesDir, s.id, online && onlineNetworkOk)
-                                }
-                            }
-                            if (pass == 0 && online && bakedPath.isBlank() && !onlineNetworkOk) retry.add(s)
+                            } else if (pass == 0 && result.retry) retry.add(s)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -323,25 +311,27 @@ internal class PlayerModel(val host: MainActivity) {
         toast(if (deleted > 0) "Кэш обложек очищен ($deleted)" else "Кэш обложек очищен")
     }
 
-    fun rebuild(keep: String? = song?.id, order: List<String> = emptyList()) {
-        val all = lib.songs
-        val rows = selected?.let { mix ->
-            val byKey = all.associateBy { it.key }
-            mix.keys.mapNotNull { byKey[it] }
-        }?.ifEmpty { all } ?: all
-        val start = rows.indexOfFirst { it.id == keep }.coerceAtLeast(0)
-        feed = when {
-            order.size == rows.size && order.isNotEmpty() -> {
-                val map = rows.associateBy { it.id }
-                order.mapNotNull { map[it] }.takeIf { it.size == rows.size } ?: rows
-            }
-            options.optBoolean("shuffle") -> Engine.shuffle(rows.size,start).map { rows[it] }
-            else -> rows
-        }
+    val shuffled get() = options.optBoolean("shuffle")
+
+    private fun replaceQueue(rows: List<Song>, keep: String?) {
+        feed = rows
         queue = feed.map { it.item() }
         queueSent = false
         index = feed.indexOfFirst { it.id == keep }.coerceAtLeast(0)
         duration = ((song?.seconds ?: 0.0)*1000).toLong()
+    }
+
+    private fun rebuild(
+        keep: String? = song?.id,
+        order: List<String> = if (shuffled) feed.map { it.id } else emptyList(),
+        previous: Song? = null,
+    ) {
+        val base = lib.tracksFor(selected).ifEmpty { lib.songs }
+        val rows = if (!shuffled || base.size < 2) base else base.inQueueOrder(order) ?: run {
+            val start = base.indexOfFirst { it.id == keep }.takeIf { it >= 0 } ?: base.indices.random()
+            freshQueue(base, start, previous)
+        }
+        replaceQueue(rows, keep)
         if (Service.isUsingNativePlayer && song?.id == Service.activeTrackId) command(Service.ACTION_SYNC_QUEUE)
     }
 
@@ -406,11 +396,7 @@ internal class PlayerModel(val host: MainActivity) {
                     refreshCoverCacheStats()
                 }
             }
-            "onlineCovers" -> {
-                if (value == true && options.optBoolean("bakeCovers", true) && !options.optBoolean("noCovers")) {
-                    startBackgroundCoverBaking()
-                }
-            }
+            "onlineCovers" -> startBackgroundCoverBaking()
             "noCovers" -> {
                 if (value == true) {
                     bakeJob?.cancel()
@@ -419,7 +405,10 @@ internal class PlayerModel(val host: MainActivity) {
                     startBackgroundCoverBaking()
                 }
             }
-            "shuffle" -> rebuild()
+            "shuffle" -> {
+                val previous = if (shuffled && feed.isNotEmpty()) feed[Math.floorMod(index - 1, feed.size)] else null
+                rebuild(order = emptyList(), previous = previous)
+            }
             "repeat", "volumeKeyControls" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SYNC_QUEUE)
             "autoImportMp3" -> watch(value == true)
             "eqBands" -> if (Service.isUsingNativePlayer) command(Service.ACTION_SET_EQ)
@@ -428,54 +417,7 @@ internal class PlayerModel(val host: MainActivity) {
         save()
     }
 
-    fun toggleShuffle() {
-        val next = !options.optBoolean("shuffle")
-        options = JSONObject(options.toString()).put("shuffle", next)
-        val cur = song
-        val n = feed.size
-        if (cur != null && n > 2) {
-            val prev = feed[Math.floorMod(index - 1, n)]
-            val all = lib.songs
-            val base = selected?.let { mix ->
-                val byKey = all.associateBy { it.key }
-                mix.keys.mapNotNull { byKey[it] }
-            }?.ifEmpty { all } ?: all
-
-            if (base.size == n) {
-                val afterCur = if (next) {
-                    val rest = base.filter { it.id != cur.id && it.id != prev.id }
-                    if (rest.size > 1) Engine.shuffle(rest.size, 0).map { rest[it] } else rest
-                } else {
-                    val curPos = base.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
-                    (1 until base.size)
-                        .map { base[(curPos + it) % base.size] }
-                        .filter { it.id != cur.id && it.id != prev.id }
-                }
-                val result = arrayOfNulls<Song>(n)
-                result[Math.floorMod(index - 1, n)] = prev
-                result[index] = cur
-                var slot = Math.floorMod(index + 1, n)
-                for (item in afterCur) {
-                    while (result[slot] != null) slot = Math.floorMod(slot + 1, n)
-                    result[slot] = item
-                    slot = Math.floorMod(slot + 1, n)
-                }
-                val rotated = result.filterNotNull()
-                if (rotated.size == n) {
-                    feed = rotated
-                    queue = feed.map { it.item() }
-                    queueSent = false
-                    if (Service.isUsingNativePlayer && cur.id == Service.activeTrackId) {
-                        command(Service.ACTION_SYNC_QUEUE)
-                    }
-                    save()
-                    return
-                }
-            }
-        }
-        rebuild()
-        save()
-    }
+    fun toggleShuffle() = set("shuffle", !shuffled)
 
     fun command(action: String, at: Long = 0) {
         val track = song ?: return
@@ -500,7 +442,10 @@ internal class PlayerModel(val host: MainActivity) {
     fun play(at: Int, auto: Boolean = true) {
         if (feed.isEmpty()) return
         touchInteraction()
-        index = Math.floorMod(at,feed.size)
+        val target = Math.floorMod(at, feed.size)
+        if (shuffled && index == feed.lastIndex && at == feed.size && feed.size >= 4) {
+            replaceQueue(nextRound(feed), feed.first().id)
+        } else index = target
         position = 0
         duration = (song!!.seconds*1000).toLong()
         adding = false
@@ -534,11 +479,20 @@ internal class PlayerModel(val host: MainActivity) {
         } else if (playing != Service.isPlayingNow) {
             playing = Service.isPlayingNow
         }
-        if (Service.isUsingNativePlayer && Service.activeTrackId.isNotEmpty()
-            && Service.activeTrackId != song?.id && (playing || event == "track")) {
-            if (options.optBoolean("shuffle")) rebuild(Service.activeTrackId,JSONArray(Service.activeQueueIdsJson).strings())
-            val target = feed.indexOfFirst { it.id == Service.activeTrackId }
-            if (target >= 0) index = target
+        if (Service.isUsingNativePlayer && Service.activeTrackId.isNotEmpty()) {
+            // A whole round may pass in the background, even returning to the same song.
+            val serviceOrder = Service.activeQueueIdsJson
+            if (shuffled && Service.getActiveShuffle() && (event == "track" || event == "resume") &&
+                observedOrder !== serviceOrder) {
+                observedOrder = serviceOrder
+                val incoming = feed.inQueueOrder(JSONArray(serviceOrder).strings())
+                if (incoming != null && incoming != feed) replaceQueue(incoming, song?.id)
+            }
+            if (Service.activeTrackId != song?.id && (playing || event == "track" ||
+                    (event == "resume" && prefs.getString("widget_track_id", "") == Service.activeTrackId))) {
+                val target = feed.indexOfFirst { it.id == Service.activeTrackId }
+                if (target >= 0) index = target
+            }
         }
         if (Service.activeTrackId == song?.id) {
             position = Service.activePositionMs
@@ -558,7 +512,19 @@ internal class PlayerModel(val host: MainActivity) {
         else importTracks(result, scanning = true, automatic = automatic)
     }
 
-    suspend fun importTracks(data: JSONObject, scanning: Boolean = false, automatic: Boolean = false): List<Song> = lock.withLock {
+    fun pickForPlaylist(id: String) = job {
+        val result = call(action = host.files::pickAudioFiles)
+        if (result.optBoolean("cancelled")) return@job
+        if (result.list("tracks").length() == 0) {
+            toast("Не удалось прочитать выбранные файлы")
+            return@job
+        }
+        importTracks(result, playlistId = id)
+    }
+
+    suspend fun importTracks(
+        data: JSONObject, scanning: Boolean = false, automatic: Boolean = false, playlistId: String? = null,
+    ): List<Song> = lock.withLock {
         if (automatic && !options.optBoolean("autoImportMp3")) return@withLock emptyList()
         val rows = data.list("tracks").rows()
         if (rows.isEmpty()) return@withLock emptyList()
@@ -576,6 +542,8 @@ internal class PlayerModel(val host: MainActivity) {
                     row.optLong("dateAdded").takeIf { it > 0 }?.times(1000L) ?: importedAt)
             }
         }
+        val destination = lib.mixes.find { it.id == playlistId && it.id != FREQUENT }
+        val previousCount = destination?.keys?.size ?: 0
         if (added.isNotEmpty()) {
             val cloudRows = supabase.savedCloudTracks()
             val keyRemap = HashMap<String, String>()
@@ -602,13 +570,27 @@ internal class PlayerModel(val host: MainActivity) {
                 val remapped = if (keyRemap.isEmpty()) mix.keys else mix.keys.map { keyRemap[it] ?: it }.distinct()
                 mix.copy(keys = remapped).withImportedKeys(keys, addToDownloads)
             }
-            lib = lib.copy(songs = newest + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes).newestDownloads()
+            lib = lib.copy(songs = newest + lib.songs, removed = lib.removed - keys.toSet(), mixes = updatedMixes)
+        }
+        val beforePick = lib
+        if (destination != null) {
+            lib = lib.addPickedTracks(destination.id, rows.map { it.text("path") })
+        }
+        if (added.isNotEmpty() || lib !== beforePick) {
+            lib = lib.newestDownloads()
             rebuild()
-            save(relinked.map { it.id })
-            if (ready && options.optBoolean("bakeCovers", true) && !options.optBoolean("noCovers")) {
+            save(added.map { it.id })
+            if (added.isNotEmpty() && ready && options.optBoolean("bakeCovers", true) && !options.optBoolean("noCovers")) {
                 startBackgroundCoverBaking()
             }
-            if (!scanning) toast("Добавлено треков · " + relinked.size)
+        }
+        if (destination != null) {
+            val count = lib.mixes.first { it.id == destination.id }.keys.size - previousCount
+            toast(if (count > 0) "Добавлено в «${destination.name}» · $count" else "Эти треки уже в плейлисте")
+        } else if (playlistId != null) {
+            toast("Плейлист удалён. Треки доступны в медиатеке")
+        } else if (!scanning && added.isNotEmpty()) {
+            toast("Добавлено треков · " + added.size)
         }
         added
     }
@@ -649,7 +631,7 @@ internal class PlayerModel(val host: MainActivity) {
 
         val selectedId = payload.text("selectedPlaylistId").takeIf { id -> mixes.any { it.id == id } }.orEmpty()
         lib = lib.copy(songs = updatedSongs, mixes = mixes, selected = selectedId).newestDownloads()
-        rebuild()
+        rebuild(order = emptyList())
         if (Service.isUsingNativePlayer) {
             command(Service.ACTION_SET_EQ)
             command(Service.ACTION_SET_SPEED)
@@ -727,11 +709,14 @@ internal class PlayerModel(val host: MainActivity) {
 
     fun select(mix: String, track: Song? = null) {
         browsingId = ""
-        if (mix == FREQUENT && options.optBoolean("shuffle")) {
-            options = JSONObject(options.toString()).put("shuffle", false)
+        val existing = if (mix == lib.selected && track != null) feed.indexOfFirst { it.id == track.id } else -1
+        if (existing >= 0) {
+            sheet = ""
+            play(existing)
+            return
         }
         lib = lib.copy(selected=mix)
-        rebuild(track?.id)
+        rebuild(track?.id, order = emptyList())
         sheet = ""
         save()
         play(index)
@@ -751,9 +736,13 @@ internal class PlayerModel(val host: MainActivity) {
     fun rename(track: Song, title: String) {
         if (title.isBlank()) return
         val filesDir = host.filesDir
-        writes.execute {
-            CoverArtPlugin.trackFile(filesDir, track.id, track.title)
-            CoverArtPlugin.clearMiss(filesDir, track.id)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                CoverArtPlugin.trackFile(filesDir, track.id, track.title)
+                CoverArtPlugin.clearMiss(filesDir, track.id)
+            }
+            notifyCoverUpdated(track.id)
+            startBackgroundCoverBaking()
         }
         lib = lib.copy(songs=lib.songs.map { if(it.id==track.id) it.copy(title=title.trim()) else it })
         rebuild()
@@ -767,13 +756,17 @@ internal class PlayerModel(val host: MainActivity) {
         options = JSONObject(restored.options)
         syncWidgetTheme()
         liveSpeed = options.optDouble("playbackRate", 1.0).toFloat().coerceIn(0.5f, 1.5f)
-        rebuild()
+        rebuild(order = emptyList())
         save()
         toast("Восстановлено треков · " + restored.songs.size)
     }
 
     private var checkingUpdate = false
     fun checkUpdate(force: Boolean) = job {
+        if (BuildConfig.TAIGA) {
+            if (force) updateText = "Тестовая версия Тайги обновляется отдельно"
+            return@job
+        }
         if (checkingUpdate || updateBusy || (!force && update.optBoolean("ready"))) return@job
         checkingUpdate = true
         if (force) updateText = "Проверяю обновления…"

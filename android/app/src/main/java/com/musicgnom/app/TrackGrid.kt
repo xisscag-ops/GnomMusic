@@ -164,12 +164,6 @@ internal fun Modifier.cardPinch(grid: Boolean, expanded: Boolean, dense: Boolean
         }
     }
 
-internal fun gridOrder(feed: List<Song>, downloads: Mix?): List<Song> {
-    if (downloads?.id != DOWNLOADS) return feed
-    val rank = downloads.keys.withIndex().associate { it.value to it.index }
-    return feed.sortedBy { rank[it.key] ?: Int.MAX_VALUE }
-}
-
 internal fun gridStartRow(rows: List<Song>, current: String?): Int {
     val index = rows.indexOfFirst { it.id == current }.coerceAtLeast(0)
     return index - index % 2
@@ -291,9 +285,7 @@ internal fun densityStart(first: Int, dense: Boolean): Int =
 @Composable
 internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, resize: () -> Unit, target: GridTarget, cardBounds: @Composable (String) -> Modifier, close: () -> Unit) {
     val p = LocalPalette.current
-    val activeMix = m.selected
-    val feed = m.feed
-    val rows = remember(feed, activeMix) { gridOrder(feed, activeMix) }
+    val rows = m.feed
     val current = m.song?.id
     // Only position the grid on entry. Selecting another song must not move
     // the tapped cell before its exit transition has captured its coordinates.
@@ -310,7 +302,7 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, dense: Boolean, res
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Row(Modifier.fillMaxWidth().glassPanel(p, 18.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("Треки · ${rows.size}", color = p.textLight, fontSize = 14.sp,
+            Text(if (m.shuffled) "Очередь · ${rows.size}" else "Треки · ${rows.size}", color = p.textLight, fontSize = 14.sp,
                 fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
             Text(if (dense) "2 в ряд" else "4 в ряд", color = p.accent, fontSize = 14.sp,
                 modifier = Modifier.clip(CircleShape).semantics {

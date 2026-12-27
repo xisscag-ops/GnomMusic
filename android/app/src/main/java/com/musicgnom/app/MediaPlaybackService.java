@@ -36,8 +36,6 @@ import android.os.SystemClock;
 import android.view.KeyEvent;
 import java.io.FileInputStream;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -120,6 +118,10 @@ public class MediaPlaybackService extends Service {
     private int queueIndex = -1;
     private boolean repeatMode = false;
     private boolean shuffleMode = false;
+    public static boolean getActiveShuffle() {
+        MediaPlaybackService current = runningInstance;
+        return current != null && current.shuffleMode;
+    }
 
     private boolean hasAudioFocus = false;
     private boolean pausedByTransientFocus = false;
@@ -322,7 +324,9 @@ public class MediaPlaybackService extends Service {
         }
         boolean attached = isEqAttachedToCurrentSession();
         if (!attached && !targetHasNonZero) {
+            boolean restoreVolume = eqGain < 1f;
             cancelEqFade();
+            if (restoreVolume) applyEffectiveNativeVolume(currentFadeGain);
             for (int i = 0; i < EqualizerBands.COUNT; i++) eqRenderedBands[i] = 0f;
             return;
         }
@@ -333,13 +337,14 @@ public class MediaPlaybackService extends Service {
         mainHandler.removeCallbacks(eqFadeStep);
         hasLastAppliedEq = false;
         for (int i = 0; i < EqualizerBands.COUNT; i++) eqStartBands[i] = eqRenderedBands[i];
+        // A preset change can interrupt the first fade-in while the DSP is already attached.
+        eqStartGain = eqGain;
         eqRampStart = SystemClock.uptimeMillis();
         if (!attached) {
             // Attach DSP once during brief silence so Android AudioFlinger never clicks/pops
             eqAttaching = true;
             eqHoldingSilence = false;
             eqMorphing = false;
-            eqStartGain = eqGain;
         } else {
             // DSP already attached: smoothly interpolate the gains with zero click/crackle
             eqAttaching = false;
@@ -619,79 +624,40 @@ public class MediaPlaybackService extends Service {
         MusicWidgetProvider.refreshProgress(this);
     }
 
-    // После выгрузки процесса переключаемся в пределах выбранного плейлиста.
-    private static JSONArray savedQueue(JSONObject snap) {
-        JSONArray tracks = snap.optJSONArray("tracks");
-        JSONArray playlists = snap.optJSONArray("playlists");
-        if (tracks == null || playlists == null || snap.isNull("selectedPlaylistId")) return tracks;
-        String selected = snap.optString("selectedPlaylistId");
-        for (int i = 0; i < playlists.length(); i++) {
-            JSONObject playlist = playlists.optJSONObject(i);
-            if (playlist == null || !selected.equals(playlist.optString("id"))) continue;
-            JSONArray keys = playlist.optJSONArray("trackKeys");
-            if (keys == null || keys.length() == 0) break;
-            HashMap<String, JSONObject> byKey = new HashMap<>();
-            for (int j = 0; j < tracks.length(); j++) {
-                JSONObject track = tracks.optJSONObject(j);
-                if (track != null) byKey.put(track.optString("importKey", track.optString("id")), track);
-            }
-            JSONArray ordered = new JSONArray();
-            for (int j = 0; j < keys.length(); j++) {
-                JSONObject track = byKey.get(keys.optString(j));
-                if (track != null) ordered.put(track);
-            }
-            if (ordered.length() > 0) return ordered;
-            break;
-        }
-        return tracks;
-    }
-
     private void ensureQueueLoadedFromDisk() {
         if (!queue.isEmpty()) return;
         try {
-            String json = LibraryStoragePlugin.readSavedLibraryJson(this);
-            if (json == null || json.isEmpty()) return;
-            JSONObject snap = new JSONObject(json);
-            JSONObject settings = snap.optJSONObject("settings");
-            if (settings != null) {
-                shuffleMode = settings.optBoolean("shuffle", shuffleMode);
-                currentEqBands = EqualizerBands.read(settings.optJSONArray("eqBands"));
-                activeEqBands = currentEqBands.clone();
-                volumeKeyControlsEnabled = settings.optBoolean("volumeKeyControls", volumeKeyControlsEnabled);
-            }
-            JSONArray savedTracks = savedQueue(snap);
-            if (savedTracks == null || savedTracks.length() == 0) return;
+            Library saved = LibraryDb.Companion.get(this).load();
+            JSONObject settings = new JSONObject(saved.getOptions());
+            shuffleMode = settings.optBoolean("shuffle", false);
+            repeatMode = settings.optBoolean("repeat", false);
+            currentPlaybackSpeed = targetPlaybackSpeed = activePlaybackSpeed =
+                clampPlaybackSpeed((float) settings.optDouble("playbackRate", 1.0));
+            currentEqBands = EqualizerBands.read(settings.optJSONArray("eqBands"));
+            activeEqBands = currentEqBands.clone();
+            volumeKeyControlsEnabled = settings.optBoolean("volumeKeyControls", volumeKeyControlsEnabled);
 
             String savedActiveKey = getSharedPreferences(LibraryStoragePlugin.PREFS_NAME, MODE_PRIVATE)
                 .getString(KEY_WIDGET_TRACK, "");
-            if (savedActiveKey.isEmpty()) savedActiveKey = snap.optString("activeTrackKey", "");
             int foundIdx = 0;
-
-            for (int i = 0; i < savedTracks.length(); i++) {
-                JSONObject obj = savedTracks.optJSONObject(i);
-                if (obj == null) continue;
-                String path = obj.isNull("nativePath") ? "" : obj.optString("nativePath");
-                if (!obj.isNull("path")) path = obj.optString("path", path);
-                String contentUri = obj.isNull("contentUri") ? "" : obj.optString("contentUri");
-                if (path.isEmpty() && contentUri.isEmpty()) continue;
-
-                QueueItem qi = new QueueItem();
-                qi.id = obj.optString("id", "t_" + i);
-                qi.path = path;
-                qi.contentUri = contentUri;
-                qi.title = obj.optString("title", "Music Gnom");
-                double durSec = obj.optDouble("duration", 0.0);
-                qi.durationMs = durSec > 0 ? Math.round(durSec * 1000.0) : obj.optLong("durationMs", 0L);
-
-                String importKey = obj.optString("importKey", qi.id);
-                if (!savedActiveKey.isEmpty() && (savedActiveKey.equals(importKey) || savedActiveKey.equals(qi.id))) {
+            List<Song> savedTracks = PlaybackOrderKt.savedTracks(saved,
+                getSharedPreferences(LISTENS, MODE_PRIVATE).getAll());
+            for (Song song : savedTracks) {
+                if (song.getPath().isEmpty() && song.getUri().isEmpty()) continue;
+                if (song.getKey().equals(savedActiveKey) || song.getId().equals(savedActiveKey)) {
                     foundIdx = queue.size();
                 }
-                queue.add(qi);
+                queue.add(song.item());
             }
 
             if (!queue.isEmpty()) {
                 queueIndex = Math.max(0, Math.min(queue.size() - 1, foundIdx));
+                if (shuffleMode && queue.size() > 1) {
+                    List<QueueItem> shuffled = PlaybackOrderKt.freshQueue(queue, queueIndex);
+                    queue.clear();
+                    queue.addAll(shuffled);
+                    queueIndex = 0;
+                }
                 QueueItem cur = queue.get(queueIndex);
                 currentTrackId = cur.id;
                 currentTitle = cur.title;
@@ -789,17 +755,10 @@ public class MediaPlaybackService extends Service {
         int nextIdx = currentIdx + 1;
 
         if (nextIdx >= queue.size()) {
-            if (shuffleMode) {
-                // Новый случайный круг вперёд: текущий трек ставим на 0, остальные перемешиваем впереди него
-                QueueItem currentItem = queue.get(currentIdx);
-                List<QueueItem> rest = new ArrayList<>();
-                for (int i = 0; i < queue.size(); i++) {
-                    if (i != currentIdx) rest.add(queue.get(i));
-                }
-                Collections.shuffle(rest);
+            if (shuffleMode && queue.size() >= 4) {
+                List<QueueItem> round = PlaybackOrderKt.nextRound(queue);
                 queue.clear();
-                queue.add(currentItem);
-                queue.addAll(rest);
+                queue.addAll(round);
                 activeQueueIdsJson = buildQueueIdsJson();
                 nextIdx = 1;
             } else {
@@ -823,7 +782,7 @@ public class MediaPlaybackService extends Service {
         int prevIdx;
         if (currentIdx > 0) {
             prevIdx = currentIdx - 1;
-        } else if (!shuffleMode && queue.size() > 1) {
+        } else if (queue.size() > 1) {
             prevIdx = queue.size() - 1;
         } else {
             prevIdx = 0;
@@ -1430,33 +1389,9 @@ public class MediaPlaybackService extends Service {
                             bmp = BitmapFactory.decodeFile(coverFile.getAbsolutePath(), opts);
                         }
                     }
-                    // 2. Fallback to embedded picture inside audio file
+                    // 2. Fallback to filtered local artwork sources
                     if (bmp == null && ((path != null && !path.isEmpty()) || (contentUri != null && !contentUri.isEmpty()))) {
-                        android.media.MediaMetadataRetriever mmr = new android.media.MediaMetadataRetriever();
-                        try {
-                            if (contentUri != null && !contentUri.isEmpty()) mmr.setDataSource(this, Uri.parse(contentUri));
-                            else mmr.setDataSource(path);
-                            byte[] pic = mmr.getEmbeddedPicture();
-                            if (pic != null && pic.length > 0) {
-                                BitmapFactory.Options opts = new BitmapFactory.Options();
-                                opts.inJustDecodeBounds = true;
-                                BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
-                                if (opts.outWidth > 0 && opts.outHeight > 0) {
-                                    opts.inSampleSize = 1;
-                                    while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 512 && opts.inSampleSize < 64) {
-                                        opts.inSampleSize *= 2;
-                                    }
-                                    opts.inJustDecodeBounds = false;
-                                    bmp = BitmapFactory.decodeByteArray(pic, 0, pic.length, opts);
-                                    if (bmp != null && CoverArtPlugin.isPlaceholder(bmp)) {
-                                        bmp.recycle();
-                                        bmp = null;
-                                    }
-                                }
-                            }
-                        } finally {
-                            try { mmr.release(); } catch (Throwable ignored) {}
-                        }
+                        bmp = CoverArtPlugin.loadLocalArtworkBitmap(this, path, contentUri, 512);
                     }
                 } catch (Throwable ignored) {
                 }

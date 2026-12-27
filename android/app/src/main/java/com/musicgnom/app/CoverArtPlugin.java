@@ -4,8 +4,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
 import android.media.ExifInterface;
-import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.system.Os;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -21,6 +21,8 @@ import java.util.concurrent.Executors;
 
 public class CoverArtPlugin extends NativeFeature {
     public static final String KEY_BAKE_COVERS = "bake_covers";
+    private static final byte[] MISS_OFFLINE = new byte[] { '2', ':', 'N' };
+    private static final byte[] MISS_ONLINE = new byte[] { '2', ':', 'Y' };
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     // Network latency must not block reading local tags or restoring the disk cache.
     private final ExecutorService downloads = Executors.newFixedThreadPool(2);
@@ -46,9 +48,11 @@ public class CoverArtPlugin extends NativeFeature {
 
     // The title was part of the filename through 2.0.10. Migrate once on first use.
     static synchronized File trackFile(File filesDir, String id, String title) {
-        File reviewed = coverFile(filesDir, id, ".v4.jpg");
+        File reviewed = coverFile(filesDir, id, ".v5.jpg");
         if (reviewed.isFile()) return reviewed;
-        File prior = coverFile(filesDir, id, ".v3.jpg");
+        File prior = coverFile(filesDir, id, ".v4.jpg");
+        if (prior.isFile()) return prior;
+        prior = coverFile(filesDir, id, ".v3.jpg");
         if (prior.isFile()) return prior;
         File target = coverFile(filesDir, id, ".v2.jpg");
         if (!target.isFile()) {
@@ -63,13 +67,15 @@ public class CoverArtPlugin extends NativeFeature {
         return target;
     }
 
-    // Only the old, unclassified cache needs a one-time thumbnail check.
+    // Older automatic cache versions get a one-time thumbnail check in the background queue.
     private static File checkedFile(File filesDir, String key) {
-        File checked = coverFile(filesDir, key, ".v4.jpg");
+        File checked = coverFile(filesDir, key, ".v5.jpg");
         if (checked.isFile()) return checked;
-        File prior = coverFile(filesDir, key, ".v3.jpg");
-        if (prior.isFile()) return prior;
-        File previous = coverFile(filesDir, key, ".v2.jpg");
+        File previous = coverFile(filesDir, key, ".v4.jpg");
+        if (previous.isFile()) return previous;
+        previous = coverFile(filesDir, key, ".v3.jpg");
+        if (previous.isFile()) return previous;
+        previous = coverFile(filesDir, key, ".v2.jpg");
         if (previous.isFile()) return previous;
         File legacy = coverFile(filesDir, key, ".jpg");
         if (!legacy.isFile()) return checked;
@@ -113,9 +119,11 @@ public class CoverArtPlugin extends NativeFeature {
         long age = System.currentTimeMillis() - miss.lastModified();
         if (age < 0 || age >= 86400000L) return false;
         try (java.io.FileInputStream in = new java.io.FileInputStream(miss)) {
-            int b = in.read();
-            // Ignore permanent misses written by versions through 2.0.22.
-            return b == 'Y' || (!includeOnline && b == 'N');
+            int version = in.read();
+            int separator = in.read();
+            int status = in.read();
+            return version == '2' && separator == ':' && in.read() == -1 &&
+                (status == 'Y' || (!includeOnline && status == 'N'));
         } catch (Exception ignored) {
             return false;
         }
@@ -123,13 +131,13 @@ public class CoverArtPlugin extends NativeFeature {
 
     static void markMiss(File filesDir, String id, boolean checkedOnline) {
         if (filesDir == null || id == null || id.isEmpty()) return;
-        if (customFile(filesDir, id).isFile() || coverFile(filesDir, id, ".v4.jpg").isFile() || coverFile(filesDir, id, ".v3.jpg").isFile() || coverFile(filesDir, id, ".v2.jpg").isFile()) return;
+        if (customFile(filesDir, id).isFile() || coverFile(filesDir, id, ".v5.jpg").isFile() || coverFile(filesDir, id, ".v4.jpg").isFile() || coverFile(filesDir, id, ".v3.jpg").isFile() || coverFile(filesDir, id, ".v2.jpg").isFile()) return;
         if (!checkedOnline && isKnownMiss(filesDir, id, true)) return;
         File miss = missFile(filesDir, id);
         File parent = miss.getParentFile();
         if (parent != null) parent.mkdirs();
         try (FileOutputStream out = new FileOutputStream(miss)) {
-            out.write(checkedOnline ? 'Y' : 'N');
+            out.write(checkedOnline ? MISS_ONLINE : MISS_OFFLINE);
         } catch (Exception ignored) {
         }
     }
@@ -165,7 +173,7 @@ public class CoverArtPlugin extends NativeFeature {
                     String name = f.getName();
                     if (name.endsWith(".custom.jpg")) {
                         customCount++;
-                    } else if (name.endsWith(".v2.jpg") || name.endsWith(".jpg")) {
+                    } else if (isBakedCoverName(name)) {
                         bakedCount++;
                         bakedBytes += f.length();
                     } else if (name.endsWith(".miss")) {
@@ -188,7 +196,7 @@ public class CoverArtPlugin extends NativeFeature {
             if (!f.isFile()) continue;
             String name = f.getName();
             if (name.endsWith(".custom.jpg")) continue;
-            if (name.endsWith(".v2.jpg") || name.endsWith(".jpg")) {
+            if (isBakedCoverName(name)) {
                 if (f.delete()) deletedImages++;
             } else if (name.endsWith(".miss") || name.endsWith(".tmp")) {
                 f.delete();
@@ -197,13 +205,27 @@ public class CoverArtPlugin extends NativeFeature {
         return deletedImages;
     }
 
-    static void deleteTrackCovers(File filesDir, String id) {
-        if (filesDir == null || id == null || id.isEmpty()) return;
-        customFile(filesDir, id).delete();
+    private static boolean isBakedCoverName(String name) {
+        return name.endsWith(".v2.jpg") || name.endsWith(".v3.jpg") || name.endsWith(".v4.jpg") ||
+            name.endsWith(".v5.jpg") || name.endsWith(".jpg");
+    }
+
+    private static void deleteBakedCovers(File filesDir, String id) {
+        deletePriorBakedCovers(filesDir, id);
+        coverFile(filesDir, id, ".v5.jpg").delete();
+    }
+
+    private static void deletePriorBakedCovers(File filesDir, String id) {
         coverFile(filesDir, id, ".v2.jpg").delete();
         coverFile(filesDir, id, ".v3.jpg").delete();
         coverFile(filesDir, id, ".v4.jpg").delete();
         coverFile(filesDir, id, ".jpg").delete();
+    }
+
+    static void deleteTrackCovers(File filesDir, String id) {
+        if (filesDir == null || id == null || id.isEmpty()) return;
+        customFile(filesDir, id).delete();
+        deleteBakedCovers(filesDir, id);
         missFile(filesDir, id).delete();
     }
 
@@ -212,19 +234,45 @@ public class CoverArtPlugin extends NativeFeature {
             || CoverText.containsSite(image);
     }
 
+    public String[] readTrackTags(String path, String contentUri) {
+        return LocalArtwork.readTrackTags(getContext(), path, contentUri);
+    }
+
+    static Bitmap loadLocalArtworkBitmap(android.content.Context context, String path, String contentUri, int maxSide) {
+        return LocalArtwork.load(context, path, contentUri, maxSide);
+    }
+
+    public boolean saveChosenBitmap(String key, Bitmap bitmap) {
+        if (key == null || key.isEmpty() || bitmap == null || bitmap.isRecycled()) return false;
+        File filesDir = getContext().getFilesDir();
+        File target = customFile(filesDir, key);
+        try {
+            if (!saveThumbnail(bitmap, target)) return false;
+            clearMiss(filesDir, key);
+            deleteBakedCovers(filesDir, key);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     // Only the background queue performs the one-time audit of old automatic thumbnails.
     static boolean auditOldCover(File dir, String id) {
-        File old = coverFile(dir, id, ".v3.jpg");
+        File old = coverFile(dir, id, ".v4.jpg");
+        if (!old.isFile()) old = coverFile(dir, id, ".v3.jpg");
         if (!old.isFile()) old = coverFile(dir, id, ".v2.jpg");
-        File reviewed = coverFile(dir, id, ".v4.jpg");
+        File reviewed = coverFile(dir, id, ".v5.jpg");
         if (!old.isFile() || reviewed.isFile() || customFile(dir, id).isFile()) return false;
         Bitmap image = BitmapFactory.decodeFile(old.getPath());
         try {
             if (image == null || isPlaceholder(image)) {
                 clearMiss(dir, id);
-                return old.delete();
+                deleteBakedCovers(dir, id);
+                return true;
             }
-            if (!reviewed.exists()) old.renameTo(reviewed);
+            if (!reviewed.exists() && old.renameTo(reviewed)) {
+                deletePriorBakedCovers(dir, id);
+            }
             return false;
         } finally {
             if (image != null) image.recycle();
@@ -269,10 +317,7 @@ public class CoverArtPlugin extends NativeFeature {
                 File target = customFile(filesDir, key);
                 Uri uri = Uri.parse(uriText);
                 if (saveCustomCoverUri(uri, target)) {
-                    coverFile(filesDir, key, ".v2.jpg").delete();
-                    coverFile(filesDir, key, ".v3.jpg").delete();
-                    coverFile(filesDir, key, ".v4.jpg").delete();
-                    coverFile(filesDir, key, ".jpg").delete();
+                    deleteBakedCovers(filesDir, key);
                     missFile(filesDir, key).delete();
                     result.put("path", target.getAbsolutePath());
                 }
@@ -334,10 +379,7 @@ public class CoverArtPlugin extends NativeFeature {
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 if (!finalBmp.compress(Bitmap.CompressFormat.JPEG, 90, out)) return false;
             }
-            if (target.exists() && !target.delete()) {
-                // On some filesystems renameTo fails if destination exists; fall through and still try renameTo
-            }
-            return temp.renameTo(target);
+            return replaceFile(temp, target);
         } finally {
             finalBmp.recycle();
             if (temp != null && temp.exists()) temp.delete();
@@ -396,8 +438,9 @@ public class CoverArtPlugin extends NativeFeature {
                 }
 
                 trackFile(filesDir, key, title);
-                File file = asCustom ? custom : checkedFile(filesDir, key);
-                boolean ready = !asCustom && file.isFile();
+                File existing = asCustom ? null : checkedFile(filesDir, key);
+                File file = asCustom ? custom : coverFile(filesDir, key, ".v5.jpg");
+                boolean ready = existing != null && existing.isFile();
                 if (refresh || !ready) {
                     if (!url.isEmpty()) {
                         downloading.put(key, call);
@@ -409,7 +452,8 @@ public class CoverArtPlugin extends NativeFeature {
                     if (ready) clearMiss(filesDir, key);
                 }
                 if (ready) {
-                    result.put("path", file.getAbsolutePath());
+                    result.put("path", existing != null && existing.isFile()
+                        ? existing.getAbsolutePath() : file.getAbsolutePath());
                 }
             } catch (Exception ignored) {
                 result.put("failed", true);
@@ -424,12 +468,16 @@ public class CoverArtPlugin extends NativeFeature {
             File filesDir = getContext().getFilesDir();
             File existing = existingCoverFile(filesDir, key, title, true);
             if (existing != null) return existing.getAbsolutePath();
-            byte[] data = embedded(path, contentUri);
-            if (data == null || data.length == 0) return "";
-            File target = coverFile(filesDir, key, ".v4.jpg");
-            if (saveThumbnail(data, target)) {
-                clearMiss(filesDir, key);
-                return target.getAbsolutePath();
+            Bitmap artwork = loadLocalArtworkBitmap(getContext(), path, contentUri, 800);
+            if (artwork == null) return "";
+            File target = coverFile(filesDir, key, ".v5.jpg");
+            try {
+                if (saveThumbnail(artwork, target, true)) {
+                    clearMiss(filesDir, key);
+                    return target.getAbsolutePath();
+                }
+            } finally {
+                artwork.recycle();
             }
         } catch (Throwable ignored) {
         }
@@ -443,14 +491,11 @@ public class CoverArtPlugin extends NativeFeature {
             byte[] data = download(url);
             if (data == null || data.length == 0) return "";
             File filesDir = getContext().getFilesDir();
-            File target = asCustom ? customFile(filesDir, key) : coverFile(filesDir, key, ".v4.jpg");
+            File target = asCustom ? customFile(filesDir, key) : coverFile(filesDir, key, ".v5.jpg");
             if (saveThumbnail(data, target)) {
                 clearMiss(filesDir, key);
                 if (asCustom) {
-                    coverFile(filesDir, key, ".v2.jpg").delete();
-                    coverFile(filesDir, key, ".v3.jpg").delete();
-                    coverFile(filesDir, key, ".v4.jpg").delete();
-                    coverFile(filesDir, key, ".jpg").delete();
+                    deleteBakedCovers(filesDir, key);
                 }
                 return target.getAbsolutePath();
             }
@@ -462,30 +507,35 @@ public class CoverArtPlugin extends NativeFeature {
     /** Loads cover directly into RAM without baking anything to disk (used when cover baking is disabled). */
     public Bitmap loadEphemeralBitmap(String path, String contentUri, String url, int maxSide) {
         try {
-            byte[] data = (url != null && !url.isEmpty()) ? download(url) : embedded(path, contentUri);
-            if (data == null || data.length == 0) return null;
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, opts);
-            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
-            int sample = 1;
-            int target = Math.max(128, maxSide);
-            while (Math.max(opts.outWidth, opts.outHeight) / sample > target && sample < 64) {
-                sample *= 2;
+            int target = Math.max(128, Math.min(1024, maxSide));
+            if (url != null && !url.isEmpty()) {
+                Bitmap remote = decodeEphemeral(download(url), target);
+                if (remote != null) return remote;
             }
-            opts.inSampleSize = sample;
-            opts.inJustDecodeBounds = false;
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
-            if (bmp == null) return null;
-            if (isPlaceholder(bmp)) {
-                bmp.recycle();
-                return null;
-            }
-            return bmp;
+            return loadLocalArtworkBitmap(getContext(), path, contentUri, target);
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private Bitmap decodeEphemeral(byte[] data, int maxSide) {
+        if (data == null || data.length == 0 || data.length > 4 * 1024 * 1024) return null;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        if (bounds.outWidth < 32 || bounds.outHeight < 32) return null;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = 1;
+        int side = Math.max(bounds.outWidth, bounds.outHeight);
+        while (side / opts.inSampleSize > maxSide && opts.inSampleSize < 128) opts.inSampleSize *= 2;
+        opts.inPreferredConfig = Bitmap.Config.RGB_565;
+        Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+        if (bmp == null) return null;
+        if (isPlaceholder(bmp)) {
+            bmp.recycle();
+            return null;
+        }
+        return bmp;
     }
 
     private void fetchCover(NativeCall call, String key, File file, String url, boolean asCustom) {
@@ -505,12 +555,7 @@ public class CoverArtPlugin extends NativeFeature {
                             File filesDir = getContext().getFilesDir();
                             clearMiss(filesDir, key);
                             if (asCustom) {
-                                coverFile(filesDir, key, ".v2.jpg").delete();
-                                coverFile(filesDir, key, ".v3.jpg").delete();
-                                coverFile(filesDir, key, ".v4.jpg").delete();
-                                coverFile(filesDir, key, ".jpg").delete();
-                            } else {
-                                customFile(filesDir, key).delete();
+                                deleteBakedCovers(filesDir, key);
                             }
                             result.put("path", file.getAbsolutePath());
                         }
@@ -526,17 +571,7 @@ public class CoverArtPlugin extends NativeFeature {
     }
 
     private byte[] embedded(String path, String uri) throws Exception {
-        String safeUri = uri != null ? uri : "";
-        String safePath = path != null ? path : "";
-        MediaMetadataRetriever reader = new MediaMetadataRetriever();
-        try {
-            if (safeUri.startsWith("content://")) reader.setDataSource(getContext(), Uri.parse(safeUri));
-            else if (safePath.startsWith("/")) reader.setDataSource(safePath);
-            else return null;
-            return reader.getEmbeddedPicture();
-        } finally {
-            reader.release();
-        }
+        return LocalArtwork.embeddedArtwork(getContext(), path, uri);
     }
 
     private byte[] download(String url) throws Exception {
@@ -565,26 +600,61 @@ public class CoverArtPlugin extends NativeFeature {
     }
 
     private boolean saveThumbnail(byte[] bytes, File file) throws Exception {
+        if (bytes == null || bytes.length == 0 || bytes.length > 8 * 1024 * 1024) return false;
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        if (opts.outWidth < 32 || opts.outHeight < 32) return false;
         opts.inJustDecodeBounds = false;
         opts.inSampleSize = 1;
         while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 800) opts.inSampleSize *= 2;
         Bitmap image = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
         if (image == null) return false;
+        try {
+            return saveThumbnail(image, file);
+        } finally {
+            image.recycle();
+        }
+    }
+
+    private boolean saveThumbnail(Bitmap source, File file) throws Exception {
+        return saveThumbnail(source, file, false);
+    }
+
+    private boolean saveThumbnail(Bitmap source, File file, boolean alreadyValidated) throws Exception {
+        if (source == null || source.isRecycled() || source.getWidth() < 32 || source.getHeight() < 32) return false;
+        Bitmap image = source;
         File temp = null;
         try {
-            if (!file.getName().endsWith(".custom.jpg") && isPlaceholder(image)) return false;
+            if (!alreadyValidated && isPlaceholder(image)) return false;
+            int side = Math.max(image.getWidth(), image.getHeight());
+            if (side > 800) {
+                float scale = 800f / side;
+                Bitmap scaled = Bitmap.createScaledBitmap(image,
+                    Math.max(1, Math.round(image.getWidth() * scale)),
+                    Math.max(1, Math.round(image.getHeight() * scale)), true);
+                if (scaled != image) image = scaled;
+            }
             file.getParentFile().mkdirs();
             temp = File.createTempFile("cover-", ".tmp", file.getParentFile());
             try (FileOutputStream stream = new FileOutputStream(temp)) {
                 if (!image.compress(Bitmap.CompressFormat.JPEG, 85, stream)) return false;
             }
-            return temp.renameTo(file);
+            if (temp.length() > 2L * 1024L * 1024L) return false;
+            return replaceFile(temp, file);
         } finally {
-            image.recycle();
+            if (image != source && !image.isRecycled()) image.recycle();
             if (temp != null) temp.delete();
+        }
+    }
+
+    private static boolean replaceFile(File temp, File target) {
+        try {
+            // Same-directory rename atomically replaces the old image, preserving it on failure.
+            Os.rename(temp.getAbsolutePath(), target.getAbsolutePath());
+            return true;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 

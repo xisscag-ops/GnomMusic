@@ -25,9 +25,11 @@ internal fun shouldShowNews(firstLaunch: Boolean, seen: Int, installed: Int) =
     !firstLaunch && installed > seen
 
 // Ship the copy with the APK so it always describes the installed build, even offline.
-private const val overview = "Вернули звучание эквалайзера из версии 2.0.52. Ваши настройки частот сохранены."
+private const val overview = "Плеер находит больше обложек на телефоне. Картинку из интернета теперь можно выбрать вручную."
 private val releaseHighlights = listOf(
-    "Громкость" to "При усилении отдельных частот музыка может звучать тише. Так остаётся запас для громких пиков.",
+    "На телефоне" to "Плеер проверяет сам трек, миниатюру Android и доступные картинки рядом с аудиофайлом.",
+    "Поиск в сети" to "Включите «Обложки из интернета» в «Медиатеке». Плеер сверит исполнителя, название, альбом и длительность.",
+    "Ручной выбор" to "Откройте действия с треком и нажмите «Найти обложку в интернете». Можно исправить запрос и выбрать картинку из списка.",
 )
 
 @Composable
