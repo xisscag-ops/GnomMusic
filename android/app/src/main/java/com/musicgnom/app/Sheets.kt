@@ -1081,15 +1081,23 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
     val currentArt by cover(m, song)
     val lyrics = lyricsFor(m, song)
     var lyricsTarget by remember { mutableStateOf<Song?>(null) }
+    var pickingTranslation by remember { mutableStateOf(false) }
     val lyricsPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val target = lyricsTarget
+        val translation = pickingTranslation
+        pickingTranslation = false
         lyricsTarget = null
         if (uri != null && target != null) m.job {
             withContext(Dispatchers.IO) {
                 val text = m.host.contentResolver.openInputStream(uri)?.use { it.readLyricsText() }
                     ?: error("Не удалось открыть файл LRC")
-                require(parseLyrics(text).isNotEmpty()) { "Выберите LRC с временными метками вида [00:12.50]" }
-                val file = lyricsFile(m.host.filesDir, target.id)
+                val parsed = parseLyrics(text)
+                require(parsed.isNotEmpty()) { "Выберите LRC с временными метками вида [00:12.50]" }
+                if (translation) require(lyrics.withRussian(parsed).any { it.translation != null }) {
+                    "Проверьте русский текст и совпадение временных меток"
+                }
+                val file = if (translation) translationFile(m.host.filesDir, target.id)
+                    else lyricsFile(m.host.filesDir, target.id)
                 val encoded = text.toByteArray()
                 require(encoded.size <= MAX_LRC_BYTES) { "Размер текста в UTF-8 превышает 256 КБ" }
                 file.parentFile?.mkdirs()
@@ -1106,7 +1114,7 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
             m.lyricsRevision++
             m.set("karaoke", true)
             m.sheet = ""
-            m.toast("Текст добавлен · ${target.title}")
+            m.toast(if (translation) "Перевод добавлен" else "Текст добавлен · ${target.title}")
         }
     }
 
@@ -1211,7 +1219,7 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
         if (lyrics.isNotEmpty()) {
             val enabled = m.options.optBoolean("karaoke")
             LibraryActionRow(if (enabled) "Вернуть обложку" else "Включить караоке",
-                if (enabled) "Скрыть текст" else "Подсветка строк во время воспроизведения",
+                if (enabled) "Скрыть текст" else "Подсветка слов во время воспроизведения",
                 Icons.Default.PlayArrow, compact = true) {
                 m.set("karaoke", !enabled)
                 m.sheet = ""
@@ -1221,7 +1229,7 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
         if (lyrics.isEmpty()) {
             val busy = m.lyricsSearch.busy != null
             LibraryActionRow(if (busy) "Ищем текст…" else "Караоке · найти текст",
-                "Поиск по названию и исполнителю на LRCLIB. Включает автопоиск для караоке.",
+                "Автопоиск на LRCLIB. В приоритете русский и английский, затем оригинал.",
                 Icons.Default.Search, compact = true) {
                 if (!busy) m.lyricsSearch.request(m, song, manual = true)
             }
@@ -1231,6 +1239,15 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
             "Выбрать файл LRC с временными метками", Icons.Default.Add, compact = true) {
             lyricsTarget = song
             lyricsPicker.launch(arrayOf("*/*"))
+        }
+        if (remember(lyrics) { lyrics.script() == LyricScript.LATIN }) {
+            SheetDivider()
+            LibraryActionRow("Русский перевод", "Выбрать LRC с переводом над оригиналом",
+                Icons.Default.Add, compact = true) {
+                pickingTranslation = true
+                lyricsTarget = song
+                lyricsPicker.launch(arrayOf("*/*"))
+            }
         }
         SheetDivider()
         LibraryActionRow("Выбрать свою обложку", "Установить фото из галереи", Icons.Default.Edit, compact = true) {

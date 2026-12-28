@@ -22,8 +22,21 @@ internal fun matchLyrics(query: CoverQuery, raw: String): List<LyricLine> {
         Triple(candidate.artistName, difference, text)
     }.sortedBy { it.second }
     if (query.artistName.isBlank() && matches.map { it.first }.distinct().size > 1) return emptyList()
-    for (match in matches) parseLyrics(match.third).takeIf { it.isNotEmpty() }?.let { return it }
-    return emptyList()
+    var original = emptyList<LyricLine>()
+    var latin = emptyList<LyricLine>()
+    var russian = emptyList<LyricLine>()
+    for (match in matches) {
+        val lines = parseLyrics(match.third)
+        if (lines.isEmpty()) continue
+        if (original.isEmpty()) original = lines
+        when (lines.script()) {
+            LyricScript.LATIN -> if (latin.isEmpty()) latin = lines
+            LyricScript.RUSSIAN -> if (russian.isEmpty()) russian = lines
+            LyricScript.OTHER -> Unit
+        }
+        if (latin.isNotEmpty() && russian.isNotEmpty()) break
+    }
+    return if (latin.isNotEmpty()) latin.withRussian(russian) else russian.ifEmpty { original }
 }
 
 internal class LyricsSearch {

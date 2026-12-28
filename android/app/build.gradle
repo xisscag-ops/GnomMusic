@@ -16,7 +16,7 @@ android {
         applicationId taigaTest ? "com.musicgnom.taiga" : "com.musicgnom.app"
         buildConfigField 'boolean', 'TAIGA', taigaTest.toString()
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode taigaTest ? 70 : 76
+        versionCode taigaTest ? 70 : 77
         versionName taigaTest ? "2.0.57-taiga" : "2.0.63"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

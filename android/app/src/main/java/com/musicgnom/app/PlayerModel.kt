@@ -750,6 +750,7 @@ internal class PlayerModel(val host: MainActivity) {
         writes.execute {
             CoverArtPlugin.deleteTrackCovers(filesDir, track.id)
             lyricsFile(filesDir, track.id).delete()
+            translationFile(filesDir, track.id).delete()
         }
         lib = lib.copy(songs=lib.songs-track, removed=lib.removed+track.key,
             mixes=lib.mixes.map { it.copy(keys=it.keys-track.key) })

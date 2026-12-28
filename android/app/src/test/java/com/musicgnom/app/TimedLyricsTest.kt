@@ -6,6 +6,50 @@ import java.io.ByteArrayInputStream
 import java.nio.file.Files
 
 class TimedLyricsTest {
+    @Test fun translationUsesTimeInsteadOfRowNumber() {
+        val english = parseLyrics("[00:01]First\n[00:04]Second\n[00:07]Third")
+        val russian = parseLyrics("[00:01.20]Первый\n[00:07]Третий")
+        assertEquals(listOf("Первый", null, "Третий"), english.withRussian(russian).map { it.translation })
+        val both = parseLyrics("[00:01]Тест\n[00:01]Test")
+        assertEquals("Test", both.single().text)
+        assertEquals("Тест", both.single().translation)
+    }
+
+    @Test fun pairedSearchKeepsOriginalAndTranslation() {
+        val raw = """[{"artistName":"Artist","trackName":"Test","duration":180,"syncedLyrics":"[00:02]Проверка"},
+            {"artistName":"Artist","trackName":"Test","duration":180,"syncedLyrics":"[00:02]Test"}]"""
+        val line = matchLyrics(coverQuery("Artist - Test.mp3", 180.0), raw).single()
+        assertEquals("Test", line.text)
+        assertEquals("Проверка", line.translation)
+    }
+    @Test fun wordAnchorsFollowOffsetsRepeatsAndSeeks() {
+        val rows = parseLyrics("[offset:+100]\n[00:02][00:12]<00:02.30>Тест <00:03.10>два<00:03.90>")
+        assertEquals("Тест два", rows.first().text)
+        assertEquals(-1, rows.first().wordAt(2199))
+        assertEquals(1, rows.first().wordAt(3000))
+        assertEquals(0, rows.first().wordAt(2200))
+        assertEquals(-1, rows.first().wordAt(3800))
+        assertEquals(1, rows.last().wordAt(13000))
+        assertEquals("два", rows.last().text.substring(rows.last().words[1].range))
+    }
+
+    @Test fun ordinaryLinesSpreadWordsUntilNextTimestamp() {
+        val rows = parseLyrics("[00:01]Раз   два\n[00:05]Тест")
+        assertEquals(0, rows.first().wordAt(2999))
+        assertEquals(1, rows.first().wordAt(3000))
+        assertEquals(-1, rows.first().wordAt(5000))
+    }
+
+    @Test fun preferRussianOrEnglishWithOriginalAsFallback() {
+        val query = coverQuery("Artist - Test.mp3", 180.0)
+        val original = """{"artistName":"Artist","trackName":"Test","duration":180,"syncedLyrics":"[00:02]テスト"}"""
+        assertEquals("テスト", matchLyrics(query, "[$original]").single().text)
+        for (text in listOf("Проверка", "Test")) {
+            val second = original.replace("テスト", text).replace("180", "181")
+            assertEquals(text, matchLyrics(query, "[$original,$second]").single().text)
+        }
+    }
+
     @Test fun onlineMatchRequiresTimingCreditAndDuration() {
         val query = coverQuery("Артист - Проверка.mp3", 180.0)
         val raw = """[{"artistName":"Артист","trackName":"Проверка","duration":181,"syncedLyrics":"[00:02]A"}]"""

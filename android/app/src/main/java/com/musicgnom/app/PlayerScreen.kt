@@ -886,7 +886,7 @@ private fun TrackCard(
                 }
 
                 if (active) {
-                    if (showArt || lyrics.isNotEmpty()) {
+                    if (showArt && lyrics.isEmpty()) {
                         CoverActions(m, expanded, progress, toggle, openGrid,
                             Modifier.fillMaxSize().padding(bottom = captionHeight).padding(3.dp))
                     } else {
@@ -1123,47 +1123,69 @@ private fun AudioSpectrumBar(active: Boolean, isScrolling: () -> Boolean, modifi
 }
 
 @Composable
+private fun SpeedReset(m: PlayerModel) {
+    val p = LocalPalette.current
+    val pct = ((m.liveSpeed - 1f) * 100f).roundToInt()
+    val modified = pct != 0
+    val label = if (pct > 0) "+$pct%" else "$pct%"
+    Box(
+        Modifier
+            .width(48.dp)
+            .height(22.dp)
+            .clip(CircleShape)
+            .background(if (p.glass) Color(0xC8070F17) else p.well)
+            .border(1.dp, if (modified) p.accent else Color.White.copy(alpha = 0.28f), CircleShape)
+            .clickable { m.setLiveSpeed(1f, persist = true) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            maxLines = 1,
+            softWrap = false,
+            style = TextStyle(
+                color = if (modified) p.accent else p.textSoft,
+                fontSize = 10.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = LineHeightStyle(
+                    alignment = LineHeightStyle.Alignment.Center,
+                    trim = LineHeightStyle.Trim.Both,
+                ),
+            ),
+        )
+    }
+}
+
+@Composable
+internal fun KaraokeSpeed(m: PlayerModel, modifier: Modifier) {
+    val p = LocalPalette.current
+    Row(modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SpeedReset(m)
+        Slider(
+            value = m.liveSpeed, valueRange = .5f..1.5f,
+            onValueChange = { m.setLiveSpeed(if (abs(it - 1f) < .018f) 1f else it) },
+            onValueChangeFinished = { m.setLiveSpeed(m.liveSpeed, persist = true) },
+            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent,
+                inactiveTrackColor = p.textMuted.copy(alpha = .35f)),
+            modifier = Modifier.weight(1f).semantics { contentDescription = "Скорость воспроизведения" },
+        )
+    }
+}
+
+@Composable
 private fun SpeedControl15(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
     var dragging by remember { mutableStateOf(false) }
-    val pct by remember(m) { derivedStateOf { ((m.liveSpeed - 1f) * 100f).roundToInt() } }
-    val modified = pct != 0
-    val label = if (pct > 0) "+$pct%" else "$pct%"
-
     Column(
         modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(
-            Modifier
-                .width(48.dp)
-                .height(22.dp)
-                .clip(CircleShape)
-                .background(if (p.glass) Color(0xC8070F17) else p.well)
-                .border(1.dp, if (modified) p.accent else Color.White.copy(alpha = 0.28f), CircleShape)
-                .clickable { m.setLiveSpeed(1f, persist = true) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                maxLines = 1,
-                softWrap = false,
-                style = TextStyle(
-                    color = if (modified) p.accent else p.textSoft,
-                    fontSize = 10.sp,
-                    lineHeight = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    fontFeatureSettings = "tnum",
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    lineHeightStyle = LineHeightStyle(
-                        alignment = LineHeightStyle.Alignment.Center,
-                        trim = LineHeightStyle.Trim.Both,
-                    ),
-                ),
-            )
-        }
+        SpeedReset(m)
 
         Box(
             Modifier
