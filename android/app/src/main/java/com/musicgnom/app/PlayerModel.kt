@@ -60,6 +60,7 @@ internal class PlayerModel(val host: MainActivity) {
     var sharingRate by mutableStateOf<Float?>(null)
     var lyricsRevision by mutableIntStateOf(0)
     val lyricsSearch = LyricsSearch()
+    val vocalStart = VocalStart()
     var update by mutableStateOf(JSONObject())
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)

@@ -3,7 +3,6 @@ package com.musicgnom.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -19,14 +18,14 @@ internal fun matchLyrics(query: CoverQuery, raw: String): List<LyricLine> {
         if (query.seconds > 0 && difference > 5) return@mapNotNull null
         if (candidate.trackName != query.trackName && candidate.term != query.term) return@mapNotNull null
         if (query.artistName.isNotBlank() && query.artistName != candidate.artistName) return@mapNotNull null
-        Triple(candidate.artistName, difference, text)
-    }.sortedBy { it.second }
+        Triple(candidate.artistName, candidate.seconds, text)
+    }.sortedBy { abs(it.second - query.seconds) }
     if (query.artistName.isBlank() && matches.map { it.first }.distinct().size > 1) return emptyList()
     var original = emptyList<LyricLine>()
     var latin = emptyList<LyricLine>()
     var russian = emptyList<LyricLine>()
     for (match in matches) {
-        val lines = parseLyrics(match.third)
+        val lines = parseLyrics(match.third, (query.seconds * 1000).toLong(), (match.second * 1000).toLong())
         if (lines.isEmpty()) continue
         if (original.isEmpty()) original = lines
         when (lines.script()) {
@@ -40,7 +39,7 @@ internal fun matchLyrics(query: CoverQuery, raw: String): List<LyricLine> {
 }
 
 internal class LyricsSearch {
-    private val http by lazy { OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build() }
+    private val http by lazy { OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build() }
     private val results = android.util.LruCache<String, List<LyricLine>>(12)
     var busy by androidx.compose.runtime.mutableStateOf<String?>(null)
         private set
@@ -54,15 +53,18 @@ internal class LyricsSearch {
                 val tags = m.host.covers.readTrackTags(song.path, song.uri)
                 val query = coverQuery(song.title, song.seconds, tags)
                 if (query.term.isBlank()) return@withContext emptyList()
-                val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder()
-                    .addQueryParameter("q", query.term).build()
-                val request = Request.Builder().url(url)
-                    .header("User-Agent", "GnomMusic/${BuildConfig.VERSION_NAME} (https://github.com/xisscag-ops/GnomMusic)").build()
-                http.newCall(request).execute().use { response ->
-                    check(response.isSuccessful)
-                    val source = requireNotNull(response.body).source()
-                    check(!source.request(2L * 1024 * 1024 + 1))
-                    matchLyrics(query, source.readUtf8())
+                val context = currentCoroutineContext()
+                searchSyncedLyrics(query) { url ->
+                    context.ensureActive()
+                    if (m.song?.id != song.id) throw CancellationException("Трек изменился")
+                    val request = Request.Builder().url(url)
+                        .header("User-Agent", "GnomMusic/${BuildConfig.VERSION_NAME} (https://github.com/xisscag-ops/GnomMusic)").build()
+                    http.newCall(request).execute().use { response ->
+                        check(response.isSuccessful)
+                        val source = requireNotNull(response.body).source()
+                        check(!source.request(2L * 1024 * 1024 + 1))
+                        source.readUtf8()
+                    }
                 }
             }
             if (rows.isNotEmpty()) {
@@ -78,7 +80,7 @@ internal class LyricsSearch {
         m.job {
             val found = try { find(m, song) } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                if (manual) m.toast("Не удалось подключиться к LRCLIB. Попробуйте позже или выберите LRC")
+                if (manual) m.toast("Каталоги текстов недоступны. Попробуйте позже или выберите LRC")
                 return@job
             }
             if (m.song?.id != song.id || !manual) return@job

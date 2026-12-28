@@ -1229,7 +1229,7 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
         if (lyrics.isEmpty()) {
             val busy = m.lyricsSearch.busy != null
             LibraryActionRow(if (busy) "Ищем текст…" else "Караоке · найти текст",
-                "Автопоиск на LRCLIB. В приоритете русский и английский, затем оригинал.",
+                "Автопоиск в LRCLIB, KuGou и NetEase. В приоритете русский и английский, затем оригинал.",
                 Icons.Default.Search, compact = true) {
                 if (!busy) m.lyricsSearch.request(m, song, manual = true)
             }
@@ -1816,9 +1816,25 @@ private fun PlaybackSettings(m: PlayerModel) {
         SettingRow15("Автопоиск текста караоке", options.optBoolean("onlineLyrics"), {
             m.set("onlineLyrics", it)
             if (it) m.set("karaoke", true)
-        }, help = "Если нет местного LRC, в режиме караоке название и исполнитель отправляются на LRCLIB.")
+        }, help = "Если нет местного LRC, плеер ищет текст в LRCLIB, затем при необходимости в KuGou и NetEase. Для поиска отправляются название и исполнитель, в KuGou также длительность.")
         SheetDivider()
         SettingRow15("Караоке вместо обложки", options.optBoolean("karaoke"), { m.set("karaoke", it) })
+        SectionHeader("Подсветка караоке")
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            for (mode in LyricHighlight.entries) {
+                val chosen = mode == options.lyricHighlight()
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .selectable(chosen, role = Role.RadioButton) { m.set("lyricHighlight", mode.name) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = chosen, onClick = null,
+                        colors = RadioButtonDefaults.colors(selectedColor = p.accent, unselectedColor = p.textMuted))
+                    Text(mode.label, color = if (chosen) p.accent else p.textLight, modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+        SettingRow15("Синхронизация строк по вокалу", options.optBoolean("autoVocalStart", true),
+            { m.set("autoVocalStart", it) },
+            help = "Плеер проверяет начало каждой строки на устройстве. Когда голос звучит без пауз, остаются исходные метки. Ручной сдвиг имеет приоритет.")
         SheetDivider()
         SettingRow15("Смена трека кнопками громкости", options.optBoolean("volumeKeyControls", true), { m.set("volumeKeyControls", it) }, icon = Icons.Default.Menu)
     }

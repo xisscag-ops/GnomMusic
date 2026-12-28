@@ -1159,6 +1159,7 @@ private fun SpeedReset(m: PlayerModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun KaraokeSpeed(m: PlayerModel, modifier: Modifier) {
     val p = LocalPalette.current
@@ -1171,7 +1172,8 @@ internal fun KaraokeSpeed(m: PlayerModel, modifier: Modifier) {
             onValueChangeFinished = { m.setLiveSpeed(m.liveSpeed, persist = true) },
             colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent,
                 inactiveTrackColor = p.textMuted.copy(alpha = .35f)),
-            modifier = Modifier.weight(1f).semantics { contentDescription = "Скорость воспроизведения" },
+            thumb = { Box(Modifier.size(4.dp, 36.dp).background(p.accent, CircleShape)) },
+            modifier = Modifier.weight(1f).height(48.dp).semantics { contentDescription = "Скорость воспроизведения" },
         )
     }
 }

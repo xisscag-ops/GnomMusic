@@ -4,21 +4,40 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 internal data class WordCue(val startMs: Long, val range: IntRange)
 internal data class LyricLine(val startMs: Long, val text: String,
     val words: List<WordCue> = emptyList(), val endMs: Long = Long.MAX_VALUE,
     val translation: String? = null) {
+    fun litWords(ms: Long): Int = if (ms >= endMs) words.size else wordAt(ms) + 1
+
     fun wordAt(ms: Long): Int {
         if (ms >= endMs) return -1
         val i = words.binarySearchBy(ms) { it.startMs }
         return if (i >= 0) i else -i - 2
+    }
+
+    // Interpolate across measured text advances, including any intervening space.
+    fun filledWidth(ms: Long, advances: FloatArray): Float {
+        if (words.isEmpty() || ms < words.first().startMs) return 0f
+        if (ms >= endMs) return advances.last()
+        val i = wordAt(ms).coerceAtLeast(0)
+        val start = words[i].startMs
+        val end = words.getOrNull(i + 1)?.startMs ?: endMs
+        val duration = (end - start).coerceAtLeast(1L)
+        // Leave the whole phrase lit briefly before the next one replaces it.
+        val hold = if (i == words.lastIndex) minOf(90L, duration / 6) else 0L
+        val fraction = ((ms - start).toFloat() / (duration - hold)).coerceIn(0f, 1f)
+        return advances[i] + (advances[i + 1] - advances[i]) * fraction
     }
 }
 
 private const val stamp = """(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?"""
 private val timeTag = Regex("\\[$stamp]")
 private val wordTime = Regex("<$stamp>")
+private val lengthTag = Regex("(?i)\\[length:\\s*$stamp\\s*]")
 private val token = Regex("""\S+""")
 private val offsetTag = Regex("""(?i)\[offset:\s*([+-]?\d{1,8})\s*]""")
 
@@ -71,18 +90,34 @@ internal fun List<LyricLine>.withRussian(russian: List<LyricLine>): List<LyricLi
     return mapIndexed { i, row -> paired[i]?.let { row.copy(translation = it.text) } ?: row }
 }
 
-private fun RawLine.timed(start: Long, next: Long): LyricLine {
+// A short connecting word typically takes less time than a multi-syllable word.
+// Only estimate inside gaps; explicit LRC cues always delimit the interval.
+private fun vocalUnits(text: String, range: IntRange): Int {
+    var vowels = 0
+    var latinVowel = false
+    for (i in range) {
+        val c = text[i].lowercaseChar()
+        val latin = c in "aeiouy"
+        if ((latin && !latinVowel) || c in "аеёиоуыэюя") vowels++
+        latinVowel = latin
+    }
+    return 1 + vowels.coerceIn(1, 7)
+}
+
+private fun RawLine.timed(start: Long, next: Long, scale: Double, typicalUnit: Long): LyricLine {
     val marks = mutableListOf<Pair<Int, Long>>()
     val plain = StringBuilder()
     var cursor = 0
     for (tag in wordTime.findAll(body)) {
         plain.append(body, cursor, tag.range.first)
-        marks += plain.length to (tag.millis() + shift)
+        marks += plain.length to ((tag.millis() + shift) * scale).roundToLong()
         cursor = tag.range.last + 1
     }
     val text = plain.append(body, cursor, body.length).toString().trimEnd()
     val tokens = token.findAll(text).map { it.range }.toList()
     if (tokens.isEmpty()) return LyricLine(start, "")
+    val units = IntArray(tokens.size + 1)
+    for (j in tokens.indices) units[j + 1] = units[j] + vocalUnits(text, tokens[j])
     // Keep absolute Enhanced LRC anchors. Interpolate only the gaps between them.
     val anchors = sortedMapOf(0 to start)
     var i = 0
@@ -92,24 +127,35 @@ private fun RawLine.timed(start: Long, next: Long): LyricLine {
         if (time in start..next && (time > anchors.getValue(anchors.lastKey()) || i == 0)) anchors[i] = time
     }
     if (tokens.size !in anchors) {
-        val remaining = tokens.size - anchors.lastKey()
+        val remaining = units.last() - units[anchors.lastKey()]
         val last = anchors.getValue(anchors.lastKey())
-        // Use the entire line interval unless it includes a long instrumental break.
-        anchors[tokens.size] = if (next - last <= maxOf(8000L, remaining * 1200L)) next
-            else last + (remaining * 750L).coerceAtLeast(1600L)
+        val estimate = (remaining * typicalUnit).coerceAtLeast(1200L)
+        anchors[tokens.size] = if (next != Long.MAX_VALUE && next - last <= maxOf(5000L, 2 * estimate))
+            next else last + estimate
     }
     val cues = ArrayList<WordCue>(tokens.size)
     for ((a, b) in anchors.entries.zipWithNext()) {
-        val count = b.key - a.key
-        for (j in 0 until count) {
-            cues.add(WordCue(a.value + (b.value - a.value) * j / count, tokens[a.key + j]))
+        val count = units[b.key] - units[a.key]
+        for (j in a.key until b.key) {
+            cues.add(WordCue(a.value + (b.value - a.value) * (units[j] - units[a.key]) / count, tokens[j]))
         }
     }
     return LyricLine(start, text, cues, anchors.getValue(tokens.size), translation)
 }
 
-internal fun parseLyrics(text: String): List<LyricLine> {
+internal fun parseLyrics(text: String, trackMs: Long = 0, sourceMs: Long = 0): List<LyricLine> {
     val offset = offsetTag.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    val declared = lengthTag.find(text)?.millis()
+    val reference = declared ?: sourceMs
+    // Catalogue durations are rounded and editions may have different trailing silence.
+    // Ignore small discrepancies and implausible ratios. Playback speed is already
+    // reflected in the player's media clock and must not be applied a second time.
+    val ratio = if (reference > 0) trackMs.toDouble() / reference else 1.0
+    val scale = when {
+        declared != null && ratio in .8..1.25 -> ratio
+        reference >= 60000 && abs(reference - trackMs) >= 1500 && ratio in .96..1.04 -> ratio
+        else -> 1.0
+    }
     val rows = sortedMapOf<Long, RawLine>()
     var expandedSize = 0
     for (raw in text.lineSequence()) {
@@ -141,8 +187,19 @@ internal fun parseLyrics(text: String): List<LyricLine> {
         if (rows.size > 4096) return emptyList()
     }
     val entries = rows.entries.toList()
-    return entries.mapIndexed { index, (ms, row) ->
-        row.timed(ms, entries.getOrNull(index + 1)?.key ?: Long.MAX_VALUE)
+    val starts = entries.map { (it.key * scale).roundToLong() }
+    // Local median resists instrumental gaps and follows changes between verse and chorus.
+    val rates = entries.mapIndexed { i, entry ->
+        val duration = (starts.getOrNull(i + 1) ?: return@mapIndexed null) - starts[i]
+        val plain = entry.value.body.replace(wordTime, "")
+        val units = token.findAll(plain).sumOf { vocalUnits(plain, it.range) }
+        if (units > 0 && duration in 300L..12000L) (duration / units).coerceIn(100L, 800L) else null
+    }
+    return entries.mapIndexed { index, (_, row) ->
+        val nearby = rates.subList(maxOf(0, index - 4), minOf(rates.size, index + 5)).filterNotNull().sorted()
+        val typical = nearby.getOrNull(nearby.size / 2) ?: 350L
+        val end = starts.getOrNull(index + 1) ?: trackMs.takeIf { it > 0 && it > starts[index] } ?: Long.MAX_VALUE
+        row.timed(starts[index], end, scale, typical)
     }.takeIf { lines -> lines.any { it.text.isNotBlank() } }.orEmpty()
 }
 
@@ -184,7 +241,8 @@ internal fun localLyrics(files: File, song: Song, cached: List<LyricLine> = empt
     }
     fun read(file: File): List<LyricLine>? {
         if (!file.isFile || file.length() !in 1..MAX_LRC_BYTES.toLong()) return null
-        return runCatching { file.inputStream().use { parseLyrics(it.readLyricsText()) } }.getOrNull()?.takeIf { it.isNotEmpty() }
+        return runCatching { file.inputStream().use { parseLyrics(it.readLyricsText(), (song.seconds * 1000).toLong()) } }
+            .getOrNull()?.takeIf { it.isNotEmpty() }
     }
     val rows = candidates.firstNotNullOfOrNull(::read) ?: cached
     if (rows.isEmpty() || rows.script() != LyricScript.LATIN) return rows
