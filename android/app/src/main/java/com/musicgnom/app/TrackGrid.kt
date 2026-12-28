@@ -32,6 +32,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -346,6 +350,21 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, columns: Int, resiz
                 }
             }
             val changing = transition.currentState != transition.targetState || transition.isRunning
+            val mini = if (count == MAX_COLUMNS && !m.options.optBoolean("noCovers")) miniGrid(m, rows, state) else null
+            val letterPaint = remember {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.WHITE
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+            }
+            fun openTrack(song: Song) {
+                val index = m.feed.indexOfFirst { it.id == song.id }
+                if (index >= 0) {
+                    if (index != m.index) m.play(index) else if (!m.playing) m.toggle()
+                    close()
+                }
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(count), state = state,
                 modifier = Modifier.fillMaxSize(), userScrollEnabled = !changing,
@@ -354,7 +373,35 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, columns: Int, resiz
             ) {
                 items(rows, key = { it.id }) { song ->
                     val selected = song.id == current
-                    val art by gridCover(m, song, tiny)
+                    if (count == MAX_COLUMNS) {
+                        val tile = mini?.tile(song.id)
+                        val letter = remember(song.title) { song.title.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "♪" }
+                        Canvas(Modifier.fillMaxWidth().aspectRatio(1f)
+                            .semantics { this.selected = selected; contentDescription = song.title }
+                            .clickable(interactionSource = null, indication = null,
+                                enabled = !changing && count == columns,
+                                onClickLabel = "Открыть и воспроизвести трек") { openTrack(song) }) {
+                            val image = tile?.value
+                            if (image != null) {
+                                val side = minOf(image.width, image.height)
+                                drawImage(image, IntOffset((image.width - side) / 2, (image.height - side) / 2),
+                                    IntSize(side, side), dstSize = IntSize(size.width.toInt(), size.height.toInt()))
+                            } else {
+                                drawRect(p.well)
+                                letterPaint.textSize = size.minDimension * .55f
+                                drawContext.canvas.nativeCanvas.drawText(letter, center.x,
+                                    center.y - (letterPaint.ascent() + letterPaint.descent()) / 2, letterPaint)
+                            }
+                            if (selected) {
+                                val stroke = 2.dp.toPx()
+                                drawRect(p.accent, Offset(stroke / 2, stroke / 2),
+                                    androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+                                    style = Stroke(stroke))
+                            }
+                        }
+                        return@items
+                    }
+                    val art = gridCover(m, song, tiny).value
                     val radius = when (count) { 16 -> 2.dp; 8 -> 5.dp; 4 -> 9.dp; else -> 16.dp }
                     val shape = RoundedCornerShape(radius)
                     // One shared scope, separate keys for deck travel and changes of column count.
@@ -381,14 +428,10 @@ internal fun SharedTransitionScope.TrackGrid(m: PlayerModel, columns: Int, resiz
                             enabled = !changing && count == columns,
                             onClickLabel = "Открыть и воспроизвести трек",
                         ) {
-                            val index = m.feed.indexOfFirst { it.id == song.id }
-                            if (index >= 0) {
-                                if (index != m.index) m.play(index) else if (!m.playing) m.toggle()
-                                close()
-                            }
+                            openTrack(song)
                         }) {
                         if (art != null) {
-                            Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         } else if (tiny) {
                             Canvas(Modifier.fillMaxSize()) {
                                 drawCircle(p.textMuted, size.minDimension * .32f)

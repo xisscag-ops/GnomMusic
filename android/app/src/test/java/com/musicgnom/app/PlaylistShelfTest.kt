@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaylistShelfTest {
+    @Test fun rollTracksDistanceAndIgnoresSmallDrags() {
+        assertFalse(rollDismiss(7f, 550f, 800f))
+        assertFalse(rollDismiss(50f, 550f, 100f))
+        assertTrue(rollDismiss(96f, 550f, 0f))
+        assertTrue(rollDismiss(50f, 550f, 800f))
+        assertTrue(rollDismiss(65f, 200f, 0f))
+    }
     private val frequent = Mix(FREQUENT, "Часто слушаю", listOf("demo"))
     private val mixes = listOf(LIKES, DOWNLOADS, "night", "drive", "jazz").map {
         Mix(it, it, listOf("song-$it"))
@@ -80,15 +87,21 @@ class PlaylistShelfTest {
         assertFalse(shelfDestination(true, .9f, 550f))
     }
 
-    @Test fun aDownwardPullOnClosedShelfEntersFullscreenAndUpwardPullReturns() {
+    @Test fun builtInsStayFirstEvenAfterSortingOrManualReordering() {
+        val ordered = pinAlbums(mixes.reversed() + frequent)
+        assertEquals(listOf(FREQUENT, DOWNLOADS, LIKES, "jazz", "drive", "night"), ordered.map { it.id })
+        assertEquals(ordered, pinAlbums(ordered))
+    }
+
+    @Test fun aDownwardPullOnEitherHandleSwitchesFullscreen() {
         assertTrue(shelfPullRequestsFullscreen(open = false, dragDp = 32f, velocityDp = 0f))
         assertTrue(shelfPullRequestsFullscreen(open = false, dragDp = 0f, velocityDp = 420f))
         assertFalse(shelfPullRequestsFullscreen(open = true, dragDp = 80f, velocityDp = 600f))
         assertFalse(shelfPullRequestsFullscreen(open = false, dragDp = -32f, velocityDp = -500f))
 
-        assertTrue(fullscreenHandleReturnsToShelf(dragDp = -32f, velocityDp = 0f))
-        assertTrue(fullscreenHandleReturnsToShelf(dragDp = 0f, velocityDp = -420f))
-        assertFalse(fullscreenHandleReturnsToShelf(dragDp = 32f, velocityDp = 500f))
+        assertTrue(fullscreenHandleReturnsToShelf(dragDp = 32f, velocityDp = 0f))
+        assertTrue(fullscreenHandleReturnsToShelf(dragDp = 0f, velocityDp = 420f))
+        assertFalse(fullscreenHandleReturnsToShelf(dragDp = -32f, velocityDp = -500f))
     }
 
     @Test fun draggingAcrossRowsAndColumnsPreviewsEveryDestination() {

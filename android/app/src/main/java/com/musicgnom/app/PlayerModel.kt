@@ -53,12 +53,13 @@ internal class PlayerModel(val host: MainActivity) {
     private var priorPlays by mutableStateOf<Map<String, Long>>(emptyMap())
     val shelfMixes by derivedStateOf {
         val manual = shelfOrder(lib.mixes, frequent, options.optInt("frequentSlot", 0))
-        if (autoAlbums) albumsByPlays(manual, albumPlays, priorPlays) else manual
+        pinAlbums(if (autoAlbums) albumsByPlays(manual, albumPlays, priorPlays) else manual)
     }
     var adding by mutableStateOf(false)
     var progress by mutableStateOf("")
     var sharingRate by mutableStateOf<Float?>(null)
     var lyricsRevision by mutableIntStateOf(0)
+    val lyricsSearch = LyricsSearch()
     var update by mutableStateOf(JSONObject())
     var updateText by mutableStateOf("")
     var updateBusy by mutableStateOf(false)
@@ -698,6 +699,7 @@ internal class PlayerModel(val host: MainActivity) {
     }
 
     fun placeMix(id: String, slot: Int) {
+        if (autoAlbums || id in pinnedAlbums || slot < pinnedAlbums.size) return
         val before = shelfMixes
         val after = reorderShelf(before, id, slot)
         if (after === before) return

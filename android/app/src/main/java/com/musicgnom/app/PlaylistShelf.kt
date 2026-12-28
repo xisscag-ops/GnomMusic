@@ -57,6 +57,11 @@ internal fun Library.priorAlbumPlays(listens: Map<String, Int>): Map<String, Lon
     }
 }
 
+internal val pinnedAlbums = listOf(FREQUENT, DOWNLOADS, LIKES)
+
+internal fun pinAlbums(albums: List<Mix>) =
+    pinnedAlbums.mapNotNull { id -> albums.firstOrNull { it.id == id } } + albums.filterNot { it.id in pinnedAlbums }
+
 internal fun albumsByPlays(manual: List<Mix>, plays: Map<String, Int>, prior: Map<String, Long>) =
     manual.sortedWith(compareByDescending<Mix> { plays[it.id] ?: 0 }
         .thenByDescending { if ((plays[it.id] ?: 0) == 0) prior[it.id] ?: 0L else 0L })
@@ -89,7 +94,7 @@ private class AlbumDrag(val id: String, val from: Int, val start: Offset, val gr
             val dx = it.offset.x + layout.beforeContentPadding + it.size.width / 2f - center.x
             val dy = it.offset.y + it.size.height / 2f - center.y
             dx * dx + dy * dy
-        }?.index ?: target
+        }?.index?.coerceAtLeast(pinnedAlbums.size) ?: target
     }
 }
 
@@ -104,7 +109,7 @@ internal fun shelfPullRequestsFullscreen(open: Boolean, dragDp: Float, velocityD
     !open && (dragDp >= 32f || velocityDp >= 420f)
 
 internal fun fullscreenHandleReturnsToShelf(dragDp: Float, velocityDp: Float): Boolean =
-    dragDp <= -32f || velocityDp <= -420f
+    dragDp >= 32f || velocityDp >= 420f
 
 @Composable
 internal fun rememberShelfHeight(): ShelfHeight {
@@ -187,7 +192,7 @@ internal fun ShelfHandle(
                     height.settle(shelfDestination(height.open, height.fraction, velocityDp), -velocity / distance)
                 }
             })
-        .clickable(role = Role.Button, onClickLabel = label) { height.settle(!height.open) },
+        .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = label) { height.settle(!height.open) },
         contentAlignment = Alignment.Center) {
         Box(Modifier.padding(horizontal = 6.dp).widthIn(max = 76.dp).fillMaxWidth().height(4.dp)
             .background(Color.White, RoundedCornerShape(2.dp)))
@@ -203,7 +208,7 @@ internal fun FullscreenShelfHandle(modifier: Modifier = Modifier, onShowPlaylist
         modifier.size(width = 72.dp, height = 48.dp)
             .semantics {
                 contentDescription = "Показать плейлисты"
-                stateDescription = "Проведите вверх или нажмите"
+                stateDescription = "Потяните вниз или нажмите"
             }
             .draggable(dragState, Orientation.Vertical,
                 onDragStarted = { dragDistance.floatValue = 0f },
@@ -297,7 +302,7 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                     break
                 }
                 result
-            } ?: if (auto) ShelfGesture.PASS else ShelfGesture.MOVE
+            } ?: if (auto || id in pinnedAlbums) ShelfGesture.PASS else ShelfGesture.MOVE
             if (mode == ShelfGesture.PASS) return@awaitEachGesture
             val drag = if (mode == ShelfGesture.MOVE) AlbumDrag(id, item.index, down.position,
                 Offset(x - item.offset.x - item.size.width / 2f,
@@ -401,8 +406,8 @@ internal fun ShelfAlbums(m: PlayerModel, classic: Boolean, height: ShelfHeight) 
                             if (!adding) {
                                 customActions = buildList {
                                     add(CustomAccessibilityAction("Настройки плейлиста") { m.openMixSettings(mix.id); true })
-                                    if (!auto && index > 0) add(CustomAccessibilityAction("Переместить на позицию назад") { m.moveMix(mix.id, -1); true })
-                                    if (!auto && index < mixes.lastIndex) add(CustomAccessibilityAction("Переместить на позицию вперёд") { m.moveMix(mix.id, 1); true })
+                                    if (!auto && index > pinnedAlbums.size) add(CustomAccessibilityAction("Переместить на позицию назад") { m.moveMix(mix.id, -1); true })
+                                    if (!auto && mix.id !in pinnedAlbums && index < mixes.lastIndex) add(CustomAccessibilityAction("Переместить на позицию вперёд") { m.moveMix(mix.id, 1); true })
                                 }
                             }
                         }

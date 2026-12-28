@@ -28,13 +28,21 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 @Composable
 internal fun lyricsFor(m: PlayerModel, song: Song): List<LyricLine> =
-    key(song.id, song.path, m.lyricsRevision) {
+    key(song.id, song.title, song.path, m.lyricsRevision, m.options.optBoolean("onlineLyrics"), m.sheet.isEmpty()) {
         produceState(emptyList<LyricLine>()) {
-            value = withContext(Dispatchers.IO) { localLyrics(m.host.filesDir, song) }
+            val local = withContext(Dispatchers.IO) { localLyrics(m.host.filesDir, song) }
+            value = local.ifEmpty { m.lyricsSearch.cached(song).orEmpty() }
+            if (value.isEmpty() && m.options.optBoolean("onlineLyrics") && m.options.optBoolean("karaoke") &&
+                m.sheet.isEmpty()) {
+                delay(500)
+                snapshotFlow { m.lyricsSearch.busy }.first { it == null }
+                if (m.song?.id == song.id && m.sheet.isEmpty()) m.lyricsSearch.request(m, song, manual = false)
+            }
         }.value
     }
 

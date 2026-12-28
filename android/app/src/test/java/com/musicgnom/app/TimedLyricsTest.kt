@@ -6,6 +6,20 @@ import java.io.ByteArrayInputStream
 import java.nio.file.Files
 
 class TimedLyricsTest {
+    @Test fun onlineMatchRequiresTimingCreditAndDuration() {
+        val query = coverQuery("Артист - Проверка.mp3", 180.0)
+        val raw = """[{"artistName":"Артист","trackName":"Проверка","duration":181,"syncedLyrics":"[00:02]A"}]"""
+        assertEquals(2000L, matchLyrics(query, raw).single().startMs)
+        assertTrue(matchLyrics(query, raw.replace("181", "199")).isEmpty())
+        assertTrue(matchLyrics(query, raw.replace("Артист", "Другой")).isEmpty())
+        assertTrue(matchLyrics(query, raw.replace("syncedLyrics", "plainLyrics")).isEmpty())
+    }
+
+    @Test fun ambiguousSearchDoesNotSelectANameSake() {
+        val raw = """[{"artistName":"One","trackName":"Test","duration":120,"syncedLyrics":"[00:02]A"},
+            {"artistName":"Two","trackName":"Test","duration":120,"syncedLyrics":"[00:02]B"}]"""
+        assertTrue(matchLyrics(coverQuery("Test", 120.0), raw).isEmpty())
+    }
     @Test fun resolvesRepeatedAndOutOfOrderLinesWhenSeekingEitherWay() {
         val lyrics = parseLyrics("\uFEFF[00:04.25][00:01.5]A\n[00:02.500]<00:02.51>B\n[00:03]\n[offset:+200]")
         assertEquals(listOf(1300L, 2300L, 2800L, 4050L), lyrics.map { it.startMs })

@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -303,17 +305,25 @@ internal fun Sheets(m: PlayerModel) {
         onDismissRequest = back,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        // Settings have their own opaque panel. Avoid stacking the window dim and the scrim.
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window, settingsPage) {
+            val oldDim = window?.attributes?.dimAmount
+            if (settingsPage) window?.setDimAmount(0f)
+            onDispose { if (settingsPage && oldDim != null) window?.setDimAmount(oldDim) }
+        }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(if (p.glass) Color(0x7802050C) else Color(0x99080B0F))
+                .background(if (settingsPage) Color.Transparent else if (p.glass) Color(0x7802050C) else Color(0x99080B0F))
                 .clickable(onClick = close)
                 .safeDrawingPadding()
                 .imePadding()
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             contentAlignment = if (isTopAligned) Alignment.TopCenter else Alignment.Center,
         ) {
-            SheetPages(page, active, settingsPage, back) { visible, scroll ->
+            val roll = remember(settingsPage) { SettingsRoll() }
+            SheetPages(page, active, settingsPage, back, roll) { visible, scroll ->
                 val page = visible.page
                 val active = visible.section
                 // Header
@@ -333,8 +343,10 @@ internal fun Sheets(m: PlayerModel) {
                         else -> "GnomMusic"
                     }
                     if (settingsPage) {
-                        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp)
-                            .size(44.dp, 4.dp).background(p.textMuted.copy(alpha = .65f), CircleShape))
+                        Box(Modifier.align(Alignment.CenterHorizontally).size(160.dp, 48.dp)
+                            .then(roll.handle(close)), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(settingsHandleWidth, 4.dp).background(Color.White.copy(alpha = .9f), CircleShape))
+                        }
                     }
                     Row(
                         Modifier
@@ -620,7 +632,7 @@ private fun ColumnScope.MixSheet(m: PlayerModel) {
                     ) {
                         if (art != null) Image(art!!, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         else if (ranked) FrequentGraph(p.accent, Modifier.size(22.dp))
-                        else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = LikePink, modifier = Modifier.size(22.dp))
+                        else if (mix.id == LIKES) Icon(Icons.Default.Favorite, null, tint = p.accent, modifier = Modifier.size(22.dp))
                         else VinylDiscBadge(Modifier.size(34.dp))
                     }
                     Column(Modifier.weight(1f)) {
@@ -1206,7 +1218,16 @@ private fun TrackActionsSheet(m: PlayerModel, chooseCover: (Song) -> Unit) {
             }
             SheetDivider()
         }
-        LibraryActionRow(if (lyrics.isEmpty()) "Караоке" else "Заменить текст караоке",
+        if (lyrics.isEmpty()) {
+            val busy = m.lyricsSearch.busy != null
+            LibraryActionRow(if (busy) "Ищем текст…" else "Караоке · найти текст",
+                "Поиск по названию и исполнителю на LRCLIB. Включает автопоиск для караоке.",
+                Icons.Default.Search, compact = true) {
+                if (!busy) m.lyricsSearch.request(m, song, manual = true)
+            }
+            SheetDivider()
+        }
+        LibraryActionRow(if (lyrics.isEmpty()) "Выбрать текст караоке" else "Заменить текст караоке",
             "Выбрать файл LRC с временными метками", Icons.Default.Add, compact = true) {
             lyricsTarget = song
             lyricsPicker.launch(arrayOf("*/*"))
@@ -1544,29 +1565,35 @@ private data class SheetPage(val page: String, val section: SettingsSection?) {
 
 @Composable
 private fun SheetPages(
-    page: String, section: SettingsSection?, settings: Boolean, back: () -> Unit,
+    page: String, section: SettingsSection?, settings: Boolean, back: () -> Unit, roll: SettingsRoll,
     content: @Composable ColumnScope.(SheetPage, ScrollState) -> Unit,
 ) {
     val current = remember(page, section) { SheetPage(page, section) }
-    val surface = Modifier.fillMaxWidth().heightIn(max = 760.dp)
-        .modalSheetSurface(LocalPalette.current, 28.dp).clickable(enabled = false) {}
+    val panel = Modifier.fillMaxWidth().heightIn(max = 760.dp)
     if (!settings) {
         val scroll = key(page) { rememberScrollState() }
-        Column(surface) { content(current, scroll) }
+        Column(panel.modalSheetSurface(LocalPalette.current, 28.dp).clickable(enabled = false) {}) {
+            content(current, scroll)
+        }
         return
     }
 
     val enter = remember { Animatable(0f) }
     LaunchedEffect(Unit) { enter.animateTo(1f, tween(220)) }
     val onBack by rememberUpdatedState(back)
-    AnimatedContent(
-        targetState = current,
-        modifier = Modifier.graphicsLayer {
-            alpha = enter.value
+    // Keep an opaque backing outside the transition, including when both pages are fading.
+    val background = LocalPalette.current.surface.copy(alpha = 1f)
+    val shape = RoundedCornerShape(28.dp)
+    Box(panel.graphicsLayer {
             scaleX = .96f + .04f * enter.value
             scaleY = scaleX
             translationY = 14.dp.toPx() * (1f - enter.value)
-        }.then(surface),
+        }.then(roll.surface(background))
+        .clip(shape).background(background)
+        .border(1.dp, LocalPalette.current.borderSoft, shape)
+        .clickable(enabled = false) {}) {
+      AnimatedContent(
+        targetState = current,
         transitionSpec = {
             val direction = if (targetState.depth > initialState.depth) 1 else -1
             val incoming = fadeIn(tween(190, 55)) + slideInHorizontally(tween(260)) { direction * it / 7 }
@@ -1577,9 +1604,10 @@ private fun SheetPages(
     ) { visible ->
         // Keep the outgoing section's scroll position during its exit.
         val scroll = rememberScrollState()
-        Column(Modifier.fillMaxWidth().settingsSwipeUp(scroll, visible.headerHeight) {
+        Column(Modifier.fillMaxWidth().background(background).settingsSwipeUp(scroll, visible.headerHeight) {
             if (visible == current) onBack()
         }) { content(visible, scroll) }
+      }
     }
 }
 
@@ -1588,7 +1616,7 @@ private fun Modifier.settingsSwipeUp(scroll: ScrollState, headerHeight: IntState
     pointerInput(scroll) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val onHeader = down.position.y <= headerHeight.intValue + 13.dp.toPx()
+            val onHeader = down.position.y <= headerHeight.intValue + 36.dp.toPx()
             if (!onHeader && scroll.canScrollForward) return@awaitEachGesture
             val threshold = if (onHeader) 32.dp.toPx() else 64.dp.toPx()
             var vertical = false
@@ -1767,6 +1795,13 @@ private fun PlaybackSettings(m: PlayerModel) {
             modifier = Modifier.semantics { contentDescription = "Скорость воспроизведения" })
         SheetDivider()
         SettingRow15("Автозапуск при прокрутке", options.optBoolean("autoPlayOnScroll", true), { m.set("autoPlayOnScroll", it) }, icon = Icons.Default.PlayArrow)
+        SheetDivider()
+        SettingRow15("Автопоиск текста караоке", options.optBoolean("onlineLyrics"), {
+            m.set("onlineLyrics", it)
+            if (it) m.set("karaoke", true)
+        }, help = "Если нет местного LRC, в режиме караоке название и исполнитель отправляются на LRCLIB.")
+        SheetDivider()
+        SettingRow15("Караоке вместо обложки", options.optBoolean("karaoke"), { m.set("karaoke", it) })
         SheetDivider()
         SettingRow15("Смена трека кнопками громкости", options.optBoolean("volumeKeyControls", true), { m.set("volumeKeyControls", it) }, icon = Icons.Default.Menu)
     }

@@ -1559,6 +1559,97 @@ private val LocalGridLoads = staticCompositionLocalOf<SharedLoads<GridCoverKey, 
     error("Grid covers require GnomPlayer")
 }
 
+// Only the zoom level owns these small bitmaps. Lazy item disposal must not evict them.
+internal class MiniGrid {
+    private val tiles = mutableMapOf<String, MutableState<ImageBitmap?>>()
+    fun retain(ids: Set<String>) { tiles.keys.retainAll(ids) }
+    fun tile(id: String) = tiles.getOrPut(id) { mutableStateOf(null) }
+}
+
+private fun ImageBitmap.thumbnail(side: Int): ImageBitmap {
+    val scale = side.toFloat() / maxOf(width, height)
+    if (scale >= 1f) return this
+    return android.graphics.Bitmap.createScaledBitmap(asAndroidBitmap(),
+        (width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1), true).asImageBitmap()
+}
+
+@Composable
+internal fun miniGrid(m: PlayerModel, rows: List<Song>, state: androidx.compose.foundation.lazy.grid.LazyGridState): MiniGrid {
+    val baked = m.options.optBoolean("bakeCovers", true)
+    val online = m.options.optBoolean("onlineCovers")
+    val grid = remember(state, baked, coverGlobalRevision) { MiniGrid() }
+    val files = m.host.filesDir
+    LaunchedEffect(grid, rows, online) {
+        val side = miniSide(rows.size, Runtime.getRuntime().maxMemory())
+        fun preview(song: Song): ImageBitmap? {
+            val id = song.id
+            val art = gridArt.get("$id/mini") ?: gridArt.get(id) ?: artCache.get(id)
+                ?: CoverArtPlugin.existingCoverFile(files, id, song.title, baked)
+                    ?.let { decodeSampledCover(it.absolutePath, side) }
+            return art?.thumbnail(side)
+        }
+        // Refresh edited covers and new results from the background library scan.
+        val byId = withContext(Dispatchers.Default) { rows.associateBy { it.id } }
+        grid.retain(byId.keys)
+        launch {
+            var previous = coverRevisions.toMap()
+            snapshotFlow { coverRevisions.toMap() }.collect { revisions ->
+                for ((id, rev) in revisions) {
+                    if (previous[id] == rev) continue
+                    val song = byId[id] ?: continue
+                    val art = withContext(gridDecoders) { runCatching { preview(song) }.getOrNull() }
+                    if (rev == coverRevisions[id] && art != null) grid.tile(id).value = art
+                }
+                previous = revisions
+            }
+        }
+        val pending = MiniQueue(rows.size)
+        val missing = mutableListOf<Song>()
+        while (true) {
+            val visible = state.layoutInfo.visibleItemsInfo
+            val indices = pending.take(visible.firstOrNull()?.index ?: 0, visible.lastOrNull()?.index ?: -1)
+            if (indices.isEmpty()) break
+            val group = indices.map { rows[it] }.filter { grid.tile(it.id).value == null }
+            val batch = withContext(gridDecoders) {
+                group.map { song ->
+                    ensureActive()
+                    val rev = coverRevisions[song.id]
+                    Triple(song, rev, runCatching { preview(song) }.getOrNull())
+                }
+            }
+            for ((song, rev, art) in batch) {
+                if (rev != coverRevisions[song.id]) continue
+                if (art != null) grid.tile(song.id).value = art else missing.add(song)
+            }
+            if (state.isScrollInProgress) delay(16) else yield()
+        }
+        // Resolve uncached artwork only after the quick disk pass.
+        for (song in missing) {
+            ensureActive()
+            if (grid.tile(song.id).value != null) continue
+            val rev = coverRevisions[song.id]
+            try {
+                val art = if (baked) {
+                    val result = m.covers.bake(song, online, background = true)
+                    if (result.created && rev == coverRevisions[song.id]) notifyCoverUpdated(song.id)
+                    if (result.path.isBlank() || result.created) continue
+                    withContext(gridDecoders) { preview(song) }
+                } else {
+                    val bitmap = m.covers.ephemeral(song, online) ?: continue
+                    withContext(gridDecoders) { bitmap.asImageBitmap().thumbnail(side) }
+                }
+                if (art != null && rev == coverRevisions[song.id]) grid.tile(song.id).value = art
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A broken media file must not stop the rest of the queue.
+            }
+            yield()
+        }
+    }
+    return grid
+}
+
 @Composable
 internal fun gridCover(m: PlayerModel, song: Song, tiny: Boolean = false): State<ImageBitmap?> {
     val enabled = !m.options.optBoolean("noCovers")
@@ -1956,7 +2047,7 @@ internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: 
             } else if (mix.id == FREQUENT) {
                 FrequentGraph(p.accent, Modifier.size(32.dp))
             } else if (mix.id == LIKES) {
-                Icon(Icons.Default.Favorite, "Избранное", tint = LikePink, modifier = Modifier.size(26.dp).likePulse(mix.keys.size))
+                Icon(Icons.Default.Favorite, "Избранное", tint = p.accent, modifier = Modifier.size(26.dp).likePulse(mix.keys.size))
             } else {
                 VinylDiscBadge(Modifier.size(if (classic) 38.dp else 58.dp))
             }
@@ -1968,7 +2059,7 @@ internal fun ShelfTile(m: PlayerModel, mix: Mix, classic: Boolean, interaction: 
                         .padding(2.dp)
                         .size(17.dp)
                         .clip(CircleShape)
-                        .background(if (mix.id == LIKES) LikePink else p.accent)
+                        .background(p.accent)
                         .border(1.5.dp, Color(0xFF181810), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
